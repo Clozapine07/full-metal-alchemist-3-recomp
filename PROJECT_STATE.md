@@ -507,6 +507,34 @@ guest thread stack (e.g. reserve callback stacks from a region excluded against
 or run interrupt invocations on the interrupted thread's own stack like real EE
 hardware, which uses the current thread stack for interrupts). No fix applied yet.
 
+### 9.13 Fix experiment: run invocations on the interrupted thread's stack
+
+`PS2X_IRQ_THREAD_STACK=1` makes `EeScheduler::invocationStackTop()` return the
+current thread's `sp` instead of a reserved async stack. Result:
+
+```
+[WaitSema] enter id=4 pc=0x10bf70 ra=0x10bf70 sp=0x1fbfec0 slot+60=0x117ac4   <- saved ra intact
+[WaitSema] leave pc=0x10bf70 ra=0x10bf70
+[sceSifSetDma:ECHO] cid=0x80000009 ... ECHO cid=0x80000008
+[run:tick] tick=360 pc=0x117b78 ra=0x117ac4 sp=0x1fbff30 ...
+```
+
+Thread 1 no longer exits; it returns to `0x117ac4` and enters a polling loop at
+`0x117b78`. That confirms the overlap as the cause of the `ra=0` death.
+
+The loop (around `0x117ab0..0x117b94`) repeatedly calls `FUN_0010be98(s1,
+0x80000592, 0)`, checks the return, and spins through a countdown delay at
+`0x117b78` before retrying: `bgezl` on the result; when the result is 0 it runs
+the delay loop and jumps back to `0x117ab0`. The completion handler `cb8` stores
+the lookup result (`+0x24`) into the caller struct slot `s1+0x24`, which the loop
+also tests. So the game is polling the IOP for a specific response to command
+`0x80000009` with id `0x80000592`, and our echo (which returns 0) makes it poll
+forever.
+
+Next: inspect the request packet at `0x32cc00` (`+0x20` field) and the
+`FUN_0010bd98` lookup to see what `+0x24` value the game expects from the reply —
+set it explicitly in the echo instead of relying on echoed bytes.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
