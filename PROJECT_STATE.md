@@ -231,7 +231,7 @@ FUN_0010b828 [0x0010B828..0x0010B9C4]
 
 `0x0032CB80` is a 32-entry dword flag array, zeroed by the initializer at
 `0x10B1E0..0x10B224` (which also sets up a descriptor at `0x33CA58`: `+16 = 32`,
-`+28 = 0x33CB80`, and zeroes 32 x 8-byte entries at `0x33CA80`). The setter
+`+28 = 0x32CB80`, and zeroes 32 x 8-byte entries at `0x32CA80`). The setter
 `FUN_0010b128(i, v)` has no direct `jal` caller; the flags are written through
 the descriptor pointer.
 
@@ -347,7 +347,7 @@ ack was committed.
 
 ## 11. Active blocker
 
-EE spins in `FUN_0010b828` at `0x10B988` waiting on `*(u32*)0x33CB80 != 0` after
+EE spins in `FUN_0010b828` at `0x10B988` waiting on `*(u32*)0x32CB80 != 0` after
 sending SIF command 0x80000002 (SIF_CMD_INIT). The runtime has no IOP-side
 responder for EE SIF commands and never dispatches SIF1 (cause 6). Next step:
 recover the ack packet layout the game's SIF handler expects, then implement the
