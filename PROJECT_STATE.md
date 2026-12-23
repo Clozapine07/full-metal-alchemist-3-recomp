@@ -843,6 +843,26 @@ byte reply / does the read, so the stream never advances.
 This is the point where a real IOP side is needed (IRX modules loaded and run,
 RPC bound to their SIDs), rather than reply-value emulation.
 
+### 9.26 The RPC SIDs are standard libcdvd (cdvdfsv)
+
+From `tools/ref/ps2sdk/ee/rpc/cdvd/src/libcdvd.c`:
+
+| SID | ps2sdk name | used by |
+|---|---|---|
+| 0x80000592 | `CD_SERVER_INIT` | `sceCdInit` / RPC 0 |
+| 0x80000593 | `CD_SERVER_SCMD` | `scmd.c` (clock, status, tray, power…) |
+| 0x80000595 | `CD_SERVER_NCMD` | `ncmd.c` |
+| 0x80000597 | `CD_SERVER_SEARCHFILE` | `searchFile` |
+| 0x8000059A | `CD_SERVER_DISKREADY` | `sceCdDiskReady` |
+
+The IOP-side implementation is `iop/cdvd/cdvdfsv/src/cdvdfsv.c`
+(`sceSifRegisterRpc(..., 0x80000592/0x80000593/0x8000059A, ...)`), normally part
+of the disc's `IOPRP255.IMG` bootstrap. So the RPC replies emulated in 9.24 are
+the `cdvdfsv` INIT handshake; the `0x10000` loop in 9.25 is the game's file-read
+client waiting on the same CD/DVD server (`sceCdRead` path). The real fix is
+loading `cdvdfsv` (and the other IRX: SIO2MAN, PADMAN, MCMAN, LIBSD) into
+`ps2xIOP` and routing the EE RPC calls there instead of fabricating replies.
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
