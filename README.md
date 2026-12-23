@@ -34,6 +34,28 @@ No symbols exist to lean on, which is why the R5900 Ghidra workflow below is the
 load-bearing part of this repository. A region/patch difference moves every
 address: retail and any fan-patched ELF are separate targets.
 
+## Progress
+
+| Stage | Progress | State |
+| --- | ---: | --- |
+| Toolchain, ELF identification, Ghidra R5900 export | 100% | 6,569 functions / 36,911 labels, 89.8% of image decoded |
+| Recompilation and game build (43,481 TUs) | 100% | clean regenerate → build → run reproducible |
+| EE CRT init, heap, entry | 100% | runs to SIF |
+| SIF init (`INIT_CMD`, `SET_SREG`, `CHANGE_SADDR`) | 100% | answered through the guest's own callback path |
+| SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 85% | bind/call/end/version reply work; RPC_RDATA and real servers not yet |
+| IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `LIBSD`) | 30% | load request/version validation passes; modules are not really loaded/run |
+| VBlank interrupts and multi-thread scheduling | 90% | VBlank IRQ fires, 5 guest threads live, vblank worker signals waiters |
+| Display / GS initialisation | 50% | `GsPutIMR`, `GsSetCrt`, 640x448 frame uploads ticking; no drawn frame |
+| Disc / file I/O (IOMAN, CDVD via SIF RPC) | 0% | not started |
+| Audio / SPU2 and IOP sound modules | 0% | not started |
+| Title screen / menu / gameplay | 0% | not reached |
+
+Rough overall: **about 35%** of a boot-to-title bring-up. The EE side runs
+correctly through SIF init, RPC handshakes, VBlank and display setup; what is
+still missing is the real IOP side (module loading, disc I/O, sound) and the
+game's own job-queue/worker hand-off that currently parks the last worker on a
+sema (`0x12FBD0`).
+
 ## What you get
 
 - **A working export pipeline**: headless Ghidra import, analysis and function
@@ -128,21 +150,26 @@ body extends past it and that failure disappears.
 | Function boundaries via Ghidra + R5900 extension | done — 6,569 functions, 36,911 labels |
 | Recompilation of generated C++ | done — 43,481 translation units, no unhandled instructions |
 | Host build of the game executable | done — links against the upstream runtime |
-| Boot & IO triage | in progress — reaches SIF RPC |
-| Title/menu, asset streaming, GS/SPU2 | not started |
+| EE boot: CRT init, heap, SIF init | done |
+| SIF RPC handshakes (INIT_CMD / RPC_BIND / RPC_CALL / RPC_END) | done through the guest's own handlers |
+| IOP module loading (SIO2MAN / PADMAN / MCMAN) | in progress — request/version reply emulated, modules not really run |
+| VBlank IRQ + multi-thread scheduling | done — 5 guest threads live |
+| Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
+| Disc I/O, audio, title/menu, gameplay | not started |
 
-Current wall, from the run log:
+**Current wall:** the boot thread enqueues a job (`FUN_00131020`) and polls its
+completion flag at `0x15B350`; the worker thread (`FUN_00131470`) wakes on sema
+40 and then parks on semaphore 42 at `0x12FBD0` (its sound/stream queue), so the
+flag is never cleared.
 
-```
-[SetupHeap] base=0x36f000 alignedBase=0x36f000 size=0xffffffff runtimeBase=0x36f000 runtimeEnd=0x36f000
-[sceSifGetReg] reg=0x80000000 value=0x0 pc=0x10b304
-[sceSifSetDma:CALL] pc=0x10b5ac list=0x1fbfe60 count=1
-[sceSifSetDma:DESC] i=0 src=0x32ca40 dst=0x0 size=0x14 attr=0x44
-```
+**Runtime fixes carried as local patches** (in `tools/patches/`):
+- invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
+  clobbering `ra`);
+- `EnableIntc`/`DisableIntc` return the previous enable state;
+- `ReferSemaStatus` returns the semaphore id instead of 0;
+- SIF responder for `INIT_CMD`, `RPC_BIND`, `RPC_CALL`, `RPC_END` replies.
 
-The game now talks SIF to a runtime that has no IOP behind it, and the guest heap
-is being configured with a zero-length end (`runtimeEnd == runtimeBase`) despite
-the caller passing `-1` for "rest of RAM".
+Earlier walls are recorded in [PROJECT_STATE.md](PROJECT_STATE.md) (§9).
 
 ## Repository layout
 

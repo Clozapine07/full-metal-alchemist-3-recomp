@@ -770,23 +770,35 @@ worker-thread queue (`FUN_00131100` creates the worker + sema).
 
 ## 10. Milestones
 
-| # | Milestone | Status |
-|---|---|---|
-| 0 | Inventory & baseline (ELF id, serial, toolchain, build) | **PASS** |
-| 1 | Function boundaries via Ghidra export | **PASS** with R5900 language (6569 fn / 36911 labels, 89.8% decoded); failed pass with stock MIPS language kept as evidence in 6.0 |
-| 2 | Minimal recomp of generated C++ | **PASS** (R5900 set: 43,481 TUs, zero unhandled instructions) |
-| 3 | Host build of generated game target | **PASS** (`ps2EntryRunner.exe` from R5900 set) |
-| 4 | Boot & IO triage | **IN PROGRESS** - reaches SIF init; stalls on SIF command 0x80000002 reply (9.3, 9.4) |
-| 5 | Loop & stabilise (title/menu, asset streaming, GS/SPU2) | pending |
+| # | Milestone | Progress | Status |
+|---|---|---|---|
+| 0 | Inventory & baseline (ELF id, serial, toolchain, build) | 100% | **PASS** |
+| 1 | Function boundaries via Ghidra export | 100% | **PASS** - R5900 language: 6569 fn / 36911 labels, 89.8% decoded |
+| 2 | Minimal recomp of generated C++ | 100% | **PASS** - 43,481 TUs, zero unhandled instructions |
+| 3 | Host build of generated game target | 100% | **PASS** - `ps2EntryRunner.exe` |
+| 4a | EE boot: CRT init, heap, SIF init (INIT_CMD/SET_SREG/CHANGE_SADDR) | 100% | **PASS** |
+| 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 85% | bind/call/end/version reply work; RPC_RDATA and real servers pending |
+| 4c | VBlank IRQ + multi-thread scheduling | 90% | 5 guest threads live; vblank worker signals waiters |
+| 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/LIBSD) | 30% | load request + version validation pass; modules not really loaded |
+| 4e | Display / GS init | 50% | GsPutIMR, GsSetCrt, 640x448 frames uploading; no drawn frame |
+| 5 | Disc / file I/O, audio, title/menu, gameplay | 0% | not started |
+
+**Rough overall: ~35% of boot-to-title bring-up.**
 
 ## 11. Active blocker
 
-EE spins in `FUN_0010b828` at `0x10B988` waiting on `*(u32*)0x32CB80 != 0` after
-sending SIF command 0x80000002 (SIF_CMD_INIT). The runtime has no IOP-side
-responder for EE SIF commands and never dispatches SIF1 (cause 6). Next step:
-recover the ack packet layout the game's SIF handler expects, then implement the
-responder in the runtime as an isolated, tracked patch.
+The boot thread enqueues a job (`FUN_00131020`) and polls its completion flag at
+`0x15B350`; the worker thread (`FUN_00131470`, created by `FUN_00131100` with
+sema 40) wakes on sema 40, enters job case 3 and then parks on semaphore 42 at
+`0x12FBD0` (its sound/stream queue `0x340D60`), so the job-completion flag is
+never cleared.
 
+Fix state carried in `tools/patches/0001-runtime-diagnostics.patch`:
+- `PS2X_IRQ_THREAD_STACK`: invocation stacks on the interrupted thread's `sp`.
+- `EnableIntc`/`DisableIntc` return the previous enable state.
+- `ReferSemaStatus` returns the semaphore id (not 0).
+- `PS2X_SIF_RESPOND`: responder for INIT_CMD / RPC_BIND / RPC_CALL / RPC_END.
+- `PS2X_SIF_BOOT_READY`: raise reg4 bit 0x40000.
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
