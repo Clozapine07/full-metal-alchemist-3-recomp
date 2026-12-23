@@ -717,6 +717,28 @@ and both are now waiting on semaphores that current emulation never signals.
 Next: find who is supposed to signal sema 27/28 (likely a VSync/GS callback or
 an IOP RPC reply).
 
+### 9.21 ps2sdk reference: the cids are standard SIF RPC commands
+
+Cloned `ps2dev/ps2sdk` into `tools/ref/ps2sdk` (ignored, not committed). From
+`common/include/sifcmd-common.h`:
+
+| cid | ps2sdk name | our usage |
+|---|---|---|
+| 0x80000000 | `SIF_CMD_CHANGE_SADDR` | cb0 (0x10b100) |
+| 0x80000001 | `SIF_CMD_SET_SREG` | cb1 (0x10b0e0) |
+| 0x80000002 | `SIF_CMD_INIT_CMD` | init gate |
+| 0x80000008 | `SIF_CMD_RPC_END` | cb8 (0x10bb28) completion |
+| 0x80000009 | `SIF_CMD_RPC_BIND` | cb9 (0x10bde8) bind request |
+| 0x8000000A | `SIF_CMD_RPC_CALL` | cba (0x10bfd8) call request |
+| 0x8000000C | `SIF_CMD_RPC_RDATA` | cbc (0x10bbe0) return data |
+
+Packet header is `{u32 psize:8, dsize:24; void* dest; int cid; u32 opt}` — exactly
+the `{0x40, 0, cid, 0}` shape observed on the wire. The IOP-side reference
+implementation is `iop/system/sifcmd/src/sifcmd.c` (registers handlers for
+CHANGE_SADDR / SET_SREG / INIT_CMD) and `iop/system/sifcmd/src/sifrpc.c`
+(RPC_END/BIND/CALL/RDATA). This is the blueprint for replacing the echo
+experiments with a proper IOP-side responder.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
