@@ -645,6 +645,52 @@ emulate the module-load side: either answer the `0x80000006`/`0x8000000A` pair
 with real IRX bytes from the user's own disc image and register the loaded
 module, or wire the ps2xIOP module loader to actually load the IRX.
 
+### 9.18 Module-load request path (in progress)
+
+`FUN_00110b70` (load wrapper) flow:
+
+```c
+lVar3 = FUN_00110398();            // 0x80000006 request + 0x8000000A command
+if (lVar3 >= 0) {
+    lVar3 = FUN_00110498();        // version/name validation
+    if (lVar3 == 0) { FUN_001200d8(0x32fe08, path, 0xfc); ... return success }
+    else return 0xfffefffc;
+} else return 0xffff0000;
+```
+
+* `FUN_00110398` loops `FUN_0010be98(0x330000, 0x80000006, 0)` until
+  `*(u32*)0x330024 != 0`, then calls `FUN_0010c068(0x330000, 0xff, 0, 0, 0,
+  0x32fe00, 4, 0)` and copies `*(0x32fe00)` into `*(0x330028)`.
+* `FUN_00110498` compares 4 bytes at `0x330028` with the literal at `0x30c84c`
+  (`"2550"`; nearby `0x30c840` holds `"PsIIlibkernl2550"` — the IOP kernel version
+  string) and with the pointer at `0x30c924` (`0x00324ca0`, near `"rom0:UDNL "`),
+  using `FUN_0011e4b8` (a SIMD memcmp). Returns 0 on the accepted combination.
+* `FUN_0010c068` is the `0x8000000A` command wrapper; its reply supplies
+  `+0x28` (and `+0x24`/`+0x2c`) that end up in `0x330028`.
+
+So the game expects the IOP's reply to carry the IOP kernel version
+(`"2550"`-style) for `FUN_00110498` to accept, then it proceeds to actually load
+the module via `FUN_001200d8`. Next: set `+0x28` in the `0x8000000A` completion
+record to the expected bytes and see whether the load loop at `0x12CB94` exits.
+
+### 9.19 Module-load version reply accepted; GS initialised; frames uploading
+
+Providing the 4-byte IOP kernel version string `"2550"` at the load buffer
+(`*(request+0x28)`, observed `0x32fe00`) in the `0x8000000A` completion lets
+`FUN_00110498` pass. The load loop at `0x12CB94` exits, and the game reaches
+display initialisation:
+
+```
+PS2 GsPutIMR:  new=0x65280 ... pc=0x1049228
+PS2 GsSetCrt: interlaced=1, videoMode=2, frameMode=0
+[frame:upload] idx=0 tick=1 displayFbp=0 sourceFbp=0 size=640x448 preferred=0
+... (185 stdout lines, frame uploads every tick)
+```
+
+The EE thread now sits around `pc=0x1275A4` (`FUN_00127588` wrapper around
+WaitSema `0x109020` / PollSema `0x109030`), so there is a new wait after the
+display init.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
