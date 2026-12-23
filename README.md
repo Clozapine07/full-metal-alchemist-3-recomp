@@ -42,15 +42,15 @@ address: retail and any fan-patched ELF are separate targets.
 | Recompilation and game build (43,481 TUs) | 100% | clean regenerate → build → run reproducible |
 | EE CRT init, heap, entry | 100% | runs to SIF |
 | SIF init (`INIT_CMD`, `SET_SREG`, `CHANGE_SADDR`) | 100% | answered through the guest's own callback path |
-| SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 85% | bind/call/end/version reply work; RPC_RDATA and real servers not yet |
+| SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 90% | bind/call/end work; rpc 0/3/4 reply data served via recv buffer; real IOP servers not yet |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `LIBSD`) | 30% | load request/version validation passes; modules are not really loaded/run |
-| VBlank interrupts and multi-thread scheduling | 90% | VBlank IRQ fires, 5 guest threads live, vblank worker signals waiters |
-| Display / GS initialisation | 50% | `GsPutIMR`, `GsSetCrt`, 640x448 frame uploads ticking; no drawn frame |
+| VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires, 9 guest threads live, stream consumer reaches sema 35 and drains `0x336700` |
+| Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 0% | not started |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached |
 
-Rough overall: **about 35%** of a boot-to-title bring-up. The EE side runs
+Rough overall: **about 40%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup; what is
 still missing is the real IOP side (module loading, disc I/O, sound) and the
 game's own job-queue/worker hand-off that currently parks the last worker on a
@@ -157,10 +157,11 @@ body extends past it and that failure disappears.
 | Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
 | Disc I/O, audio, title/menu, gameplay | not started |
 
-**Current wall:** the boot thread enqueues a job (`FUN_00131020`) and polls its
-completion flag at `0x15B350`; the worker thread (`FUN_00131470`) wakes on sema
-40 and then parks on semaphore 42 at `0x12FBD0` (its sound/stream queue), so the
-flag is never cleared.
+**Current wall:** stream consumer thread 4 now drains
+`0x336700` (sema 35) and 9 guest threads are live with GIF DMA packets flowing,
+but the main thread cycles in `0x1541C0..0x1542B0` (poll sema / `FUN_0010C068`
+RPC / wait, creating a sema each pass) — a retry loop on an RPC reply that the
+game-side server never satisfies.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ

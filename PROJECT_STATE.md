@@ -787,6 +787,31 @@ id=5  entry=0x131470  stack=0x33b240 size=0x1100 prio=46  job worker (sema 40), 
   serviced -> sema 42 stays unsignalled -> completion flag never cleared ->
   `0x15B350` polls forever.
 
+### 9.24 Thread 4 unblocked; RPC numbers now served; GS DMA active (9 threads)
+
+Minimal RPC reply semantics implemented in the `0x8000000A` completion handler
+(`PS2X_SIF_RESPOND`), derived from the decompiled wrappers:
+
+| rpc number | reply | consumer |
+|---|---|---|
+| 0 | 2 | `FUN_00117CC8(1)` — the `0x12FDF8` check |
+| 3 | 0x12 | `FUN_001184A8` |
+| 4 (recv size 4) | 0 | `FUN_00118540` |
+| 4 (recv size 8) | 1, second word 0 | `FUN_00118168` |
+| others | 2 | generic |
+
+Result: thread 4 passes `FUN_00117CC8(1) == 2`, reaches **`WaitSema(35)` at
+`0x12FF20`**, and is woken by the worker's `SignalSema(35)` — the `0x336700`
+ring is drained.
+
+State after the change (run 66):
+* **activeThreads = 9** (was 5);
+* `dma=1` ticks and GS traffic in stdout: `[gs:copy-reg]`, `[gs:gif]` packets
+  (`idx=2 size=8208 nloop=512 flg=2 nreg=16`) — the game is issuing GIF DMA;
+* main thread now cycles in `0x1541C0..0x1542B0` (poll sema / `FUN_0010C068` RPC
+  / wait), creating a sema per iteration (ids 608-610 seen) — likely a retry
+  loop on an unsatisfied RPC reply.
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
@@ -796,28 +821,22 @@ id=5  entry=0x131470  stack=0x33b240 size=0x1100 prio=46  job worker (sema 40), 
 | 2 | Minimal recomp of generated C++ | 100% | **PASS** - 43,481 TUs, zero unhandled instructions |
 | 3 | Host build of generated game target | 100% | **PASS** - `ps2EntryRunner.exe` |
 | 4a | EE boot: CRT init, heap, SIF init (INIT_CMD/SET_SREG/CHANGE_SADDR) | 100% | **PASS** |
-| 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 85% | bind/call/end/version reply work; RPC_RDATA and real servers pending |
-| 4c | VBlank IRQ + multi-thread scheduling | 90% | 5 guest threads live; vblank worker signals waiters |
+| 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 90% | bind/call/end work; rpc 0/3/4 reply data served; real IOP servers pending |
+| 4c | VBlank IRQ + multi-thread scheduling | 95% | 9 guest threads live; stream consumer drains 0x336700 |
 | 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/LIBSD) | 30% | load request + version validation pass; modules not really loaded |
-| 4e | Display / GS init | 50% | GsPutIMR, GsSetCrt, 640x448 frames uploading; no drawn frame |
+| 4e | Display / GS init | 65% | GsPutIMR, GsSetCrt, GIF DMA active; frame uploads; no drawn frame |
 | 5 | Disc / file I/O, audio, title/menu, gameplay | 0% | not started |
 
-**Rough overall: ~35% of boot-to-title bring-up.**
+**Rough overall: ~40% of boot-to-title bring-up.**
 
 ## 11. Active blocker
 
-The boot thread enqueues a job (`FUN_00131020`) and polls its completion flag at
-`0x15B350`; the worker thread (`FUN_00131470`, created by `FUN_00131100` with
-sema 40) wakes on sema 40, enters job case 3 and then parks on semaphore 42 at
-`0x12FBD0` (its sound/stream queue `0x340D60`), so the job-completion flag is
-never cleared.
-
-Fix state carried in `tools/patches/0001-runtime-diagnostics.patch`:
-- `PS2X_IRQ_THREAD_STACK`: invocation stacks on the interrupted thread's `sp`.
-- `EnableIntc`/`DisableIntc` return the previous enable state.
-- `ReferSemaStatus` returns the semaphore id (not 0).
-- `PS2X_SIF_RESPOND`: responder for INIT_CMD / RPC_BIND / RPC_CALL / RPC_END.
-- `PS2X_SIF_BOOT_READY`: raise reg4 bit 0x40000.
+Thread 4 now drains `0x336700` and 9 guest threads run with GIF DMA active.
+The main thread cycles in `0x1541C0..0x1542B0` (poll sema, `FUN_0010C068` RPC,
+wait) and creates a sema on each pass (ids 608-610 seen) — a retry loop waiting
+on RPC reply data that is not yet matched by the responder rule table (section
+9.24). Next: decompile the wrapper around `0x1541C0` / the rpc number it calls
+and add its reply value.
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
