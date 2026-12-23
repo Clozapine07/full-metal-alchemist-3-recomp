@@ -812,6 +812,37 @@ State after the change (run 66):
   / wait), creating a sema per iteration (ids 608-610 seen) — likely a retry
   loop on an unsatisfied RPC reply.
 
+### 9.25 What the 0x10000 loop is: streaming thread waiting on the IOP RPC server
+
+`FUN_00154010` (entry 0x154010, sp 0x36a110) is the thread that cycles at
+`0x1541C0..0x1542B0`:
+
+```c
+FUN_00127490(vsyncNode, 1);
+loop:
+  if (first) WaitSema(0x32b61c); else --first
+  if (PollSema(0x32b620) == 0x32b620) {
+      if (FUN_00152300(0x32b628) != 0) {
+          while (FUN_0010c068(0x3691b0, 0x36c538, 0, 0x36c500, 0x40, 0x36c500, 0x10, 0) != 0) {
+              FUN_00127588(vsyncNode, 1);
+              ... retry same RPC ...
+          }
+      }
+  }
+  // then reads a 0x40-byte request slot at 0x36b500 + idx*0x40
+  if (*(u32*)(slot + 0x38) == 0x10000) { ... copies fields, loops over chunks up to 0x2000 ... }
+```
+
+So it is the **streaming/file-read RPC client**: it polls a sema for work, then
+sends RPC `0x10000` (or `0x36c538`) with a 0x40-byte send buffer at `0x36c500`
+and a 0x10-byte receive buffer at the same address, and retries until the call
+returns 0. Our responder's generic reply (`2`) makes `FUN_0010c068` return 0 and
+the thread loops issuing new requests — but no IOP server ever fills the 0x10
+byte reply / does the read, so the stream never advances.
+
+This is the point where a real IOP side is needed (IRX modules loaded and run,
+RPC bound to their SIDs), rather than reply-value emulation.
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
