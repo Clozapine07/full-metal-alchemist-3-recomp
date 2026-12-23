@@ -433,6 +433,47 @@ config (43,481 TUs), rebuilding, and running with `PS2X_SIF_RESPOND=1` reproduce
 the gate exit exactly: `flag0=0x1`, `pc=0x10bf70`, third DMA `size=0x40`
 (`src=0x2032cc00`). Run 27.
 
+### 9.11 Decompiled protocol: cb8/cb9 and the echo experiment
+
+Using `tools/ghidra_scripts/DecompileAt.java` (Ghidra decompiler on the R5900
+project), the callback table is fully populated:
+
+```
+cb0=0x10b100  cb1=0x10b0e0  cb8=0x10bb28  cb9=0x10bde8  cba=0x10bfd8  cbc=0x10bbe0
+```
+
+The init routine registers `{cb8..cbc}` with arg `0x32e400`. Key routines:
+
+* `FUN_0010be98` (the caller that blocks): creates a sema, sends SIF command
+  `0x80000009` with a `0x40`-byte packet, then `WaitSema`s. So the sema is
+  signalled by the reply path.
+* `FUN_0010bde8` (`cb9`, cid `0x80000009`): allocates a reply record, copies
+  `+0x14`, `+0x1c`, looks up `+0x20`, then sends SIF command `0x80000008`
+  (`0x40` bytes) via `FUN_0010b610`.
+* `FUN_0010bb28` (`cb8`, cid `0x80000008`): reads `+0x20`; if `0x80000009`
+  copies result fields (`+0x24`, `+0x28`, `+0x2c`) into the caller struct,
+  then calls `iSignalSema(caller[2])`, frees, and clears the handle.
+
+`PS2X_SIF_RESPOND` now also **echoes** outgoing `0x80000009` / `0x80000008`
+packets back into the ring (`psize` forced to `0x40`). Trace with
+`PS2X_BRANCH_TRACE`:
+
+```
+[sceSifSetDma:ECHO] cid=0x80000009 -> ring echo bytes=0x40
+[branch] indirect -> 0x10bde8 ... rec: 0x0 0x0 0x80000009 0x0 0x5 0x2032cc00 0x2 0x331528
+[sceSifSetDma:DESC] src=0x2032d400 size=0x40          (cb9 sends 0x80000008)
+[sceSifSetDma:ECHO] cid=0x80000008 -> ring echo bytes=0x40
+[branch] indirect -> 0x10bb28 ...
+[EeScheduler] thread 1 reached pc=0 from branch_pc=0x10bfd0 ra=0x0; treating as thread exit
+```
+
+So the sema **is** signalled, `WaitSema` returns, and `FUN_0010be98` finishes —
+but then thread 1 exits at `0x10bfd0` with `ra=0`. Either the thread was always
+a one-shot and the next step is the main thread, or the echoed result fields
+(`+0x24/+0x28/+0x2c`) are wrong and the caller took an error path. The caller
+chain to check is `0x117A2C` (`jal 0x10B828` SIF init) → `0x117A34` (`jal
+0x108ED0`) and the 13 callers of `FUN_0010be98`.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
