@@ -474,6 +474,39 @@ a one-shot and the next step is the main thread, or the echoed result fields
 chain to check is `0x117A2C` (`jal 0x10B828` SIF init) → `0x117A34` (`jal
 0x108ED0`) and the 13 callers of `FUN_0010be98`.
 
+### 9.12 Root cause of the `ra=0` thread exit: callback stack overlaps the thread stack
+
+Trace with `PS2X_SEMA_TRACE` / `PS2X_BRANCH_TRACE` / `PS2X_ASYNC_TRACE`:
+
+```
+[branch] JAL -> 0x10be98 src=0x117abc ra=0x117ac4 ...          (entry: ra correct)
+[WaitSema] enter id=4 pc=0x10bf70 ra=0x10bf70 sp=0x1fbfec0 slot+60=0x0
+[WaitSema] leave pc=0x10bf70 ra=0x10bf70
+[EeScheduler] thread 1 reached pc=0 from branch_pc=0x10bfd0 ra=0x0; treating as thread exit
+[asyncStack] reserve size=0x4000 top=0x1fc0000 base=0x1fbc000 returned=0x1fbfff0
+```
+
+* At the JAL, `ra = 0x117ac4` is correct; the prologue at `0x10beb8` emits
+  `WRITE64(sp+96, GPR_U64(ra))`, with `sp = 0x1fbfec0`, so the saved `ra` lands at
+  **`0x1FBFF20`**.
+* By the time `WaitSema` is reached, the qword at `0x1FBFF20` is already **0** — the
+  saved return address is clobbered before the wait.
+* `reserveAsyncCallbackStack` returns **`0x1fbfff0`** with base `0x1fbc000` — that
+  region `[0x1fbc000, 0x1fbfff0]` directly covers the active thread frame
+  (`0x1fbfec0..0x1fbff30`, including `0x1FBFF20`).
+* So every SIF handler invocation (`cb1`, `cb9`, `cb8`) that runs with
+  `sp = invocationStackTop()` writes over the interrupted thread's frame. That is
+  why `ld ra, 0x60(sp)` restores 0 and `jr ra` exits the thread.
+* `excludeAsyncCallbackStackRange` (`System.cpp:538`) sets
+  `m_asyncCallbackStackTop = base` from the guest's `SetupStack` argument; with
+  this title the resulting async stack still overlaps the live frame.
+
+**Fix direction:** make the invocation/callback stack not share a range with the
+guest thread stack (e.g. reserve callback stacks from a region excluded against
+*all* thread stacks, or move the async stack floor below the lowest thread stack,
+or run interrupt invocations on the interrupted thread's own stack like real EE
+hardware, which uses the current thread stack for interrupts). No fix applied yet.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
