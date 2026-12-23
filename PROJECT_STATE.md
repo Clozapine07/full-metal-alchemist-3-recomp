@@ -425,6 +425,14 @@ So the responder approach is validated: the guest's own dispatch path consumed
 the synthesized packet. What remains is one response rule per command id, and
 the next one (`0x80000009`) must satisfy handler `0x11BDE8`.
 
+### 9.10 Clean regeneration confirms the result
+
+`config/fma3.toml` is back to no `entry_points` (the four candidate addresses are
+interior labels of `FUN_0011b770`). Recompiling from scratch with the reverted
+config (43,481 TUs), rebuilding, and running with `PS2X_SIF_RESPOND=1` reproduces
+the gate exit exactly: `flag0=0x1`, `pc=0x10bf70`, third DMA `size=0x40`
+(`src=0x2032cc00`). Run 27.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
