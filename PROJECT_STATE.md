@@ -370,6 +370,33 @@ ring snapshot at `sceSifSetDma` time is all zeros (`[sceSifSetDma:RING] 0x0 ...`
 so the EE is not enqueueing the response itself — it is waiting for the IOP to
 write it.
 
+### 9.8 First responder experiment: ring drained, callback still silent
+
+Added `PS2X_SIF_RESPOND` (env-gated experiment in `SIF.cpp`): when a DMA carries
+`cid == 0x80000002`, the runtime writes the response packet the contract implies
+into the ring at `0x32C980`:
+
+```
+{0x10, 0, 0x80000001, 0, idx=0, value=1, 0, 0}
+```
+
+Readback immediately after the write confirms it lands (`readback(cached)=0x10`,
+`readback(uncached)=0x10`), and both mirrors resolve. At the next tick the ring's
+first word is back to 0, so handler `0x10B650` **does** run and clears the count.
+But `flag0` stays 0 — `cb1` (`0x10b0e0`, registered in the dispatch table as
+`entry_0010b0e0_0x10b0e0`) never writes `flags[0]`.
+
+Remaining suspects, in order:
+
+1. The handler's stack copy at `0x10B6B0` uses `LQ`/`SQ` (MMI opcode `0x1E`/`0x1F`)
+   to move 16-byte chunks; if that translation is off, the `cid` read at `sp+8`
+   is not `0x80000001` and the handler takes the `bgez` branch to `0x10B728`.
+2. The `jalr a2` indirect call into `0x10b0e0` resolves but the callback's delay
+   slot store (`sw v1, 0(v0)`) writes to a different address than `0x32CB80`.
+
+Next check: read the generated `FUN_0010b650_0x10b650.cpp` around the copy loop
+and confirm the `LQ`/`SQ` and `jalr` emissions match the expected semantics.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
