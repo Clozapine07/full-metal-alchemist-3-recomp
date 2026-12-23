@@ -1,0 +1,71 @@
+# ---------------------------------------------------------------------------
+# Never commit game media, or anything derived from it.
+# ---------------------------------------------------------------------------
+*.iso
+*.ISO
+*.img
+*.irx
+*.IRX
+*.cnf
+*.CNF
+*.elf
+*.ELF
+game/
+disc/
+config/*.csv
+config/*.toml
+config/output/
+recomp_out*/
+ghidra_proj/
+*.gpr
+*.rep
+
+# ---------------------------------------------------------------------------
+# Build outputs
+# ---------------------------------------------------------------------------
+build/
+out/
+*.exe
+*.dll
+*.lib
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.map
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+
+# ---------------------------------------------------------------------------
+# Local toolchain, third-party checkouts and downloads
+# (clone/fetch these, do not vendor them)
+# ---------------------------------------------------------------------------
+ps2recomp/
+tools/ghidra/
+tools/downloads/
+*.zip
+
+# ---------------------------------------------------------------------------
+# Run artefacts and logs
+# ---------------------------------------------------------------------------
+*.out
+*.err
+*.log
+logs_*.txt
+run*.out
+run*.err
+mc0/
+mc1/
+imgui.ini
+
+# ---------------------------------------------------------------------------
+# Editors / OS
+# ---------------------------------------------------------------------------
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+.DS_Store

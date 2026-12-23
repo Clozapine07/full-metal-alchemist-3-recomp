@@ -1,0 +1,40 @@
+# PS2Recomp configuration template.
+# Copy this file, point the three paths at your own files, then run:
+#   ps2_recomp.exe <your-config>.toml
+#
+# No game data is stored here - only paths and policy flags.
+
+[general]
+# The ELF you extracted from your own disc.
+input = "C:/path/to/extracted/SLPM_XXX.XX"
+
+# Where the generated C++ goes. One .cpp per function plus register_functions.cpp.
+output = "C:/path/to/recomp_out"
+
+# Function map exported by the Ghidra script (see tools/export_ghidra.bat).
+# Leave empty to let the recompiler fall back to its own discovery - on a
+# stripped ELF the Ghidra map is normally better.
+ghidra_output = "C:/path/to/config/game.csv"
+
+# false -> one file per function (recommended: parallel compilation, smaller TUs)
+single_file_output = false
+
+# Reduce peak memory during generation at the cost of output speed.
+low_memory_mode = false
+
+# 0 -> nproc-1 workers, 1 -> serial, N -> exactly N.
+output_worker_threads = 0
+
+# Keep false: syscalls are handled instruction-driven at runtime.
+patch_syscalls = false
+
+# These two are on by default in the Ghidra export and are safe to keep.
+patch_cop0 = true
+patch_cache = true
+
+# Names from PS2_SYSCALL_LIST / PS2_STUB_LIST to force as stubs.
+# Address binding form for stripped ELFs: "sceCdRead@0x00123456"
+stubs = []
+
+# Functions that should not be recompiled at all. Add only with evidence.
+skip = []
