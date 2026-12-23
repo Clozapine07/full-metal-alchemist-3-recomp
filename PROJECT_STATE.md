@@ -863,6 +863,31 @@ client waiting on the same CD/DVD server (`sceCdRead` path). The real fix is
 loading `cdvdfsv` (and the other IRX: SIO2MAN, PADMAN, MCMAN, LIBSD) into
 `ps2xIOP` and routing the EE RPC calls there instead of fabricating replies.
 
+### 9.27 ps2xIOP module loading works from the runtime hook
+
+Experiment (`PS2X_IOP_MODULE=<abs path>` in the SIF stub calls
+`runtime->loadIopModule(path)` once):
+
+```
+[ps2xIOP] [IOP] loaded IRX id=1 entry=0x10634 base=0x10000 start=0 exports=sio2man
+[iop] load ...\game\SIO2MAN.IRX handled=1 moduleId=1 startResult=0
+```
+
+* Disc IRX files (`game\SIO2MAN.IRX`, `PADMAN.IRX`, `MCMAN.IRX`, `LIBSD.IRX`,
+  `MCSERV.IRX`) are proper ELF IRX and load fine into `ps2xIOP`.
+* `IOPRP255.IMG` ROMDIR modules are headerless raw images (`CDVDFSV.IRX` begins
+  `21 88 00 00`, no ELF magic) — `loadIopModule` rejects them as
+  "invalid/non-MIPS IRX ELF". Extracted to `game\ioprp\` by
+  `tools/ioprp_extract.py`; loading them needs a raw-image path, not ELF.
+* `IopSubsystem::canBindRpc(sid)` = route in HLE `routes` map or
+  `emulator.hasRpcServer(sid)`; `handleRpc` runs the emulated IOP server
+  (`IopRpcBridge::handleRpc` copies send data to the server buffer, runs the
+  function on the R3K interpreter, copies the reply back to the EE buffer).
+
+Next wiring: build `RpcRequest` from the EE `RPC_BIND`/`RPC_CALL` packets in
+`SIF.cpp`, call `runtime->handleIopRpc`, and load the disc IRX (SIO2MAN etc.) or
+a raw CDVDFSV image as needed per SID.
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
