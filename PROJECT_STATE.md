@@ -230,7 +230,7 @@ FUN_0010b828 [0x0010B828..0x0010B9C4]
 `*(u32*)0x0033CB80 != 0`.
 
 `0x0032CB80` is a 32-entry dword flag array, zeroed by the initializer at
-`0x10B1E0..0x10B224` (which also sets up a descriptor at `0x33CA58`: `+16 = 32`,
+`0x10B1E0..0x10B224` (which also sets up a descriptor at `0x32CA58`: `+16 = 32`,
 `+28 = 0x32CB80`, and zeroes 32 x 8-byte entries at `0x32CA80`). The setter
 `FUN_0010b128(i, v)` has no direct `jal` caller; the flags are written through
 the descriptor pointer.
@@ -286,7 +286,7 @@ appears:
 ```
 
 `0x10B650` is the game's SIF0 completion handler. It reads a command/reply buffer
-through a pointer stored at `0x33CA58`, parses 16-byte records into a stack
+through a pointer stored at `0x32CA58`, parses 16-byte records into a stack
 buffer, calls `0x1093D0`, then indexes a callback table at `s0+0x0C` (8-byte
 entries `{fn, arg}`) using the record's word at `+8`, and `jalr`s the function
 pointer with the record as `a0`. It also walks a second table at `s0+0x14`.
