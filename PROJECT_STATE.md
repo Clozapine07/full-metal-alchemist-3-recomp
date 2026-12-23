@@ -618,6 +618,33 @@ when written) plus the `0x8000000A` completion rule:
   (no `[run:tick]` lines even in a plain no-env run 49), so the next stall is
   outside the SIF path.
 
+### 9.17 After SIF: the game tries to load IOP modules from the disc
+
+Watch trace (`PS2X_SIF_WATCH=1`) shows the thread alternating
+`pc=0x12cb14 -> 0x10b650 -> 0x12cb94`, ending in a loop at `0x12CB94`:
+
+```
+0x12CB80  a0 = 0x325FE0 ("cdrom0:\SIO2MAN.IRX;1"), a1 = 0, a2 = 0
+0x12CB8C  jal 0x110D98                      ; FUN_00110D98 -> FUN_00110b70
+0x12CB94  bltz v0, 0x12CB80                 ; retry until module load returns >= 0
+```
+
+Strings at `0x325FE0`/`0x326000`/`0x326020`: `cdrom0:\SIO2MAN.IRX;1`,
+`cdrom0:\PADMAN.IRX;1`, `cdrom0:\MCMAN.IRX;1`.
+
+Decompiled `FUN_00110b70` (the load wrapper): calls `FUN_00110398` then
+`FUN_00110498`; returns `0xfffefffc`/`0xffff0000` on failure. `FUN_00110398`
+calls `FUN_0010be98(0x330000, 0x80000006, 0)` in a loop (so cid `0x80000006` is
+the IOP "load module / check" request) and then `FUN_0010c068(0x330000, 0xff, 0,
+0, 0, 0x32fe00, 4, 0)` (the `0x8000000A` command with payload `0xff` and buffer
+`0x32fe00`). `FUN_00110498` compares strings at `0x330028` vs `0x30c84c` via
+`FUN_0011e4b8` (len 4) to validate the returned module name.
+
+So the boot is now at **IOP module loading from the disc**. The next work is to
+emulate the module-load side: either answer the `0x80000006`/`0x8000000A` pair
+with real IRX bytes from the user's own disc image and register the loaded
+module, or wire the ps2xIOP module loader to actually load the IRX.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
