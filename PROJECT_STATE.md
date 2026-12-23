@@ -691,6 +691,32 @@ The EE thread now sits around `pc=0x1275A4` (`FUN_00127588` wrapper around
 WaitSema `0x109020` / PollSema `0x109030`), so there is a new wait after the
 display init.
 
+### 9.20 Two threads parked after GS init
+
+With `PS2X_SEMA_TRACE=1` after GS init:
+
+```
+[WaitSema] enter id=25 pc=0x10c218 ... leave
+[WaitSema] enter id=26 pc=0x10c218 ... leave
+[WaitSema] enter id=27 pc=0x127690 ...   [sema] block thread=2 sema=27 pc=0x127690 sp=0x334680
+[WaitSema] enter id=28 pc=0x1275a4 ...   [sema] block thread=1 sema=28 pc=0x1275a4 sp=0x1fbffd0
+```
+
+* A second guest thread now exists (`thread=2`, stack `0x334680`), created
+  during display initialisation.
+* Thread 2 (`entry_00127688` region, `FUN_001275xx`) sits in `WaitSema(27)` at
+  `0x127690`: it loads `a0 = *(s1+4100)` = semaphore id at struct `+0x1004`,
+  then waits, then increments `*(s1+4108)` (`+0x100C`).
+* Thread 1 waits on `WaitSema(28)` at `0x1275A4` inside `FUN_00127588` (wrapper:
+  `WaitSema` when `a1 != 0`, else `PollSema` at `0x109030`).
+* Nothing further wakes either semaphore: no SIF traffic, no vsync path that
+  signals them.
+
+So after display init the game splits into a worker thread and a main thread,
+and both are now waiting on semaphores that current emulation never signals.
+Next: find who is supposed to signal sema 27/28 (likely a VSync/GS callback or
+an IOP RPC reply).
+
 ## 10. Milestones
 
 | # | Milestone | Status |
