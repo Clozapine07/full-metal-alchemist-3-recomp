@@ -768,6 +768,25 @@ threads**, runs its own job queue (`FUN_00131020` enqueue + `FUN_001310F0` flag
 poll), and currently sits at `0x15B350` polling a job-completion flag in a
 worker-thread queue (`FUN_00131100` creates the worker + sema).
 
+### 9.23 Guest thread map (PS2X_THREAD_TRACE)
+
+```
+id=2  entry=0x127620  stack=0x3336c0 size=0x1000 prio=5   vblank worker (sema 27, signals 37/33/28)
+id=3  entry=0x132760  stack=0x35c930 size=0x4000 prio=20  (blocked on sema 29)
+id=4  entry=0x12fd70  stack=0x3346f0 size=0x2000 prio=40  audio/stream consumer (ring 0x336700, semas 35/36)
+id=5  entry=0x131470  stack=0x33b240 size=0x1100 prio=46  job worker (sema 40), now blocked on sema 42 @0x12FBD0
+```
+
+* Worker thread 5 runs job case 3 -> `FUN_0012faa0(0x340d60, …)`:
+  `WaitSema(36)` (0x12FCFC), puts `0x340d60` into the ring at `0x336700`, `SignalSema(35)`, `SignalSema(36)`,
+  then `FUN_0012fbb0` -> `WaitSema(42)` at `0x12FBD0`.
+* Consumer thread 4 (`FUN_0012fd70`) is the one that waits on sema 35 at `0x12FF18`
+  and dispatches by `*(queue+4)` state; in trace it mostly parks on sema 37
+  (`WaitSema` wrapper `0x127588`) and is woken every VBlank by thread 2.
+* Because thread 4 never reaches the sema-35 wait, the `0x340d60` job is never
+  serviced -> sema 42 stays unsignalled -> completion flag never cleared ->
+  `0x15B350` polls forever.
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
