@@ -556,6 +556,45 @@ Interpretation: the game is polling the IOP with command `0x80000009` id
 The missing piece is populating/identifying the handler-list entry the IOP reply
 is supposed to match.
 
+### 9.15 Poll loop exits; next command is 0x8000000A
+
+`FUN_001179e8` (decompiled) is the boot thread after SIF init:
+
+```c
+FUN_0010b828(0);                       // SIF init (cleared earlier)
+while ((lVar2 = FUN_0010be98(0x331528, 0x80000592, 0)) < 0) { delay; }
+if (iRam0033154c != 0) break;          // 0x331528 + 0x24, written by cb8
+...
+FUN_0010b778(0x331580, 4);
+FUN_0010c068(0x331528, 0, 0, 0x331580, 4, 0x30f140, 0x10, 0);
+```
+
+The loop only exits when `*(u32*)0x33154C != 0`, which `cb8` fills from the reply
+record's `+0x24` (`puVar3[9] = *(param_1 + 0x24)`).
+
+Experiment in `PS2X_SIF_RESPOND`: when echoing a `0x80000008` completion, if
+`+0x24` is zero set it to `1`. Result:
+
+```
+[ECHO] cid=0x80000008 ... words: 0x40 0x0 0x80000008 0x0 0x0 0x2032cc00 0x0 0x331528 0x80000009 0x1 ...
+[sceSifSetDma:DESC] i=0 src=0x331580 dst=0x0 size=0x4 attr=0x0      <- FUN_0010c068 begins
+[sceSifSetDma:DESC] i=1 src=0x2032cc00 dst=0x0 size=0x40 attr=0x44
+[sceSifSetDma:PAYLOAD] i=1 words=6 0x440 0x0 0x8000000a 0x0 0x5 0x2032cc00
+[WaitSema] enter id=5 pc=0x10c218 ra=0x10c218 sp=0x1fbfe70
+[sema] block thread=1 sema=5 pc=0x10c218
+```
+
+The poll loop exits and the game moves on: it now sends **SIF command
+`0x8000000A`** (payload `0x440, 0, 0x8000000a, 0, 5, 0x2032cc00`) and blocks on
+semaphore 5 inside `FUN_0010c068` at `0x10c218`.
+
+`0x8000000A` dispatches to callback `cba = 0x10bfd8` (no Ghidra function symbol;
+it is a label between `FUN_0010be98` and `FUN_0010c068`). Disassembly shows it
+copies fields from the incoming record (`+0x14..+0x30`, `+0x34`, `+0x3C`) into a
+structure at `*(a0+0x34)` and may tail-jump to `0x109e90` (`j 0x109E90`) when
+`*(a2)` and `*(a2+4)` are zero. So the `0x8000000A` reply must carry a valid
+`+0x34` pointer and fields to complete `cb_a` and signal semaphore 5.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
