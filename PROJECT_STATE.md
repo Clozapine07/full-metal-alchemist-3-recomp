@@ -229,7 +229,7 @@ FUN_0010b828 [0x0010B828..0x0010B9C4]
 `lui 0x33` / `sll a0,2` / `lw v0, -0x3480(a0)`). So the game spins until
 `*(u32*)0x0033CB80 != 0`.
 
-`0x0033CB80` is a 32-entry dword flag array, zeroed by the initializer at
+`0x0032CB80` is a 32-entry dword flag array, zeroed by the initializer at
 `0x10B1E0..0x10B224` (which also sets up a descriptor at `0x33CA58`: `+16 = 32`,
 `+28 = 0x33CB80`, and zeroes 32 x 8-byte entries at `0x33CA80`). The setter
 `FUN_0010b128(i, v)` has no direct `jal` caller; the flags are written through
@@ -268,7 +268,7 @@ Runtime path findings:
 - `dispatchDmacHandlersForCause(..., 6)` (SIF1, IOP->EE) is never called from any
   runtime path, so the EE's SIF1 interrupt handler never runs.
 
-**Hypothesis:** the flag at `0x33CB80[0]` is set by the game's SIF command
+**Hypothesis:** the flag at `0x32CB80[0]` is set by the game's SIF command
 handler once the IOP acknowledges command 0x80000002. Nothing in the runtime
 answers it. Unblocking needs an IOP-side responder: consume the EE packet written
 to IOP memory, write the ack packet into EE memory, dispatch DMAC cause 6. The
@@ -294,6 +294,45 @@ pointer with the record as `a0`. It also walks a second table at `s0+0x14`.
 The runtime does invoke this handler (cause 5 is dispatched at the end of
 `sceSifSetDma`), but the reply buffer is never filled by an IOP, so the lookup
 finds nothing and no callback fires. No cause-6 (SIF1) handler is registered.
+
+### 9.6 Flag-gate experiment and the second wall
+
+With `PS2X_SIF_WATCH` the live state at the stall is:
+
+```
+[sif:watch] queuePtr=0x2032c980 queueFirstWord=0x0 flag0=0x0
+```
+
+(`0x32CA58` holds `0x2032C980`, the uncached mirror of the command buffer at
+`0x32C980`; its first word, the completion count, is 0, and `0x32CB80[0]` is 0.)
+
+Note on addresses: the structure base is **`0x32CA58`**, table `0x32CA80`, flag
+array `0x32CB80`, command buffer `0x32C980` (earlier notes that wrote `0x33...`
+were off by `0x10000`; the getter's `addiu -0x3480` on `lui 0x33` lands on
+`0x32CB80`).
+
+Re-raising DMAC cause 5 from the scheduler every 4096 iterations
+(`PS2X_SIF_REDISPATCH`) changed nothing: the handler still sees count 0. The
+runtime *does* dispatch handler `0x10B650` (twice, once per `sceSifSetDma`), but
+there is never a record in the ring for it to drain.
+
+Experiment (`PS2X_SIF_FORCE_FLAG`, env-gated, not a fix): write 1 into
+`0x32CB80[0]` after tick 240. Result: the spin exits, the game sends a **second**
+SIF command (`src=0x2032CC00 size=0x40 attr=0x44`) and then blocks at
+`0x10BF70`:
+
+```
+0x10BF68  jal 0x00109020     ; a0 = 8(s1)
+0x10BF70  jal 0x00108FF0     ; a0 = 8(s1)
+```
+
+`0x108FF0` is a blocking wait (semaphore/thread). So the init sequence is a
+chain of SIF commands, each gated on an IOP reply. Forcing flags only walks the
+chain one step at a time; it does not make the game run.
+
+**Conclusion:** the blocker is the missing IOP-side SIF command responder in the
+runtime. Nothing in this workspace can substitute for it, and no fabricated
+ack was committed.
 
 ## 10. Milestones
 
