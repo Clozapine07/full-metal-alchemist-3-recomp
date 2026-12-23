@@ -334,6 +334,42 @@ chain one step at a time; it does not make the game run.
 runtime. Nothing in this workspace can substitute for it, and no fabricated
 ack was committed.
 
+### 9.7 Callback table decoded: the response format the game expects
+
+Watching `0x32CA80` (32 x 8-byte `{fn, arg}` entries) at the stall gives:
+
+```
+cb0=0x10b100/0x32ca58   cb1=0x10b0e0/0x32ca58   cb2=0x0/0x0   cb3=0x0/0x0
+```
+
+Disassembly of both callbacks:
+
+```
+0x10B0E0 (cb1):  v0 = *(u32*)(a0+16); a2 = *(u32*)(a1+28); v1 = *(u32*)(a0+20);
+                 *(u32*)(a2 + v0*4) = v1; return
+                 -> flags[record[+16]] = record[+20]        (a1 = 0x32CA58, +28 = 0x32CB80)
+
+0x10B100 (cb0):  v0 = *(u32*)(a0+16); *(u32*)(a1+8) = v0; return
+                 -> struct[+8] = record[+16]
+```
+
+`0x10B650` drains a ring at `0x32C980` (pointer held in `0x32CA58`): it reads the
+low byte of the first word as a payload size, computes `(count + 30) >> 4` as the
+number of 16-byte chunks to copy to the stack, clears the count, then for the
+first chunk takes `cid = *(u32*)(chunk+8)`; if `cid` has bit 31 set, it indexes
+`cb[cid & 0x7FFFFFFF]` and calls `fn(chunk, arg)`.
+
+That is exactly the shape of a SIF command/response packet:
+`{psize, dest, cid, opt, ...payload}`. A response with `cid = 0x80000001`
+(selects `cb1`), `chunk[+16] = 0`, `chunk[+20] = 1` would execute
+`flags[0] = 1` — i.e. release the spin at `0x10B988`. `cid = 0x80000000` selects
+`cb0`. Those two ids are the ones the game's SIF library registers.
+
+No such response is ever written by the runtime, so `cb0`/`cb1` never run. The
+ring snapshot at `sceSifSetDma` time is all zeros (`[sceSifSetDma:RING] 0x0 ...`),
+so the EE is not enqueueing the response itself — it is waiting for the IOP to
+write it.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
