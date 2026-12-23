@@ -99,7 +99,7 @@ build\ps2x\ps2xRecomp\ps2_recomp.exe config\fma3.toml
 cmd /c "tools\build_game.bat game_r5900 C:\path\to\recomp_out_r5900"
 
 # 6. run and capture
-powershell -File tools\run_game.ps1 -Seconds 60 -Tag run2 ^
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_game.ps1 -Seconds 60 -Tag run2 ^
   -Exe build\game_r5900\ps2x_build\ps2xRuntime\ps2EntryRunner.exe
 ```
 
