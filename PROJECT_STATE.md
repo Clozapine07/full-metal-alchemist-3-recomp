@@ -241,24 +241,58 @@ The EE-side `sceSifSetDma` copies the descriptor into IOP memory
 never produces the reply, so the flag stays 0. Next check is whether the runtime
 invokes the SIF completion callback / IOP reply for that transfer.
 
+### 9.4 Payload trace: the EE sends SIF command 0x80000002 and waits for a reply
+
+Local diagnostic patch `tools/patches/0001-sif-dma-payload-trace.patch` (applied
+to `ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp`, env-gated by `PS2X_SIF_PAYLOAD`)
+prints the first words of each outgoing SIF packet. Result:
+
+```
+[sceSifSetDma:PAYLOAD] i=0 words=5 0x14 0x0 0x80000002 0x0 0x32c980
+[sceSifSetDma:PAYLOAD] i=0 words=4 0x10 0x0 0x80000002 0x1
+```
+
+The game sends SIF command **0x80000002** twice during init: first with a pointer
+to a 0x14-byte structure at `0x32c980`, then with argument 1.
+
+Runtime path findings:
+
+- `sceSifSetDma` (`SIF.cpp:637`) copies the packet into IOP memory, fires
+  `dispatchDmacHandlersForCause(..., 5)` (SIF0, EE->IOP) and returns a transfer id.
+- `IopRpcBridge::onSifTransfer` (`ps2xIOP/src/emulator/services/iop_rpc.cpp:340`)
+  is a no-op: the IOP side does nothing with an incoming EE transfer.
+- The only IOP->EE command path is `PS2IopHostAdapter::sendSifCommand`
+  (`ps2xRuntime/src/lib/ps2_iop_host.cpp:510`) -> `dispatchSifCommand`, reachable
+  only from an IOP module calling `sifcmd` imports. No IOP module or kernel image
+  is loaded; `ps2_runtime.cpp` has no IOPRP/kernel load path.
+- `dispatchDmacHandlersForCause(..., 6)` (SIF1, IOP->EE) is never called from any
+  runtime path, so the EE's SIF1 interrupt handler never runs.
+
+**Hypothesis:** the flag at `0x33CB80[0]` is set by the game's SIF command
+handler once the IOP acknowledges command 0x80000002. Nothing in the runtime
+answers it. Unblocking needs an IOP-side responder: consume the EE packet written
+to IOP memory, write the ack packet into EE memory, dispatch DMAC cause 6. The
+ack layout still has to be recovered from the game's handler; no reply has been
+fabricated.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
 |---|---|---|
 | 0 | Inventory & baseline (ELF id, serial, toolchain, build) | **PASS** |
 | 1 | Function boundaries via Ghidra export | **PASS** with R5900 language (6569 fn / 36911 labels, 89.8% decoded); failed pass with stock MIPS language kept as evidence in 6.0 |
-| 2 | Minimal recomp of generated C++ | **PASS** (MIPS-language set); R5900 set regenerating |
-| 3 | Host build of generated game target | **PASS** (`ps2EntryRunner.exe`, 6483 TUs + runtime) |
-| 4 | Boot & IO triage | **IN PROGRESS** — reaches entry, dies at first missing boundary (see 9) |
+| 2 | Minimal recomp of generated C++ | **PASS** (R5900 set: 43,481 TUs, zero unhandled instructions) |
+| 3 | Host build of generated game target | **PASS** (`ps2EntryRunner.exe` from R5900 set) |
+| 4 | Boot & IO triage | **IN PROGRESS** - reaches SIF init; stalls on SIF command 0x80000002 reply (9.3, 9.4) |
 | 5 | Loop & stabilise (title/menu, asset streaming, GS/SPU2) | pending |
 
 ## 11. Active blocker
 
-Boot stops during CRT init because the boundary source was truncated. Fixed at
-the source (6.1); the R5900 export is regenerating into `recomp_out_r5900`, which
-must then be built with `-DFMA3_RECOMP_DIR=<abs path>/recomp_out_r5900` and booted
-again. Expect the next wall to be a syscall/IOP/file-open question, not another
-boundary question.
+EE spins in `FUN_0010b828` at `0x10B988` waiting on `*(u32*)0x33CB80 != 0` after
+sending SIF command 0x80000002 (SIF_CMD_INIT). The runtime has no IOP-side
+responder for EE SIF commands and never dispatches SIF1 (cause 6). Next step:
+recover the ack packet layout the game's SIF handler expects, then implement the
+responder in the runtime as an isolated, tracked patch.
 
 ## 12. Working rules for this project
 
