@@ -739,6 +739,35 @@ CHANGE_SADDR / SET_SREG / INIT_CMD) and `iop/system/sifcmd/src/sifrpc.c`
 (RPC_END/BIND/CALL/RDATA). This is the blueprint for replacing the echo
 experiments with a proper IOP-side responder.
 
+### 9.22 VBlank IRQ was masked out: two syscall return-value bugs
+
+Tracing `EnableIntc`/`DisableIntc` showed the VBlank handler (`0x1275e8`,
+registered for INTC cause 2) never fired: mask was `0xfffffffb` (cause 2
+disabled) even though the game enabled it. The game's own code sequence is:
+
+```
+0x127660  AddIntcHandler(2, 0x1275e8, -1)
+0x12766C  EnableIntc(2)
+...
+FUN_00127490: prev = DisableIntc(2); ... link node ...; if (prev) EnableIntc(2);
+```
+
+Two runtime semantics were wrong:
+
+1. `EeScheduler::setIrqCauseEnabled` returned `KE_OK` (0) instead of the
+   previous enable state, so the restore pattern `if (prev) EnableIntc(2)`
+   always skipped re-enabling.
+2. `ReferSemaStatus` returned `KE_OK` instead of the semaphore id; the game's
+   vblank worker (`0x1276A8` loop) compares the return value with the id it
+   asked about and only then calls `SignalSema`.
+
+After fixing both: `[dispatchIrq] dmac=0 cause=2 handler=0x1275e8` fires every
+VBlank (639 in 12 s), the vblank worker wakes on sema 27 and signals the
+registered waiters. The game moves from two parked threads to **5 active
+threads**, runs its own job queue (`FUN_00131020` enqueue + `FUN_001310F0` flag
+poll), and currently sits at `0x15B350` polling a job-completion flag in a
+worker-thread queue (`FUN_00131100` creates the worker + sema).
+
 ## 10. Milestones
 
 | # | Milestone | Status |
