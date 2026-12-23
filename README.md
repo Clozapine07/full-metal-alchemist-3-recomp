@@ -42,8 +42,8 @@ address: retail and any fan-patched ELF are separate targets.
 | Recompilation and game build (43,481 TUs) | 100% | clean regenerate → build → run reproducible |
 | EE CRT init, heap, entry | 100% | runs to SIF |
 | SIF init (`INIT_CMD`, `SET_SREG`, `CHANGE_SADDR`) | 100% | answered through the guest's own callback path |
-| SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 90% | bind/call/end work; rpc 0/3/4 reply data served via recv buffer; real IOP servers not yet |
-| IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `LIBSD`) | 30% | load request/version validation passes; modules are not really loaded/run |
+| SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
+| IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires, 9 guest threads live, stream consumer reaches sema 35 and drains `0x336700` |
 | Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 0% | not started |
@@ -152,23 +152,27 @@ body extends past it and that failure disappears.
 | Host build of the game executable | done — links against the upstream runtime |
 | EE boot: CRT init, heap, SIF init | done |
 | SIF RPC handshakes (INIT_CMD / RPC_BIND / RPC_CALL / RPC_END) | done through the guest's own handlers |
-| IOP module loading (SIO2MAN / PADMAN / MCMAN) | in progress — request/version reply emulated, modules not really run |
-| VBlank IRQ + multi-thread scheduling | done — 5 guest threads live |
+| IOP module loading (SIO2MAN / PADMAN / MCMAN / MCSERV / LIBSD / MUSDVD) | done — LOADFILE loads all nine disc IRX, servers register |
+| VBlank IRQ + multi-thread scheduling | done — 9 guest threads live, GIF DMA active |
 | Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
-| Disc I/O, audio, title/menu, gameplay | not started |
+| Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
 
-**Current wall:** stream consumer thread 4 now drains
-`0x336700` (sema 35) and 9 guest threads are live with GIF DMA packets flowing,
-but the main thread cycles in `0x1541C0..0x1542B0` (poll sema / `FUN_0010C068`
-RPC / wait, creating a sema each pass) — a retry loop on an RPC reply that the
-game-side server never satisfies.
+**Current wall:** the EE RPC `0x10000` poll loop is broken. All nine disc IRX
+modules now load through the LOADFILE RPC into `ps2xIOP`; `MUSDVD.IRX` binds
+SID `0x1010`, serves its `0x10000`/`0x10016` calls and the streaming thread
+advances through chunks while frames keep uploading. Remaining work is the
+still-partial CDVD/LOADFILE HLE fidelity, IOP streaming throughput, and the
+game's next disc/audio hand-off.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
   clobbering `ra`);
 - `EnableIntc`/`DisableIntc` return the previous enable state;
 - `ReferSemaStatus` returns the semaphore id instead of 0;
-- SIF responder for `INIT_CMD`, `RPC_BIND`, `RPC_CALL`, `RPC_END` replies.
+- SIF packet protocol (`RPC_BIND`/`RPC_CALL`/`RPC_END`) routed between EE and
+  `ps2xIOP`; LOADFILE, IOP-heap and CDVDFSV RPC routes implemented; `Deci2Call`
+  send completion invokes the guest handler; ps2xIOP loads disc IRX by path and
+  dispatches their registered RPC servers.
 
 Earlier walls are recorded in [PROJECT_STATE.md](PROJECT_STATE.md) (§9).
 

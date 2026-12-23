@@ -888,6 +888,49 @@ Next wiring: build `RpcRequest` from the EE `RPC_BIND`/`RPC_CALL` packets in
 `SIF.cpp`, call `runtime->handleIopRpc`, and load the disc IRX (SIO2MAN etc.) or
 a raw CDVDFSV image as needed per SID.
 
+### 9.28 SIF RPC packet routing + real disc IRX load; MUSDVD answers 0x10000
+
+Implemented the IOP-side SIF RPC bridge instead of fabricating replies:
+
+* `SIF.cpp` now decodes EE `SIF_CMD_RPC_BIND`/`RPC_CALL` packets (0x80000009 /
+  0x8000000a) and sends the real 0x40-byte `SIF_CMD_RPC_END` (0x80000008)
+  records back through the guest's SIF receive buffer + DMAC SIF0 handler.
+  Bind returns the loaded IRX's real `serverData`/`buffer` pointers;
+  calls build an `RpcRequest` from the packet's cd/rpc/send/recv fields and
+  dispatch through `PS2Runtime::handleIopRpc`.
+* `ps2xIOP` gained `queryRpcServer()` and HLE routes for the boot services:
+  `0x80000003` IOP heap (allocate/free), `0x80000006` LOADFILE (GET_VERSION
+  returns `"2550"`, MOD_LOAD calls `loadModule(path,args)` against the disc
+  VFS), and CDVDFSV SIDs `0x80000592/3/5/7/A/C` (init, SCMD, NCMD,
+  SEARCHFILE, DISKREADY) backed by `IopCdvd`'s scan/search/read helpers on the
+  host `cdRoot` tree. Extracted the missing `MUSDVD.IRX`, `CFC.DIG`,
+  `DATA0.`, `DSI/`, `XA/` from the user's disc into `game/` (ignored).
+* `Deci2Call` is compiled in release builds; `ReqSend` (code 3) queues the
+  registered guest handler events 3/4 so the libkernl debug print loop clears
+  its busy flag instead of spinning.
+* Lowered the IOP RPC priority-wait cap to four 2K slices: MUSDVD's priority-39
+  polling thread otherwise kept `handleRpc` waiting the full IOP second on
+  every call.
+* Extracted the remaining disc files so `IopCdvd`'s virtual ISO can find
+  `\CFC.DIG;1`.
+
+Verified with `tools/run_game.ps1 -Seconds 10` (`PS2X_IRQ_THREAD_STACK=1
+PS2X_SIF_BOOT_READY=1`, up-to-date `game_r5900` executable, no
+`PS2X_SIF_RESPOND`):
+* `SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MODMIDI`, `MODHSYN`,
+  `MODMSIN`, `MUSDVD` all load (ids 1..9, starts 0/2, exports logged);
+* binds resolve to real IRX server pointers: `MUSDVD` SID `0x1010` `sd=0x71ae0`
+  `buf=0x669e0`, `SIO2MAN` SID `0x80000100`, `PADMAN` `0x80000101`, `MCSERV`
+  `0x80000400`;
+* the stream thread calls `0x1010` rpc `0x10000` with 0x2000-byte chunks;
+  70 chunk DMAs were served in 10 s with the source cursor advancing
+  `0x58df10..0x617f10` (previously stuck on fabricated replies);
+* stdout shows `[frame:upload] idx=127 tick=130`, 9 guest threads and GS GIF
+  packets continuing — the `0x1541C0..0x1542B0` retry stall is gone.
+
+Next: improve CDVD/LOADFILE fidelity and IOP streaming throughput, then follow
+the next disc/audio hand-off after the MUSDVD stream.
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
@@ -897,22 +940,22 @@ a raw CDVDFSV image as needed per SID.
 | 2 | Minimal recomp of generated C++ | 100% | **PASS** - 43,481 TUs, zero unhandled instructions |
 | 3 | Host build of generated game target | 100% | **PASS** - `ps2EntryRunner.exe` |
 | 4a | EE boot: CRT init, heap, SIF init (INIT_CMD/SET_SREG/CHANGE_SADDR) | 100% | **PASS** |
-| 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 90% | bind/call/end work; rpc 0/3/4 reply data served; real IOP servers pending |
+| 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 95% | EE packet protocol routed to ps2xIOP; LOADFILE/IOP-heap/CDVDFSV HLE routes; real IRX servers dispatch |
 | 4c | VBlank IRQ + multi-thread scheduling | 95% | 9 guest threads live; stream consumer drains 0x336700 |
-| 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/LIBSD) | 30% | load request + version validation pass; modules not really loaded |
+| 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD) | 80% | all nine disc IRX load/start; real RPC servers registered |
 | 4e | Display / GS init | 65% | GsPutIMR, GsSetCrt, GIF DMA active; frame uploads; no drawn frame |
-| 5 | Disc / file I/O, audio, title/menu, gameplay | 0% | not started |
+| 5 | Disc / file I/O, audio, title/menu, gameplay | 10% | CDVD HLE search/read serving boot files; MUSDVD stream active; title not reached |
 
 **Rough overall: ~40% of boot-to-title bring-up.**
 
 ## 11. Active blocker
 
-Thread 4 now drains `0x336700` and 9 guest threads run with GIF DMA active.
-The main thread cycles in `0x1541C0..0x1542B0` (poll sema, `FUN_0010C068` RPC,
-wait) and creates a sema on each pass (ids 608-610 seen) — a retry loop waiting
-on RPC reply data that is not yet matched by the responder rule table (section
-9.24). Next: decompile the wrapper around `0x1541C0` / the rpc number it calls
-and add its reply value.
+The `0x1541C0..0x1542B0` RPC `0x10000` retry loop is cleared: all nine disc
+IRX modules load through LOADFILE into `ps2xIOP`, bind responses carry real
+server pointers, and `MUSDVD` (SID `0x1010`) serves `0x10000`/`0x10016` while
+the streaming thread advances and frames keep uploading. Next: raise IOP
+streaming throughput / complete CDVDFSV NCMD read fidelity, then follow the
+next game hand-off past the MUSDVD stream.
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
