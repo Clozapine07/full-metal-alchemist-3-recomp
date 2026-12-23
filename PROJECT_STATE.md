@@ -595,6 +595,29 @@ structure at `*(a0+0x34)` and may tail-jump to `0x109e90` (`j 0x109E90`) when
 `*(a2)` and `*(a2+4)` are zero. So the `0x8000000A` reply must carry a valid
 `+0x34` pointer and fields to complete `cb_a` and signal semaphore 5.
 
+### 9.16 Boot-ready bit and the 0x8000000A completion
+
+After the poll loop exits, `FUN_0010c068` sends SIF command `0x8000000A` and blocks
+on a semaphore. Adding a `0x8000000A` completion rule (build a `0x80000008`
+record with `+0x20 = 0x8000000A` and `+0x1c` from the request) lets `cb8` finish
+and signal the sema. The game then advances through the SIF init sequence again
+and starts polling SIF register 4: `0x111260` checks `reg4 & 0x40000`, while
+`0x10B34C` waits for `reg4 & 0x20000`.
+
+Experiment `PS2X_SIF_BOOT_READY=1` (in `sceSifSetReg`, OR `0x40000` into `reg 4`
+when written) plus the `0x8000000A` completion rule:
+
+* `GetReg4` polling disappears;
+* the game walks through more SIF commands: ids `0x80000592`, `0x80000593`,
+  `0x80000003`, `0x80000006`, `0x80000006`, `0x80000003` in sequence
+  (6 x `0x80000009`, 6 x `0x80000008`, 5 x `0x8000000A` echoes/completions in
+  run 48);
+* semaphore ids observed: 4, 5, 9, 10, 15, 16, 17 — ending with `WaitSema(17)`
+  at `0x10c218` which is signalled and returns;
+* after that no further SIF traffic appears and the render tick log stops
+  (no `[run:tick]` lines even in a plain no-env run 49), so the next stall is
+  outside the SIF path.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
