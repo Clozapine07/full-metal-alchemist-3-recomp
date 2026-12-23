@@ -53,6 +53,7 @@ tools/downloads/
 *.out
 *.err
 *.log
+*.png
 logs_*.txt
 run*.out
 run*.err

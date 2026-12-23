@@ -181,23 +181,65 @@ No `CMakeLists.txt` is emitted, so the game target is composed locally (section 
 - Ship directory needs the ELF path as `argv[1]` (`ps2xRuntime/src/main.cpp:176`,
   `runtime.loadELF(filePathStr)` at line 223).
 
-## 9. Boot evidence (first run, MIPS-language export)
+## 9. Boot evidence
 
-Command: `ps2EntryRunner.exe SLPM_660.73` with working directory `game\`.
+### 9.1 Run 1 — stock-MIPS export (dead)
+
+`ps2EntryRunner.exe SLPM_660.73`, cwd `game\`. Window 640x448, OpenGL 3.3,
+raylib 5.5, ELF loaded, entry executed, then:
+
+```
+[guest-branch:missing-target] kind=DirectJump source=0x10008c target=0x10008c pc=0x10008c ra=0x0
+```
+
+`register_functions.cpp` had no entry for `0x10008C` because the truncated
+MIPS-language export ended the entry function at `0x10008B`. Fixed at the source
+by the R5900 export (6.1).
+
+### 9.2 Run 2 — R5900 export, 45 s, no crash
 
 | Fact | Value |
 |---|---|
-| Window | 640x448, OpenGL 3.3, NVIDIA RTX 5070, raylib 5.5 |
-| ELF load | `Loading segment: 0x100000 - 0x36f000 (filesz 0x22b480, memsz 0x26f000)` |
-| Code region registered | `100000 - 32b480` |
-| Dispatch failure | `[guest-branch:missing-target] kind=DirectJump source=0x10008c target=0x10008c pc=0x10008c ra=0x0` |
-| `ra=0`, `sp=0` | failure occurs during entry/CRT init, before any call was made |
+| Exit | still running at 45 s, killed by harness |
+| stderr | 11 lines, no error |
+| Heap | `[SetupHeap] base=0x36f000 size=0xffffffff runtimeBase=0x36f000 runtimeEnd=0x36f000` |
+| SIF | `sceSifGetReg 0x80000000/0x4/0x2`, `sceSifSetReg 0x80000000=0`, `0x80000001=0x32ca58` |
+| DMA | `sceSifSetDma` x2: `src=0x32ca40 size=0x14 attr=0x44`, `src=0x32cc40 size=0x10 attr=0x44` |
+| Tick log | `[run.tick] tick=120..720 pc=0x10b988 ra=0x10b988 activeThreads=1 dma=0 gif=0 gsw=0 vif=0` |
 
-Root cause is **not** the recompiler: `register_functions.cpp` has no entry for
-`0x10008C` because the truncated MIPS-language export ended the entry function at
-`0x10008B` (see 6.0). Fixing the boundary source (6.1) is the prerequisite for
-any further boot progress; adding a one-off `entry_points = ["0x10008C"]` would
-only move the wall 100 instructions to the right.
+Heap note (hypothesis falsified): `guestHeapEnd()` returns `m_guestHeapEnd`,
+the allocation pointer, not the limit. `resetGuestHeapLocked` sets
+`m_guestHeapLimit = 0x01F00000`, so the heap is `[0x36F000, 0x01F00000)` and
+healthy. The `0xffffffff` is the caller's "rest of RAM" sentinel, handled at
+`System.cpp:555`.
+
+### 9.3 The stall is an EE-side spin on a completion flag
+
+Tick log PC `0x10b988` is stable across ticks; the debug panel's PC readout
+(`0x00100BA0`) is stale and must not be trusted over the tick log.
+
+```
+FUN_0010b828 [0x0010B828..0x0010B9C4]
+  0x10B980  jal 0x10B110        ; a0 = 0
+  0x10B984  daddu a0, zero
+  0x10B988  beq v0, zero, 0x10B980
+```
+
+`FUN_0010b110(i)` is `return ((u32*)0x0033CB80)[i]` (three instructions:
+`lui 0x33` / `sll a0,2` / `lw v0, -0x3480(a0)`). So the game spins until
+`*(u32*)0x0033CB80 != 0`.
+
+`0x0033CB80` is a 32-entry dword flag array, zeroed by the initializer at
+`0x10B1E0..0x10B224` (which also sets up a descriptor at `0x33CA58`: `+16 = 32`,
+`+28 = 0x33CB80`, and zeroes 32 x 8-byte entries at `0x33CA80`). The setter
+`FUN_0010b128(i, v)` has no direct `jal` caller; the flags are written through
+the descriptor pointer.
+
+**Hypothesis:** flag 0 is a SIF/RPC completion flag set from the IOP reply path.
+The EE-side `sceSifSetDma` copies the descriptor into IOP memory
+(`SIF.cpp:637+`, `runtime->writeIopMemory(xfer.dest, ...)`) but the IOP side
+never produces the reply, so the flag stays 0. Next check is whether the runtime
+invokes the SIF completion callback / IOP reply for that transfer.
 
 ## 10. Milestones
 
