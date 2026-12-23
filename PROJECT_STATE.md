@@ -397,6 +397,34 @@ Remaining suspects, in order:
 Next check: read the generated `FUN_0010b650_0x10b650.cpp` around the copy loop
 and confirm the `LQ`/`SQ` and `jalr` emissions match the expected semantics.
 
+### 9.9 First command answered through the guest's own callback path
+
+Root cause of the silent `cb1`: the handler computes the chunk count as
+`(count + 15) >> 4` (the `movn` at `0x10B690` selects the `count+15` variant, not
+`count+30`). With `psize = 0x10` only one 16-byte chunk is copied, so the
+callback's `a0+16` / `a0+20` reads land on stale stack. Setting the response
+`psize = 0x20` copies two chunks.
+
+With `PS2X_SIF_RESPOND` and `response = {0x20, 0, 0x80000001, 0, 0, 1, 0, 0}`:
+
+```
+[branch] indirect -> 0x10b0e0 ... a0+16=0x0 a0+20=0x1
+[sif:watch] ... flag0=0x1
+[sceSifSetReg] reg=0x80000002 prev=0x0 value=0x1 pc=0x117a34
+[sceSifSetDma:DESC] src=0x2032cc00 dst=0x0 size=0x40 attr=0x44
+[sceSifSetDma:PAYLOAD] 0x40 0x0 0x80000009 0x0 0x5 0x2032cc00
+```
+
+The spin exits, the game sets SIF register `0x80000002 = 1`, and sends a third
+command `cid = 0x80000009` (one of the four handlers it registered at
+`0x10B440`: `0x80000008 -> 0x11BB28`, `0x80000009 -> 0x11BDE8`,
+`0x8000000A -> 0x11BFD8`, `0x8000000C -> 0x11BBE0`). It then blocks in
+`WaitSema` at `0x10BF68` (`syscall 0x44`), waiting for the reply to that command.
+
+So the responder approach is validated: the guest's own dispatch path consumed
+the synthesized packet. What remains is one response rule per command id, and
+the next one (`0x80000009`) must satisfy handler `0x11BDE8`.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
