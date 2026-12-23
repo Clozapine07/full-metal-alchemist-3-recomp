@@ -1,57 +1,113 @@
-# PS2 static recompilation tooling — scripts and bring-up notes
+# Fullmetal Alchemist 3: Kami o Tsugu Shoujo — static recompilation
 
-Working scripts, a Ghidra export path and a bring-up log for statically
-recompiling a PlayStation 2 retail game with
-[ran-j/ps2recomp](https://github.com/ran-j/ps2recomp).
+[![License](https://img.shields.io/badge/license-GPL--3.0-f2c94c)](LICENSE)
+[![Status](https://img.shields.io/badge/status-bring--up-b33a3a)](#status)
+[![Target](https://img.shields.io/badge/target-SLPM--66073-2ea44f)](#the-target)
 
-**This repository contains no game data.** No ISO, no ELF, no IOP modules, no
-extracted disc files, no generated C++, no function dumps, no logs. You supply
-your own disc and your own legally obtained ELF; everything here operates on
-paths you point it at.
+A native Windows static recompilation of **Fullmetal Alchemist 3: Kami o Tsugu
+Shoujo** (*Hagane no Renkinjutsushi 3*, PS2, Japan, `SLPM-66073`). The game code is
+statically recompiled from your own disc and runs on a PS2 compatibility runtime,
+so there is no emulator involved.
 
-## What is in here
+The project is in **bring-up**: the recompiled executable builds and now boots
+through EE initialisation into SIF RPC, but does not reach the title screen yet.
+The state, evidence and current blocker are kept in [PROJECT_STATE.md](PROJECT_STATE.md)
+and summarised under [Status](#status).
 
-```
-tools/iso_probe.py            read-only disc introspection (filesystem, root listing)
-tools/iso_extract.py          targeted extraction of named files from your own image
-tools/elf_info.py             ELF header / program header / section reporter
-tools/dump_asm.py             minimal MIPS III decoder for PC-level questions
-tools/cap_check.py            Capstone cross-check for instruction alignment
-tools/env.bat                 MSVC x64 + bundled CMake/Ninja environment
-tools/build.bat               build the ps2recomp host tools
-tools/export_ghidra.bat       headless import + analysis + function export
-tools/ghidra_process.bat      run a small script against an analysed project
-tools/build_game.bat          build the game executable from generated C++
-tools/run_game.ps1            run for N seconds, capture stdout/stderr, kill
-tools/ghidra_scripts/ExportPS2FunctionsAuto.java   headless variant of the upstream exporter
-tools/ghidra_scripts/ProbeProgram.java             decode-density / body-size diagnostic
-templates/game.toml.example   recompiler config template
-CMakeLists.txt                attaches generated TUs to the upstream ps2EntryRunner target
-PROJECT_STATE.md              build/analysis state, evidence and active blocker
-```
+This is an unofficial fan project. You need your own copy of the game; no game
+files or game code are included here, and none ever will be.
+
+## The target
+
+Measured from the retail ELF, not assumed:
+
+| Field | Value |
+| --- | --- |
+| Serial | `SLPM-66073` (Japan, NTSC) |
+| ELF SHA-256 | `33BD56710AC399DB7FF77B2F51596DB45015F35B47D4FCB68EF4456D25B3AC50` |
+| Type | `ELF32` little-endian, `ET_EXEC`, `e_flags = 0x20924000` |
+| Entry | `0x00100008` |
+| Load segment | one `PT_LOAD` at `0x00100000`, `filesz 0x22B480`, `memsz 0x26F000` |
+| Symbols | none — `.symtab` and `.strtab` are zero-length, the ELF is fully stripped |
+
+No symbols exist to lean on, which is why the R5900 Ghidra workflow below is the
+load-bearing part of this repository. A region/patch difference moves every
+address: retail and any fan-patched ELF are separate targets.
+
+## What you get
+
+- **A working export pipeline**: headless Ghidra import, analysis and function
+  export, driven by the R5900 processor definition rather than stock MIPS.
+- **A headless build of the game**: the generated C++ is compiled and linked
+  against the upstream runtime without editing the upstream checkout.
+- **Diagnostics that answer questions with numbers**: decode-density sweeps,
+  instruction-alignment cross-checks, a minimal R5900-capable ELF reader and a
+  timed run harness that captures stdout/stderr.
+- **The evidence trail**: every milestone in `PROJECT_STATE.md` records the
+  command, the observed output and the next falsifiable step.
 
 ## Requirements
 
-| Component | Version used | Note |
-|---|---|---|
-| Windows | 11 x64 | scripts are batch/PowerShell |
-| MSVC | 19.52 (toolset 14.52) | via Visual Studio 18 Community `vcvars64.bat` |
+| Component | Version used | Notes |
+| --- | --- | --- |
+| Windows | 11 x64 | the scripts are batch and PowerShell |
+| Visual Studio | 2022 Build Tools or 2026 Community | MSVC 19.52 / toolset 14.52 |
 | Windows SDK | 10.0.26100 | |
-| CMake | 4.3.1 | the VS-bundled copy is fine; `CMP0169`/policy floor handled by `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` |
-| Ninja | 1.13 | also VS-bundled |
-| JDK | 21+ | Ghidra 12.2 wants 21 |
+| CMake | 4.3.1 | the copy bundled with Visual Studio works |
+| Ninja | 1.13 | also bundled with Visual Studio |
+| JDK | 21+ | Ghidra 12.2 requires 21 |
 | Ghidra | 12.2 PUBLIC | |
-| Ghidra extension | `ghidra-emotionengine-reloaded` **v2.1.39**, build for Ghidra 12.2 | **mandatory**, see below |
-| Python | 3.12 + `pycdlib`, `capstone` | only for the helper scripts |
+| Ghidra extension | `ghidra-emotionengine-reloaded` v2.1.39, build for Ghidra 12.2 | **mandatory** |
+| Python | 3.12 with `pycdlib` and `capstone` | helper scripts only |
 
-## Why the R5900 Ghidra extension is not optional
+## Getting started
 
-Stock Ghidra has no R5900 language. Importing a PS2 EE executable as
-`MIPS:LE:32:default` produces a plausible-looking but badly truncated analysis.
-Measured on one retail title (`SLPM_660.73`) with Ghidra 12.2:
+1. Clone the upstream recompiler next to this repository. It is not vendored here.
+   ```bash
+   git clone https://github.com/ran-j/ps2recomp.git ps2recomp
+   ```
+2. Build the host tools.
+   ```bash
+   cmd /c tools\build.bat
+   ```
+   This produces `ps2_recomp.exe`, `ps2_analyzer.exe` and the runtime library.
+3. Extract the ELF from your own disc image.
+   ```bash
+   python tools\iso_probe.py   "path\to\your.iso"
+   python tools\iso_extract.py "path\to\your.iso" game SLPM_660.73 SYSTEM.CNF
+   python tools\elf_info.py    game\SLPM_660.73
+   ```
+4. Install `ghidra-emotionengine-reloaded` into `Ghidra/Extensions/` and check that
+   its `extension.properties` reports the same version as Ghidra. A mismatch never
+   raises an error — the extension simply does not load.
+5. Export function boundaries.
+   ```bash
+   cmd /c tools\export_ghidra.bat
+   ```
+6. Recompile.
+   ```bash
+   build\ps2x\ps2xRecomp\ps2_recomp.exe config\fma3.toml
+   ```
+7. Build the game executable from the generated sources.
+   ```bash
+   cmd /c "tools\build_game.bat game_r5900 C:\path\to\recomp_out_r5900"
+   ```
+8. Run it for a fixed window and capture the log.
+   ```bash
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_game.ps1 ^
+     -Seconds 45 -Tag run2 ^
+     -Exe build\game_r5900\ps2x_build\ps2xRuntime\ps2EntryRunner.exe
+   ```
 
-| Metric | stock MIPS language | `r5900:LE:32:default` |
-|---|---|---|
+## Why the R5900 extension is not optional
+
+Stock Ghidra has no R5900 language, and the failure is quiet. Importing the ELF as
+`MIPS:LE:32:default` yields plausible-looking disassembly that stops at the first
+instruction it cannot classify. On this game that is the EE entry preamble, which
+is MMI accumulator clears followed by `mtc1` FPU clears.
+
+| Measure | stock `MIPS:LE:32:default` | `r5900:LE:32:default` |
+| --- | --- | --- |
 | exported functions | 5,334 | **6,569** |
 | executable labels | 1,148 | **36,911** |
 | functions with body ≤ 8 bytes | 5,159 | **195** |
@@ -59,115 +115,61 @@ Measured on one retail title (`SLPM_660.73`) with Ghidra 12.2:
 | words decoded of ~568,608 | 15,735 (2.8%) | **510,455 (89.8%)** |
 | entry function body | `0x100008..0x10008B` | **`0x100008..0x1001C7`** |
 
-The entry preamble of an EE binary is MMI accumulator clears plus `mtc1` FPU
-clears. Stock Ghidra stops decoding at the first instruction it cannot classify,
-so nearly every function body ends after one instruction — and the recompiled
-game then dies on its very first function dispatch with
-`[guest-branch:missing-target] kind=DirectJump ... target=0x10008c`.
+With the stock language the recompiled game dies on its first dispatch,
+`[guest-branch:missing-target] kind=DirectJump target=0x10008c`, because the entry
+boundary was truncated at exactly that address. With the R5900 language the entry
+body extends past it and that failure disappears.
 
-Install the extension into `Ghidra/Extensions/`, and check that
-`extension.properties` reports the *same* version as Ghidra. A mismatch does not
-raise an error; the extension simply never loads.
+## Status
 
-```
-Ghidra/Extensions/ghidra-emotionengine-reloaded/extension.properties
-  version=12.2
-```
-
-## Pipeline
-
-```bash
-# 0. upstream tools (never vendored in this repo)
-git clone https://github.com/ran-j/ps2recomp.git ps2recomp
-cmd /c tools\build.bat                 # ps2_recomp.exe, ps2_analyzer.exe, ps2EntryRunner.exe
-
-# 1. your own disc image -> your own ELF
-python tools\iso_probe.py    "path\to\your.iso"
-python tools\iso_extract.py  "path\to\your.iso" game SLPM_660.73 SYSTEM.CNF
-
-# 2. identify the target
-python tools\elf_info.py game\SLPM_660.73
-Get-FileHash game\SLPM_660.73 -Algorithm SHA256
-
-# 3. Ghidra: import, analyse with the R5900 language, export TOML + CSV
-cmd /c tools\export_ghidra.bat
-
-# 4. recompile
-build\ps2x\ps2xRecomp\ps2_recomp.exe config\fma3.toml
-
-# 5. build the game executable against the generated sources
-cmd /c "tools\build_game.bat game_r5900 C:\path\to\recomp_out_r5900"
-
-# 6. run and capture
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_game.ps1 -Seconds 60 -Tag run2 ^
-  -Exe build\game_r5900\ps2x_build\ps2xRuntime\ps2EntryRunner.exe
-```
-
-`tools\export_ghidra.bat` runs `analyzeHeadless` with
-`-processor "r5900:LE:32:default"` and then the local exporter. It verifies the
-CSV exists before reporting success, because `analyzeHeadless` can exit 0 after a
-failed import.
-
-`templates/game.toml.example` is the recompiler config shape that matters:
-`input`, `output`, `ghidra_output`, `single_file_output = false`,
-`patch_syscalls = false` (instruction-driven syscall handling preferred),
-`patch_cop0 = true`, `patch_cache = true`.
-
-### Build flags used
-
-```
-cmake -S . -B build/game -G Ninja
-      -DCMAKE_BUILD_TYPE=RelWithDebInfo
-      -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-      -DFMA3_RECOMP_DIR=<abs path to generated C++>
-      -DPS2X_RUNNER_UNITY_BUILD_BATCH_SIZE=64
-```
-
-The root `CMakeLists.txt` is composition only: it adds `ps2recomp/` with
-`PS2X_BUILD_{RECOMP,ANALYZER,STUDIO,TEST}=OFF` and then attaches the generated
-translation units to the existing `ps2EntryRunner` target. Nothing inside the
-upstream checkout is edited.
-
-## Local patch to the upstream exporter
-
-`ExportPS2Functions.java` asks for its two output paths with `askFile()`, which
-cannot be answered under `analyzeHeadless` — it returns without writing anything
-and the run still looks successful. `tools/ghidra_scripts/ExportPS2FunctionsAuto.java`
-is a copy with exactly two changes:
-
-1. class renamed to match the file name (Ghidra requires this),
-2. both `askFile(...)` calls replaced with `new File(getScriptArgs()[0|1])`.
-
-Everything else is byte-identical to upstream, and the upstream file is never
-modified.
-
-## Bring-up status
-
-| Milestone | Status |
-|---|---|
-| ELF identified (serial, SHA-256, load segment, entry) | done |
-| Function boundaries via Ghidra + R5900 extension | done (6,569 functions / 36,911 labels) |
-| Recompilation of generated C++ | done (43,481 TUs, no unhandled instructions) |
-| Host build of the game target | in progress |
-| Boot & IO triage | in progress |
+| Milestone | State |
+| --- | --- |
+| Target identified (serial, SHA-256, load segment, entry) | done |
+| Function boundaries via Ghidra + R5900 extension | done — 6,569 functions, 36,911 labels |
+| Recompilation of generated C++ | done — 43,481 translation units, no unhandled instructions |
+| Host build of the game executable | done — links against the upstream runtime |
+| Boot & IO triage | in progress — reaches SIF RPC |
 | Title/menu, asset streaming, GS/SPU2 | not started |
 
-Known wall so far: with the stock MIPS language the recompiled game dies during
-CRT init at the first dispatch (`target=0x10008c`, `ra=0`), because the entry
-function boundary was truncated at exactly that address. Re-exporting with the
-R5900 language moves the entry body to `0x100008..0x1001C7` and removes that
-failure's cause. See `PROJECT_STATE.md` for the evidence trail, and for the
-reasoning on why `ps2_analyzer`'s own boundary guesses were rejected as the
-primary source.
+Current wall, from the run log:
+
+```
+[SetupHeap] base=0x36f000 alignedBase=0x36f000 size=0xffffffff runtimeBase=0x36f000 runtimeEnd=0x36f000
+[sceSifGetReg] reg=0x80000000 value=0x0 pc=0x10b304
+[sceSifSetDma:CALL] pc=0x10b5ac list=0x1fbfe60 count=1
+[sceSifSetDma:DESC] i=0 src=0x32ca40 dst=0x0 size=0x14 attr=0x44
+```
+
+The game now talks SIF to a runtime that has no IOP behind it, and the guest heap
+is being configured with a zero-length end (`runtimeEnd == runtimeBase`) despite
+the caller passing `-1` for "rest of RAM".
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `tools/` | extraction, ELF, Ghidra, build and run scripts |
+| `tools/ghidra_scripts/` | headless exporter variant and the decode-density probe |
+| `templates/` | recompiler configuration template |
+| `CMakeLists.txt` | attaches generated sources to the upstream runtime target |
+| `PROJECT_STATE.md` | milestone state, evidence and active blocker |
+
+## Local change to the upstream exporter
+
+`ExportPS2Functions.java` asks for its output paths with `askFile()`, which cannot
+be answered under `analyzeHeadless`; it returns without writing anything and the
+run still looks successful. `tools/ghidra_scripts/ExportPS2FunctionsAuto.java` is
+a copy with exactly two changes: the class is renamed to match the file name, and
+the two `askFile()` calls read `getScriptArgs()` instead. The file carries an SPDX
+header and a change notice. The upstream checkout is never modified.
 
 ## License
 
-**GPL-3.0** — see `LICENSE`. The full text is the one from
-[ran-j/ps2recomp](https://github.com/ran-j/ps2recomp), since this repository
-ships a modified copy of one of its scripts.
+This repository's own code is **GPL-3.0-only** — see [LICENSE](LICENSE). The full
+text is the one from [ran-j/ps2recomp](https://github.com/ran-j/ps2recomp), because
+this repository ships a modified copy of one of its scripts; that file keeps
+upstream attribution.
 
-Attribution: `tools/ghidra_scripts/ExportPS2FunctionsAuto.java` is derived from
-`ps2xRecomp/tools/ghidra/ExportPS2Functions.java` (GPL-3.0, ps2recomp authors).
-The only changes are the class rename and replacing two `askFile()` calls with
-`getScriptArgs()`; the file carries an SPDX header and a change notice. Upstream
-`ps2recomp` itself is never vendored here — clone it separately.
+Fullmetal Alchemist and Hagane no Renkinjutsushi are trademarks of their
+respective owners. This project is not affiliated with or endorsed by Square Enix,
+Bones or Sony.
