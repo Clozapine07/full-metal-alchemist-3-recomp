@@ -535,6 +535,27 @@ Next: inspect the request packet at `0x32cc00` (`+0x20` field) and the
 `FUN_0010bd98` lookup to see what `+0x24` value the game expects from the reply —
 set it explicitly in the echo instead of relying on echoed bytes.
 
+### 9.14 Packet layout for the 0x80000009 / 0x80000008 round-trip
+
+Dumping the echoed 0x40-byte packets (`PS2X_SIF_RESPOND=1`, `PS2X_IRQ_THREAD_STACK=1`):
+
+```
+request 0x80000009: 40 0 80000009 0 5 2032cc00 <seq: 2 then 3> 331528 80000592 0 0 0 0 0 0 0
+reply   0x80000008: 40 0 80000008 0 0 2032cc00 0 331528 80000009 0 0 0 0 0 0 0
+```
+
+The `0x80000009` request carries id `0x80000592` at word 8 (`+0x20`) and an
+incrementing sequence at word 6. `cb9` passes `+0x20` to `FUN_0010bd98`, which
+linear-searches a handler list rooted at `*(0x32e400+0x28)` for a matching key.
+Our echoed reply's words 9..11 (`+0x24/+0x28/+0x2c`) are zero, meaning `cb9` did
+**not** find `0x80000592` in that list, so `cb8` stores 0 into `s1+0x24`, and the
+loop at `0x117b78` retries forever.
+
+Interpretation: the game is polling the IOP with command `0x80000009` id
+`0x80000592` and only exits the loop when the reply's lookup result is non-zero.
+The missing piece is populating/identifying the handler-list entry the IOP reply
+is supposed to match.
+
 ## 10. Milestones
 
 | # | Milestone | Status |
