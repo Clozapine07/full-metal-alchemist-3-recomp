@@ -243,7 +243,7 @@ invokes the SIF completion callback / IOP reply for that transfer.
 
 ### 9.4 Payload trace: the EE sends SIF command 0x80000002 and waits for a reply
 
-Local diagnostic patch `tools/patches/0001-sif-dma-payload-trace.patch` (applied
+Local diagnostic patch `tools/patches/0001-runtime-diagnostics.patch` (applied
 to `ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp`, env-gated by `PS2X_SIF_PAYLOAD`)
 prints the first words of each outgoing SIF packet. Result:
 
@@ -274,6 +274,26 @@ answers it. Unblocking needs an IOP-side responder: consume the EE packet writte
 to IOP memory, write the ack packet into EE memory, dispatch DMAC cause 6. The
 ack layout still has to be recovered from the game's handler; no reply has been
 fabricated.
+
+### 9.5 The one DMAC handler the game installs
+
+Second env-gated diagnostic (`PS2X_IRQ_TRACE`, same patch file, in
+`Interrupt.cpp` `AddDmacHandler`) logs every DMAC handler registration. Only one
+appears:
+
+```
+[AddDmacHandler] cause=5 handler=0x10b650 arg=0x0
+```
+
+`0x10B650` is the game's SIF0 completion handler. It reads a command/reply buffer
+through a pointer stored at `0x33CA58`, parses 16-byte records into a stack
+buffer, calls `0x1093D0`, then indexes a callback table at `s0+0x0C` (8-byte
+entries `{fn, arg}`) using the record's word at `+8`, and `jalr`s the function
+pointer with the record as `a0`. It also walks a second table at `s0+0x14`.
+
+The runtime does invoke this handler (cause 5 is dispatched at the end of
+`sceSifSetDma`), but the reply buffer is never filled by an IOP, so the lookup
+finds nothing and no callback fires. No cause-6 (SIF1) handler is registered.
 
 ## 10. Milestones
 
