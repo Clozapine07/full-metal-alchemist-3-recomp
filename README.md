@@ -118,7 +118,17 @@ essentially done; module loading, display and threading are now largely working
 stages are barely started. The one thing that would move it most is the
 stream-scene dispatch that gates the intro FMV.
 
-**§9.60 fix (latest):** the `thread 1 reached pc=0 ... ra=0x0` boot regression is
+**§9.67 finding (latest):** the intro walker at `0x161394` is healthy — it
+dispatches `0x1647e0 → 0x1647b0 → 0x164770 → 0x164710 → 0x1646d0 (×6) →
+0x164670 → 0x164640 → 0x1645d0 (×3) → 0x164530 → 0x1644c0` with a real state
+pointer, so `0x1644c0` is a normal wait state. The `0x2000` gate bit is masked at
+the source: `0x155548` computes `+0x48 = ~[ch+2] & 0xFFFF`, and `[ch+2]` is
+`0xFFFF` because the channel struct is a memcpy of a template (`0x11e550`, called
+from `0x118f64`, first word `0xffff7300`). There is no missing writer for
+`[0x36C688]`; the flag is a fade/ramp completion bit whose ramp input is `0`.
+New env-gated probe: `PS2X_SRC_WATCH` (source-address watch, off by default).
+
+**§9.60 fix:** the `thread 1 reached pc=0 ... ra=0x0` boot regression is
 fixed. Two checkpoint sites were abandoning generated frames instead of yielding
 at a dispatch boundary, which leaked `$sp` and lost the saved `$ra`
 (`eeCheckpointDue()` and the `dispatchGuestBranch` guard in

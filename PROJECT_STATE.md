@@ -2813,6 +2813,100 @@ without a physical gamepad. It required adding `#include "Kernel/Stubs/Pad.h"` t
 `ps2_runtime.cpp`. Verified building and running; it has no effect on gate 1
 because nothing reads the pad.
 
+### 9.67 Source-address watch: the walker runs, and the gate bit is masked by a memcpy template
+
+**A. New env-gated probe `PS2X_SRC_WATCH` (kept, off by default).**
+`PS2X_BRANCH_WATCH` can only match a *known* target, so a computed dispatch
+(`jalr` through a struct slot) is invisible to it. `PS2X_SRC_WATCH=<hex src>[,...]`
+logs every transfer that leaves a given instruction, with target, `ra` and `a0`
+(cap `PS2X_SRC_WATCH_MAX`, default 64). Implemented in
+`dispatchGuestBranch` in `ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp`.
+
+```
+PS2X_SRC_WATCH=0x161394,0x161240,0x161860,0x161850
+```
+
+**B. The walker at `0x161394` is live and healthy.** It dispatches `[inner+8]`
+(`inner = [0x32B6D4]`) with `a0 = inner+0x30`, and the observed sequence is the
+whole intro chain, in order, with a real state pointer:
+
+```
+0x161394 -> 0x1647e0 -> 0x1647b0 -> 0x164770 -> 0x164710
+         -> 0x1646d0 (x6) -> 0x164670 -> 0x164640
+         -> 0x1645d0 (x3) -> 0x164530 -> 0x1644c0 (parks, repeats)
+ra=0x16139c  a0=0x488f30
+```
+
+So `0x1644c0` is a normal wait state reached by a working state machine, not a
+stall in the walker. `0x161240` and `0x161860` fire from their known callers;
+`0x161850` never fires (consistent with §9.66).
+
+**C. The channel-0 gate is masked at the source, not missing a callback.**
+`PS2X_MEM_WATCH=0x36C642:2,0x36C684,0x36C688,0x36C68C` over 25 s:
+
+```
+tick=390..1350  0x36c642=0xffff  0x36c684=0x1  0x36c688=0x0  0x36c68c=0x0
+```
+
+`0x155548` (inside `0x154f90`) computes the pending word as
+`+0x48 = ~[ch+2] & 0xFFFF`, and `[ch+2]` is already `0xFFFF`, so `~` yields `0`
+and the `0x2000` bit cannot come from there. The only other writers of `+0x48`
+are the fade-ramp ORs at `0x156d28` / `0x156ea8` and the reset clear at
+`0x1571a0`. Both ORs are skipped because the ramp value they test is `0`
+(`slti` against `0x39` / `0x49` fails), so `+0x48` stays `0` and
+`[0x36C690] = [+0x48] & ~[+0x4C]` stays `0`.
+
+**D. `[0x36C640]` is planted by a memcpy, so `0xFFFF` is by design.**
+`PS2X_WORD_WATCH=0x36C640` names the writer exactly once:
+
+```
+[word:watch] target=0x11e550 src=0x118f64 addr=0x36c640 before=0x0 after=0xffff7300
+```
+
+`0x11e550` is a `memcpy(dst, src, len)` (`a0`/`a1`/`a2`, 32-byte and 8-byte
+block copies plus a byte tail), called from `0x118f64` with
+`a2 = [s0+0x60]`. So the channel struct is a copy of a data template whose
+first word is `0xffff7300`; `[+2] = 0xFFFF` is initial state, not a stuck flag.
+The reset loop `0x1576f8` clears only `+0xD4`, `+0xC0`, `+0x3A`, `+0x3B`,
+`+0xBC`, `+0xDC`, and nothing in `0x154f90..0x157800` writes `+2` at all.
+
+**E. Consequence for gate 1.** The `0x2000` bit is a *fade/ramp completion* flag,
+not a callback registration. Gate 1 therefore waits on the ramp input advancing,
+which is upstream of the channel struct. This retires the "missing writer of
+`[0x36C688]`" lead: there is no missing writer, the value is masked.
+
+**Freeze line for the next session.** `0x36C640` is a memcpy of template
+`0xffff7300` (`0x11e550` <- `0x118f64`), so `~[+2] & 0xFFFF == 0` at `0x155548`
+is expected struct layout, not a stuck flag. The `0x1644c0` / `0x2000` stall
+hinges on the fade-ramp input feeding the ORs at `0x156d28` / `0x156ea8`, not on
+`[+2]` and not on a missing `[0x36C688]` writer. That ramp is `0` for every
+positive `[ch+4]` and only reaches the `slti 0x39` threshold when
+`[ch+4] == 0`, so the gate is a **completed fade-out**: find the driver that
+takes `[0x36C644]` from `0x7f` to `0`. Start there, not at the channel pump. No
+`FMA3.exe` and no workaround stubs on the tree until that upstream producer is
+proven.
+
+**F. The ramp fires on a completed fade-out, and the math is exact.**
+Recomputing the two magic-division blocks at `0x156c5c..0x156d08` and
+`0x156d80..0x156e80` for the actual input `[ch+4]` (the channel volume byte,
+`0x36C644 = 0x7f`) gives:
+
+```
+byte 0x7f -> intermediate 381 -> clamped 0 -> ramp 0     (slti 0x39 fails, OR skipped)
+byte 0xff -> intermediate 766 -> clamped 0 -> ramp 0     (OR skipped)
+byte 0x40 -> intermediate 192 -> clamped 0 -> ramp 0     (OR skipped)
+byte 0x00 -> intermediate   0 -> clamped -128 -> ramp 187904103  (OR 0x2000 RUNS)
+```
+
+So the `0x2000` bit is set only when the channel volume byte reaches `0`, i.e.
+when a fade-out completes. The gate is therefore waiting on `[0x36C644]` to fall
+from `0x7f` to `0`, not on any registration or dispatch. That is the concrete
+handoff target: find the fade driver that decrements `[0x36C644]`.
+
+**G. Baseline unchanged.** 120 s soak after the probe: 10 active threads,
+0 thread exits, 9 `CreateThread`, `sp=0x1fbffd0`, `dma=1`, `vif=5`, `gif=0`,
+`pc=0x1275a4` at ~tick 7080.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
@@ -2860,6 +2954,11 @@ standing instruction not to ship a one-off FMV hack.
 
 ### Open blocker for gate 1
 
+§9.67 supersedes the "missing writer of `[0x36C688]`" lead: there is no missing
+writer. The `0x2000` bit in `[0x36C690]` is a fade/ramp completion flag, and it
+is masked out at the source because `[ch+2]` is `0xFFFF` from the memcpy template
+at `0x11e550` (caller `0x118f64`), so `~[ch+2] & 0xFFFF == 0` at `0x155548`.
+
 The stream-scene task `FUN_00271C10` is still never dispatched. §9.65 traces the
 whole intro state machine and pins the stall to one instruction:
 
@@ -2895,8 +2994,12 @@ reached, and `FUN_00271C10` has no `jal`, no branch and no pointer-word referenc
 registers itself through `0x161860` at `0x271d18`. It can only be entered through
 a computed dispatch.
 
-Next attempt: identify the computed dispatch that enters `FUN_00271C10` (the
-`0x161860` registration list, or the task table built by `0x161560`). A PCSX2
-build with a working PINE pipe (or the debugger's breakpoint log) would confirm
-`0x32B6D0`, `0x32b634`, `0x36c640` and `0x32B510` across boot to FMV,
-then compare against the same addresses in this runtime via `PS2X_MEM_WATCH`.
+Next attempt: stop inferring from static xrefs and get a hardware oracle. Boot the
+ISO in the PCSX2 GUI to the memory-card prompt, save a state (`.p2s`),
+decompress it offline (zstd) and carve out the 32 MB EE RAM, then read the real
+`0x36C640` channel struct, `0x32B634`/`0x32B638`, `0x32B6D4`/`0x32B6D8` and the
+`0x488f14` list head at the frame where the game proceeds. Diffing that against
+this runtime via `PS2X_MEM_WATCH` names the missing producer directly. PINE is
+the alternative live path, but it only reads `EnablePINE` at startup, so the
+emulator must be restarted after the ini edit before `\\.\pipe\pcsx2.sock`
+exists.
