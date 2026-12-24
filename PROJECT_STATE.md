@@ -1303,6 +1303,44 @@ Conclusion, sharpened: the post-intro scene transition that should spawn the
 stream-start actor never runs, so `g634` is never set and nothing streams or
 renders.
 
+### 9.40 Root narrowed: the stream-object class is never instantiated
+
+Deep pass on the restored tree (`PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1`).
+
+* **Disc I/O ruled out.** `PS2X_CDVD_TRACE`: reads succeed (`[cdvd:read] ok=1`,
+  LBN 26->2195, 36864 B). The post-intro `fno=1`/`fno=14` NCMD loop is
+  `sceCdRead` + `sceCdDiskReady` (`CD_NCMD_READ`=0x01 / `CD_NCMD_DISKREADY`=0x0E,
+  per ps2sdk `ee/rpc/cdvd/src/ncmd.c`, cloned to `../ps2sdk-ref`) -- normal
+  background polling, not a stall.
+* **main() is a fixed frame loop** (`FUN_0012CAF0`, `0x12ce40`-`0x12cf20`): calls
+  `0x160ef0,0x154f10,0x15afc0,0x15fde0,0x15a960,0x1612c0,0x137bf0,0x1370c0` every
+  frame with no scene branch. Scene management is object/data-driven, not in main.
+* **Intro player finishes correctly.** `FUN_001370C0` (mode updater) ->
+  `FUN_00132E10` (2-phase sub-sequencer over mode table `0x360960`, stride `0x28`,
+  `seq` toggles 0/1; stops when `modeobj+0x1a` done-flag != 0). Measured
+  (`PS2X_MEM_WATCH` on `0x360960..0x3609a0`): mode0+0x1a=1 from the start,
+  mode1+0x1a flips 0->1 at the transition -> both phases done -> gate `0x32b57c`
+  nulled (its only writers are `FUN_001370C0` @`0x1370f0`/`0x1370f8`) -> updater
+  idles. This is the intro ending normally.
+* **Stream service runs but is gated off.** `FUN_00154F10` -> `FUN_00157330`
+  (parser, reads g634/g638) + `FUN_00154F90` (24-slot buffer manager) over 2
+  channels at `0x36c640` (stride `0xE0`), every frame. `g634`=0 so it is a no-op.
+* **The crisp root.** `g634` (`0x32b634`) = 0 for the whole run incl. the intro
+  (`PS2X_WRITE_WATCH`: zero writes). Its only enabler `FUN_001576D0` is called from
+  actors `FUN_001505F0`/`FUN_00262770`/`FUN_002750F0`, parents
+  `FUN_00271C10`/`FUN_00263880`/`FUN_002750F0`. `FUN_00263880` is slot 5 of vtable
+  `0x31f2b0` (class manager `0x31f200`; methods [0]0x263ba0 [4]0x263b20 [5]0x263880
+  [9]0x265e80 [10]0x2633d0). **`PS2X_BRANCH_WATCH` on all methods + parents +
+  actors = zero hits in 20 s** -> the stream-object class (`0x260xxx-0x275xxx`) is
+  **never instantiated**. Every function in it has 0 static JAL callers: a fully
+  vtable/factory-dispatched subsystem spawned at runtime.
+
+Conclusion: a scene/mode that should instantiate the stream-object class is never
+entered. Static xref cannot find the factory/trigger (no static call edges into
+the class). The decisive next tool is a HW/PCSX2 reference run: break on the
+vtable-`0x31f2b0` constructor or `FUN_001505F0` and read the call stack. Rendering
+remains unproven (no drawn frame) and is a parallel front.
+
 
 
 ## 10. Milestones
