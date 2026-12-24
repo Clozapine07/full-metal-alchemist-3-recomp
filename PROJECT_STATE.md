@@ -1514,6 +1514,51 @@ trace what sets mode1's done-flag and what should re-arm a slot afterward.
 
 
 
+### 9.45 HW-vs-recomp comparison — recomp never tears down the intro mode-system
+
+Drove the PCSX2 reference (full debugger) and compared the intro-sequencer state
+against the recomp, reading the same addresses on both sides.
+
+**HW (PCSX2):** the opening FMV plays at 30 fps. Paused into it and read memory:
+the intro mode table `0x360960` region is **all zeros**, and so are the done-flags
+`0x36097a`/`0x3609a2` and the seq counter `0x32b4ec`. The memclear caught at the
+pause (`0x8000EBE0` BIOS `sq` loop, s0=`0x32B630`) only touches `0x32B6xx`, far below
+`0x360960`, so the zero at `0x360960` is its genuine value, not a transient wipe.
+
+**Recomp (`PS2X_MEM_WATCH`, stable from tick 510):**
+
+| address | recomp (stalled) | HW (FMV) |
+|---|---|---|
+| `0x360960` mode0 slot word0 | `0x800C0` | `0` |
+| `0x360988` mode1 slot word0 | `0x200100` | `0` |
+| `0x36097a` mode0 done-flag | `1` | `0` |
+| `0x3609a2` mode1 done-flag | `1` | `0` |
+| `0x32b4ec` seq index | toggles 0/1 then `0` | `0` |
+| `0x32b510/0x32b514` divider | `0` / `0` | `0` |
+
+mode1's done-flag flips 0->1 at ~tick 660; from then both slots are done (exactly
+§9.40). So the recomp holds the intro mode-system **populated and both-done**, while
+HW at the same stage has the whole thing **zeroed / torn down** and is playing the FMV.
+
+**Conclusion.** The divergent state is the intro mode-system itself. On HW it is
+dismantled (region zeroed, done-flags cleared) when the game leaves the intro for the
+FMV; the recomp runs the intro to completion, marks both slots done, and then never
+performs that teardown/handoff — so `FUN_00132E10` keeps returning 0, the update-gate
+`0x32b57c` stays null, no movie stream is requested, and the screen stays black
+(§9.44). The recomp is *behind* HW: it reaches intro-complete but not the transition
+out of it.
+
+**Bonus (the g634 writer the armed BP was for):** advancing HW past the FMV, the Write
+BP on `0x32b634` fires from a BIOS memclear (`0x8000EBE0`, called via `0x80004EC0`)
+zeroing the `0x32B630` region during post-FMV 3D-scene setup — i.e. g634's region is
+(re)initialised by a kernel RAM-clear at scene load, not by a single game store.
+
+**Next:** find the HW code path that tears down the intro mode-system and starts the
+FMV (what zeroes `0x360960` + clears the done-flags at intro-exit), and why the recomp
+never reaches it — the fix target. Candidate: trace the intro-exit on PCSX2 with an
+execute BP as mode1's done-flag flips, or diff the frame where HW leaves the intro.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
