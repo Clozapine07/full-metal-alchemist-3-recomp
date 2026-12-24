@@ -1211,6 +1211,39 @@ So the game reaches the pad through its own statically linked libpad -> SIF RPC
 That makes the SIO2/PADMAN fix the load-bearing one for input, and it means a
 "press START" state would not be visible in the stub logs either.
 
+### 9.37 Shared run with Claude's addresses: the stream control block shuts down
+
+`PS2X_MEM_WATCH=<addr[:width],...>` (env-gated in `ps2_runtime.cpp`) samples
+guest memory every 30 ticks on one line with the current PC, so the EE side's
+fields and the runtime's branch watch land on the same timeline.
+
+20 s run, `PS2X_MEM_WATCH=0x32b4ec,0x32b57c,0x32b514,0x32b510,0x32b6d0`,
+`PS2X_BRANCH_WATCH=0x271c10,0x263880,0x2750f0,0x1576d0,0x1576c0,0x1505f0`,
+`PS2X_STREAM_WATCH=1`, `PS2X_PAD_FORCE=0xDFFF`:
+
+```
+tick=30   pc=0x1311c0  seq=0x1  gate=0x360960  skip=0x0 reload=0x0 dlist=0x488f00
+tick=300  pc=0x1313a8  seq=0x1  gate=0x360960  skip=0x0 reload=0x0 dlist=0x488f00
+tick=330  pc=0x1541f8  seq=0x0  gate=0x360988  skip=0x0 reload=0x0 dlist=0x488f00   <- change
+tick=360  pc=0x131218  seq=0x0  gate=0x0       skip=0x0 reload=0x0 dlist=0x488f00
+tick=1140 pc=0x1275a4  seq=0x0  gate=0x0       skip=0x0 reload=0x0 dlist=0x488f00
+```
+
+* `0x32B4EC` (sequence index) is **1** until tick 330, then 0 for the rest of the
+  run; the transition is sampled while the streaming thread (`0x1541F8`, body of
+  `FUN_00154010`) is running.
+* `0x32B57C` (update gate) holds the object pointer `0x360960`, moves to
+  `0x360988` at the same sample, then to 0 by tick 360 and never returns.
+* `0x32B514`/`0x32B510` (skip counter / reload) stay 0 throughout.
+* `0x32B6D0` (display-list head) is `0x488F00` from the first sample to the last:
+  the list is never advanced, which is consistent with no draw submission.
+* Branch watch: **zero** hits for `0x271C10`, `0x263880`, `0x2750F0`, `0x1576D0`,
+  `0x1576C0`, `0x1505F0` in the whole run.
+
+So the stream subsystem does not merely fail to start: it is live for the first
+~5.5 s (seq 1, gate object 0x360960) and then shuts down when the streaming
+thread runs, after which nothing re-opens it.
+
 
 
 ## 10. Milestones
