@@ -2727,6 +2727,30 @@ PS2X_SIF_BOOT_READY=1 PS2X_SIF_FORCE_FLAG=1 PS2X_THREAD_TRACE=1`:
 
 No regression against §9.62/§9.64.
 
+**G. The callback queue is a red herring, and the forward chain to `g634` is proven.**
+
+`0x137970` has no branch target anywhere in the ELF and is reachable only by
+fall-through past `0x137964 beq zero,zero,0x137A58`, which is always taken. It is
+dead code, so `0x164260` is not called on hardware either and the queue finding in
+(D) is not the gate.
+
+The forward chain from the stream-scene task is now proven by xref, one hop at a
+time:
+
+```
+FUN_00271C10 (0x271c10)
+  -> 0x1505f0        (only jal: 0x271c78)
+    -> 0x1508a8      (branch into 0x1508b8, inside 0x1505f0)
+      -> 0x1576d0    (sets g634 = 1)
+```
+
+`0x1505f0` is never reached (`PS2X_BRANCH_WATCH` count 0 over 25 s), which is
+consistent with `FUN_00271C10` never being dispatched. `FUN_00271C10` has no
+`jal`, no branch and no pointer-word reference, and the word `0x00271C10` does not
+occur anywhere in the file; it registers itself through `0x161860` at `0x271d18`.
+So it can only be entered through a computed dispatch, which is why every static
+scan stops here.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
@@ -2782,11 +2806,19 @@ of the intro state machine, not inside it.
 The callback `0x164260` that `0x1644c0` registers into slot `0xC81` of the
 `(block, slot)` table at `0x360A20` is appended and then discarded every frame by
 the `0x1370c0` teardown at `0x137b48`, because the reload `[0x32B510]` is only
-ever stored as 0.
+ever stored as 0. That queue is a red herring: its dispatch path `0x137970` is
+dead code (no branch target, reachable only past the always-taken
+`0x137964 beq zero,zero`), so `0x164260` is not called on hardware either.
 
-Next attempt: find what should set `[0x32B510]` (or which `a0` value makes
-`0x1370c0` take `0x137970` instead of `0x137b48`) and what should dispatch
-`0x1508b8` / `0x262860` / `0x275208`. A PCSX2 build with a working PINE pipe (or
-the debugger's breakpoint log) would confirm `0x32B6D0`, `0x32b634`, `0x36c640`
-and `0x32B510` across boot to FMV,
+The forward chain to the gate is proven: `FUN_00271C10 -> 0x1505f0` (only jal
+`0x271c78`) `-> 0x1508a8/0x1508b8 -> 0x1576d0 -> g634 = 1`. `0x1505f0` is never
+reached, and `FUN_00271C10` has no `jal`, no branch and no pointer-word reference
+— the word `0x00271C10` does not occur anywhere in the file, and the function
+registers itself through `0x161860` at `0x271d18`. It can only be entered through
+a computed dispatch.
+
+Next attempt: identify the computed dispatch that enters `FUN_00271C10` (the
+`0x161860` registration list, or the task table built by `0x161560`). A PCSX2
+build with a working PINE pipe (or the debugger's breakpoint log) would confirm
+`0x32B6D0`, `0x32b634`, `0x36c640` and `0x32B510` across boot to FMV,
 then compare against the same addresses in this runtime via `PS2X_MEM_WATCH`.
