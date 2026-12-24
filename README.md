@@ -75,18 +75,25 @@ address: retail and any fan-patched ELF are separate targets.
 | SIF init (`INIT_CMD`, `SET_SREG`, `CHANGE_SADDR`) | 100% | answered through the guest's own callback path |
 | SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
-| VBlank interrupts and multi-thread scheduling | 98% | VBlank IRQ fires; an earlier healthy capture had 9 guest threads live and the stream consumer draining `0x336700`. Current build: 2 threads — see the §9.60 note below |
+| VBlank interrupts and multi-thread scheduling | 70% | VBlank IRQ fires and the scheduler runs, but the current build has only 2 guest threads (one `CreateThread`) versus 9 in the earlier healthy capture — see §9.60 |
 | Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet |
-| Disc / file I/O (IOMAN, CDVD via SIF RPC) | 0% | not started |
+| Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached |
 
-Rough overall: **about 40%** of a boot-to-title bring-up. The EE side runs
+Rough overall: **about 38%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup; what is
 still missing is the real IOP side (module loading, disc I/O, sound) and the
 game's own post-intro scene hand-off: the opening sequencer runs, but the
 stream-start gate (`0x32b634`) is never set, so the main thread parks in
 `WaitSema` at `0x1275a4` and the screen stays black.
+
+**Boot-to-first-FMV: ~38%.** The percentage is a weighted read of the table
+above, not a line count: toolchain, recompilation, EE CRT, SIF init and RPC are
+essentially done; module loading, display and threading are partial; disc I/O,
+audio and the title/menu/gameplay stages are barely started. The two things that
+would move it most are the thread-creation stall (2 → 9 threads) and the
+stream-scene dispatch that gates the intro FMV.
 
 **§9.60 fix (latest):** the `thread 1 reached pc=0 ... ra=0x0` boot regression is
 fixed. Two checkpoint sites were abandoning generated frames instead of yielding
@@ -192,7 +199,7 @@ body extends past it and that failure disappears.
 | EE boot: CRT init, heap, SIF init | done |
 | SIF RPC handshakes (INIT_CMD / RPC_BIND / RPC_CALL / RPC_END) | done through the guest's own handlers |
 | IOP module loading (SIO2MAN / PADMAN / MCMAN / MCSERV / LIBSD / MUSDVD) | done — LOADFILE loads all nine disc IRX, servers register |
-| VBlank IRQ + multi-thread scheduling | done — 9 guest threads live, GIF DMA active |
+| VBlank IRQ + multi-thread scheduling | partial — VBlank IRQ fires; current build has 2 guest threads (9 in the earlier healthy capture) |
 | SIO2 pad detect/config (PADMAN) | done — DualShock 2 enters config mode, PADMAN leaves `DISCONN`, Circle reaches the pad buffer |
 | Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
 | Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
