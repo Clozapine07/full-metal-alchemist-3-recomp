@@ -1679,6 +1679,48 @@ or the IOP module is waiting on a command the broken EE path never sends. HW cap
 directly.
 
 
+### 9.49 EE consume path — stream consumer starves; producers stuck on never-signalled semas
+
+Pursued the EE-side consume/advance path for the §9.48 stall (state 0x1644c0 waiting on
+stream channel 0 status bit 0x2000). Live thread/sema trace (PS2X_SEMA_TRACE +
+PS2X_THREAD_TRACE) gives the topology:
+
+* **Healthy (cycling):** thread 1 sema 28 (main, pc 0x1275a4), thread 3 sema 27 (vblank
+  worker, 0x127690), thread 5 sema 35 (DMA, 0x12ff20). SignalSema counts: 7→154, high.
+* **Stream consumer:** thread 6 = the 0x340xxx buffer worker (entry 0x131470, sema 41
+  created at 0x13111c). It consumed **only 7 buffers then starved** — the resource-service
+  pump `FUN_0015AFC0` (per-frame, main loop) signals sema 41 at pc 0x15b12c and **stopped
+  after 7** (no more buffers to hand off).
+* **Permanently blocked producers (blocked once at startup, never woken):** thread 2
+  sema 3 (pc 0x109d20), thread 4 sema 32 (0x13292c), thread 7 sema 53 (0x1323f8),
+  thread 10 sema 69 (0x14fa54). SignalSema trace: ids 3/32/53/69 get **0 signals ever**.
+  These are the §9.42 command/event semas.
+* **Thread 2 / sema 3** is the SIFCMD/RPC-server dispatcher `FUN_00109CE0` (the prio-0
+  thread the patch-0002 fix enabled): it `CreateSema(init=0,max=255)` then its prio-0
+  thread loops `WaitSema(3)` and dispatches. Sema 3 is the IOP->EE command-arrival sema;
+  it never fires, so EE-side IOP->EE handlers never run.
+
+**Runtime audit (ps2recomp, EE-side SIF):**
+- IOP->EE *user* SIFCMD delivery IS wired: IOP `sceSifSendCmd` (iop_rpc.cpp:172) ->
+  `host.sendSifCommand` -> `ps2_stubs::dispatchSifCommand` (SIF.cpp:460), which looks up
+  `g_sifCmdHandlers[cid]` (registered by `sceSifAddCmdHandler`) and queues the EE handler
+  via `eeScheduler().queueInvocation`. So registered command handlers CAN run.
+- **Documented gap:** `sceSifCmdIntrHdlr` is a `TODO_NAMED` stub (SIF.cpp:17), and the
+  RPC-server branch is explicitly unimplemented: SIF_CMD_RPC_RDATA (cid 0x8000000c)
+  comment — "EE acts as an RPC server in a few SDK paths; the runtime does not expose a
+  guest server that needs a reply here yet." So if the stream notification uses an
+  **EE-hosted RPC server** (IOP calls back into an EE RPC server) rather than a plain
+  SIFCMD handler, those IOP->EE RPC calls are never delivered and the EE server thread
+  (thread 2 / sema 3) starves -> no 0x2000 event.
+
+**Still to confirm (gates the fix):** whether the game registers a plain SIFCMD handler
+(then: why isn't the IOP sending that cmd / why no handler match) or an EE RPC server
+(then: implement EE-side IOP->EE RPC delivery). Cheap next probe: an env-gated trace in
+dispatchSifCommand (log cid + handler-found) and in the RPC_RDATA branch, plus whether the
+game ever calls sceSifAddCmdHandler / sceSifRegisterRpc on the EE side. Alternatively, HW
+capture of what signals sema 3 / sets channel [+0x50] bit 0x2000 across the intro->FMV point.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
