@@ -19,13 +19,14 @@ def iword(op, rs, rt, immediate):
     return (op << 26) | (rs << 21) | (rt << 16) | (immediate & 0xffff)
 
 
-def fixture_elf():
+def fixture_elf(words=None):
     # Original synthetic operations using unrelated test offsets and registers.
     # SB r4,-16(gp); LBU r5,-16(gp); LB r6,-16(gp); SH r7,8(gp);
     # LHU r8,8(gp); SW r9,-32(gp); LW r10,-32(gp); JR ra; NOP.
-    words = [iword(0x28,28,4,-16), iword(0x24,28,5,-16), iword(0x20,28,6,-16),
+    default_words = [iword(0x28,28,4,-16), iword(0x24,28,5,-16), iword(0x20,28,6,-16),
              iword(0x29,28,7,8), iword(0x25,28,8,8), iword(0x2b,28,9,-32),
              iword(0x23,28,10,-32), 0x03e00008, 0]
+    words = default_words if words is None else words
     code = struct.pack('<' + 'I'*len(words), *words)
     names = b'\0.text\0.shstrtab\0'
     offset = 0x100
