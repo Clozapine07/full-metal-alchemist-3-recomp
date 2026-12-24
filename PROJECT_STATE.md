@@ -2751,6 +2751,68 @@ occur anywhere in the file; it registers itself through `0x161860` at `0x271d18`
 So it can only be entered through a computed dispatch, which is why every static
 scan stops here.
 
+### 9.66 Registration and dispatch instrumented: the callback setters never receive FUN_00271C10
+
+**A. `0x161860` is a one-instruction setter, not a list insert.**
+
+```
+0x161860  lw  v1, -31128(gp)     ; v1 = [0x32B6D8]  (outer state object)
+0x161864  jr  ra
+0x161868  sw  a0, +8(v1)         ; [outer+8] = a0   (per-frame callback)
+```
+
+`PS2X_BRANCH_WATCH=0x161860` shows exactly one call site and one argument:
+
+```
+[branch:watch] JAL -> 0x161860 src=0x163714 ra=0x16371c a0=0x163620
+```
+
+So `[outer+8]` is `0x163620`, and `FUN_00271C10` never lands there. The sibling
+setters behave the same way:
+
+| Setter | Writes | Called from | Argument |
+|---|---|---|---|
+| `0x161860` | `[outer+8]` | `0x163714` | `0x163620` |
+| `0x161840` | `[inner+0]` | `0x163720` | `0x163600` |
+| `0x161850` | `[inner+8]` | **never called** | — |
+| `0x161870` | task-list insert | **never called** | — |
+
+`0x161800` sets `[inner+0x18] = 2`, and `0x161a6c` is the dispatcher that runs the
+outer callback: `lw v0,-31128(gp); lw v0,+8(v0); jalr ra,v0` with `a0 = s0+0x50`.
+
+**B. The registered callback does run.** `PS2X_BRANCH_WATCH=0x163620` shows it
+entered from `0x161a6c` with real state pointers, and it dispatches on `[a0+4]`:
+
+```
+[branch:watch] JALR -> 0x163620 src=0x161a6c ra=0x161a74 a0=0x489030 hit=1
+[branch:watch] JAL    -> 0x161800 src=0x163660 ra=0x163668 a0=0x1aa4db0 hit=1
+[branch:watch] JAL    -> 0x160250 src=0x163670 ra=0x163678 a0=0x0 hit=2
+```
+
+So the outer state machine advances normally; it is the *channel* side that is
+stuck, consistent with §9.65.
+
+**C. Pad input is not the gate.** `scePadRead` samples only a physical gamepad
+(`readPadPortData` → `padBackend().readState` / `applyGamepadState`), so a
+headless run always reports "no buttons". A targeted grep over the generated tree
+shows the guest never calls any pad stub at all:
+
+```
+scePadRead=0  scePadGetState=0  scePad2Read=0  scePadGetFrameCount=0
+```
+
+and `PS2X_PAD_CALLS=1` logs `padreads=0` over a 25 s run. So the memory-card
+prompt is not waiting on input in this recomp, and answering it cannot advance the
+intro. The game must reach the pad through SIO2/DMA rather than these stubs, which
+is a separate gap for the later menu gates.
+
+**D. New env-gated probe (kept, off by default).**
+`PS2X_PAD_PRESS=tick:buttons[:frames]` injects a pad press through the existing
+`setPadOverrideState` path, so later gates (menus, title) have an input channel
+without a physical gamepad. It required adding `#include "Kernel/Stubs/Pad.h"` to
+`ps2_runtime.cpp`. Verified building and running; it has no effect on gate 1
+because nothing reads the pad.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
