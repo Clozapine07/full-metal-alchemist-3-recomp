@@ -1167,6 +1167,38 @@ the IOP side can open this gate; the guest never calls its own `start stream`.
 The trigger that should reach `FUN_001505F0` / `FUN_00262770` / `FUN_002750F0`
 is where the boot flow stops, and that is guest logic, not emulation.
 
+### 9.35 Branch watch: none of the stream enablers is ever called
+
+`PS2X_BRANCH_WATCH=<comma-separated addresses>` (env-gated in
+`GodGuestBranchDispatch`'s entry, `ps2_runtime.cpp`) logs every guest transfer
+whose target is in the list, with source, `ra` and `a0`. It works on a static
+recomp because every JAL/JALR already routes through `dispatchGuestBranch`, so no
+generated translation unit has to be touched.
+
+12 s run, watching the stream API and its callers:
+
+```
+[branch:watch] JAL -> 0x157080 src=0x12cdec ra=0x12cdf4 a0=0x1c hit=1   ; init only
+```
+
+* `FUN_00157080` (init: `g634=0`) is called exactly once, from the boot function.
+* `FUN_001576D0` (start stream), `FUN_001576C0` (stop stream), `FUN_001505F0`,
+  `FUN_00262770`, `FUN_002750F0`, `FUN_001648A0`: **never called in 12 s**.
+
+Second run watches the engine loop instead (same binary, 12 s, 256-line cap):
+
+```
+0x160ef0 x32  0x154f10 x32  0x15afc0 x32  0x1612c0 x31
+0x15fde0 x31  0x15a960 x31  0x137bf0 x31  0x1370c0 x31
+```
+
+so the loop body runs every frame, including the `frameCount`-changed branch
+(`FUN_0015AFC0` / `FUN_0015FDE0` / `FUN_0015A960`). The guest is healthy and
+busy; it simply never reaches the stream entry points.
+
+Next question is therefore: which test in `FUN_0012CAF0`'s flow (or in the
+scene/mode manager) should lead to `FUN_001505F0`, and what does that test read?
+
 
 
 ## 10. Milestones
