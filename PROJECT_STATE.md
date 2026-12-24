@@ -1871,6 +1871,26 @@ decode which command index the stuck packet carries, and determine why it does n
 calls `0x64ab8` (opens the stream / sets `[0x66940]`). That handler running is what lets the sema-6 path
 enqueue thread 7 and send the response the EE is waiting for.
 
+**Addendum (runtime-confirmed RPC dispatch).** The sid-0x1010 RPC server `0x62fc0` is a thin shim:
+it stores the request buffer ptr at `[0x669dc]`, `SignalSema(sema4)` to wake thread 5, then
+`WaitSema([0x669d8])` until thread 5 answers. Thread 5 dispatches at 0x62c80 via a TWO-LEVEL table:
+`subtable = [0x66900 + (fno>>16)*4]`, `handler = subtable[(fno&0xffff)]`, `jalr handler(buf)` at
+0x62cf4. `[0x66904]`=0x66954 is the fno=0x1xxxx subtable. Live dispatch over 30 s matched the EE trace
+exactly: fno 0x0->0x63034(init, ×1), 0x10016->0x65cec(×1), 0x10010->0x65abc(×1), 0x10000->0x65c58
+(read, ×70), 0x10001->0x657ac(×1). OPEN handlers (fno 0x10002-7 -> 0x64cac..0x65198 -> 0x64ab8) and
+the thread-7 enqueue were hit **0 times**. Note: the two "ISRs" from §9.51 (`0x65844`,`0x65a28` at
+table slots `0x669a0/4`) are actually fno 0x10013/0x10014 handlers that call enqueue `0x63300`
+(sema 8) directly — another way to wake thread 7 that the EE also never invokes.
+
+**The dependency to resolve next.** The EE's forever-resent `0x1b220` packet (word0=incrementing
+counter, word2=cmd 6) is the stall; its ack is thread 7 -> sifcmd ord 16 (`0x66734`) DMAing a reply
+back to the EE to clear the resend gate (EE `[entry+0x44]`/`[entry+0x40]&2`, §9.50). Waking thread 7
+needs either (a) the sema-6 path, blocked on `[0x66940]` (stream not opened), or (b) fno 0x10013/14,
+not sent. The EE appears to wait for the ack BEFORE sending the open (fno 0x1000x) — an apparent
+circular dependency. Breaking it needs EE-side RE of the `0x1b220` gate: which exact word the EE
+polls, and which IOP write (reply DMA / entry-struct field) clears it — i.e. whether the recomp fails
+to deliver the EE->IOP `0x1b220` data to an IOP reader, or fails to deliver the IOP->EE reply back.
+
 Diagnostics added this session (env-gated, ps2recomp tree): PS2X_INTR_TRACE (intrman RegisterIntrHandler/
 EnableIntr/dispatchInterrupt + IopMemory::queueInterrupt), PS2X_PCWATCH (IOP step-loop address watch),
 PS2X_SPU2_IRQ (SPU2 CORE_ATTR writes + checkIrq fire/miss).
