@@ -59,6 +59,17 @@ bool computed(bool accept) {
     computed_call_0x100038(nullptr,&c,&runtime);
     return report(accept?"JALR accepted dispatch":"JALR rejected dispatch", runtime.calls==1 && runtime.target==0x300000 && runtime.observedPc==0x300000 && runtime.callPc==0x100038 && runtime.continuation==0x100040 && runtime.kind==PS2Runtime::GuestBranchKind::IndirectCall && c.r[5]==0x300004 && c.r[6]==0x100040 && !c.in_delay_slot && c.r[2]==(accept?1u:0u) && c.pc==(accept?0x200000u:0x300000u));
 }
+bool resume_computed() {
+    R5900Context c{}; PS2Runtime runtime; c.pc=0x100038; c.r[5]=0x300000; c.r[31]=0x200000;
+    runtime.accept=false;
+    computed_call_0x100038(nullptr,&c,&runtime);
+    const bool deferred=runtime.calls==1 && c.pc==0x300000 && c.r[5]==0x300004 && c.r[6]==0x100040 && c.r[2]==0;
+    // Simulate the dispatcher completing the deferred callee and returning to its link.
+    c.pc=runtime.continuation;
+    runtime.accept=true;
+    computed_call_0x100038(nullptr,&c,&runtime);
+    return report("JALR continuation re-entry does not repeat dispatch or delay slot", deferred && runtime.calls==1 && c.r[5]==0x300004 && c.r[6]==0x100040 && c.r[2]==1 && c.pc==0x200000 && !c.in_delay_slot);
+}
 int main() {
     bool ok=true;
     ok &= conditional("BEQ taken samples before delay",branch_normal_0x100000,0,1,1);
@@ -70,6 +81,7 @@ int main() {
     ok &= report("JR captures target before modifying delay slot", c.pc==0x200000 && c.r[31]==0x200004 && !c.in_delay_slot);
     ok &= computed(true);
     ok &= computed(false);
+    ok &= resume_computed();
     return ok?0:1;
 }
 '''
@@ -125,4 +137,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
