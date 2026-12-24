@@ -1437,6 +1437,38 @@ pre-existing execute BP on `0x1576d0`, plus the recomp `PS2X_IRQ_TRACE`).
 
 
 
+### 9.43 Display front collapses into the progression root (not a pipeline bug)
+
+Dug into why the screen stays black while "frame uploads" happen.
+
+* **The display/GS/IPU runtime is present and not the blocker.** Full software GS
+  rasterizer (`gs_cpu_backend.cpp`), GIF arbiter, GS memory, and a full IPU MPEG
+  decoder + DMA (`ps2_ipu.cpp`, 1140 lines; `tryStartIpuDma`/`serviceIpuDma`).
+  DISPFB is decoded correctly (`fbp = dispfb64 & 0x1FF`). `Present()` even carries a
+  black-frame fallback: when DISPFB names FBP 0 and FBP 0 is all black, it scans the
+  drawn `contextFrames` for a non-black buffer to display instead.
+* **The recomp drives the hardware only during boot, then goes idle.** The run:tick
+  counters are cumulative and FROZEN from the first sample (tick 120) to the end:
+  `dma=1 gif=0 p1=0 p2=3 p3=0 gsw=0 vif=5` -- totals for the whole run. All GS
+  activity (96 `[gs:kick]`, 128 `[gs:reg]`, PRIM=6 sprites to FRAME_1 FBP 112)
+  happens BEFORE the first run:tick (boot); after ~2 s the game issues essentially
+  no DMA/GIF/GS and never draws again.
+* **DISPFB1 is `0x1400` (display FBP 0) for all 740 samples -- it never flips.** The
+  boot sprites target FBP 112 (FBW 8); the display reads FBP 0 (black); the fallback
+  does not rescue it (FBP 112 holds no non-black content the selector accepts, or
+  the fbw 8 vs display fbw 10 differs). The IPU is never driven (`dma=1` total), so
+  the recomp is not even attempting the opening FMV.
+* **Conclusion: the black screen is NOT an independent display bug.** It is the same
+  root as scene non-progression -- the game finishes early init (one 2D sprite pass
+  to FBP 112), then never advances to the stage that drives continuous rendering
+  (FMV via IPU, or 3D scene via GIF). The display/GS/IPU machinery has nothing to
+  render. The two "fronts" from 9.42 are ONE: find why the game does not progress
+  past early init (the vtable/indirect-dispatched scene/stream startup). Tools for
+  that: the armed g634 write BP on the PCSX2 reference (captures the writer + stack
+  at the FMV->3D transition) and/or EE execution tracing of the stuck main loop.
+
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
@@ -1475,6 +1507,14 @@ displays (a GS/display-init or IPU/FMV path gap); (b) **g634 gates the 3D scene
 system**, set only at the FMV->3D transition -- its true writer (a computed/indirect
 store, not `FUN_001576D0`) is to be captured via the write BP left armed on
 `0x32b634` in the PCSX2 reference. Front (a) is earlier and likely primary.
+
+**9.43 collapses (a) and (b) into one root:** the display/GS/IPU pipeline is present
+and fine -- it just has nothing to render. The recomp drives the hardware only at
+boot (one 2D sprite pass to FBP 112) then goes idle (DMA/GIF/GS counters frozen),
+and never drives the IPU, so it does not even attempt the FMV. The single blocker is
+that the game never advances past early init to the stage that drives continuous
+rendering. Next tool: the armed g634 write BP on the PCSX2 reference, and/or EE
+execution tracing of the stuck steady-state loop.
 
 ## 12. Working rules for this project
 
