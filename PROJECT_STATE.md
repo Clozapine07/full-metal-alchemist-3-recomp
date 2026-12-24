@@ -1392,8 +1392,48 @@ the project folder) to break the static dead-end in 9.40. Portable build in
   syscall `-0x43`, the interrupt-context variant). Syscall gates confirmed by
   spacing: 0x108fe0 CreateSema(0x40), 0x108ff0 DeleteSema, 0x109000 SignalSema,
   0x109010 iSignalSema(-0x43), 0x109020 WaitSema(0x44), 0x109030 PollSema,
-  0x109050 ReferSemaStatus. Next: find the producer of sema 3 and wire the missing
-  interrupt/event delivery so `iSignalSema` reaches these event semas.
+  0x109050 ReferSemaStatus. Next: find the producer of sema 3. (SUPERSEDED by 9.42: the
+  recomp IRQ trace shows interrupt delivery works -- vblank/SIF/VIF handlers fire
+  and the vblank handler's `iSignalSema` drives the healthy worker/main chain -- so
+  these producers are vtable-dispatched game code that never runs, not a missing
+  interrupt path.)
+
+
+
+### 9.42 PCSX2 live debug: g634 gates the 3D scene (not the FMV); IRQ delivery is fine
+
+Live session on the PCSX2 reference (EE debugger: write BP on `0x32b634`, the
+pre-existing execute BP on `0x1576d0`, plus the recomp `PS2X_IRQ_TRACE`).
+
+* **Interrupt delivery is NOT the blocker (corrects 9.41's guess).** The IRQ trace
+  shows EE handlers register and fire every frame: vblank INTC2 -> `0x1275e8` (60x;
+  it `iSignalSema`s the worker sema whose handle is at `0x3346c4`), SIF0 DMAC5 ->
+  `0x10b650` (551x), VIF1 DMAC1 -> `0x132d30` (1x). The vblank -> worker(sema 27)
+  -> main(sema 28) frame-sync chain is healthy. So the four never-signalled semas
+  (3/32/53/69) are NOT waiting on a missing interrupt -- they are command/event
+  semas posted by vtable/indirect-dispatched game code (dispatcher post API
+  `0x109e90`/`0x109f28`/`0x109fa8`, all 0- or indirect-caller) that never runs
+  because the scene never starts. The missing piece is upstream of them.
+* **INTC GS (cause 0) handler `0x132d70` is registered but never raised** -- a
+  symptom (nothing draws, so no GS SIGNAL/FINISH), not a cause.
+* **g634 gates the 3D scene system and is 0 during the opening FMV.** With a
+  read+write BP on `0x32b634`: during the opening movie g634 is neither read nor
+  written (0 hits) -- the 3D stream system is dormant during the FMV. It read 1
+  earlier (a 3D cutscene), so g634 only goes 1 at the FMV->3D transition. The movie
+  loops at an attract/"push start" state; this session did not drive it to the
+  transition (keyboard-pad input/timing unresolved), so the writer was not caught.
+  A **write-only BP on `0x32b634` is left armed** in the reference to capture the
+  writer + call stack the next time a 3D scene loads.
+* **The assumed enabler `FUN_001576D0` does not run during the opening** (execute
+  BP, 0 hits). With g634 set only at the 3D transition, 9.40's "only enabler"
+  identification is not the real writer -- the actual writer uses a computed/
+  indirect store and must be found dynamically (the armed BP).
+* **Recomp diverges before the FMV even displays.** The recomp's `displayFbp`
+  stays 0 (black) and it never shows the opening movie, while HW plays it. So a
+  display/GS or IPU/FMV-playback gap is an EARLIER blocker than the 3D scene gate:
+  the recomp is stuck before the point where g634 matters. Two fronts now: (a) why
+  the recomp produces no display output / no FMV (`displayFbp`=0); (b) the g634
+  writer at the FMV->3D transition (BP armed).
 
 
 
@@ -1424,12 +1464,17 @@ dispatcher thread (`0x109ce0`) was being rejected at create time
 (`KE_ILLEGAL_PRIORITY`). That is **fixed** (patch 0002, verified: 10 threads, the
 dispatcher now runs).
 
-The remaining blocker: semas **3, 32, 53, 69** are waited on but never signalled.
-Sema 3 (dispatcher command queue, handle @`0x32c100`) gets no posts, so scene
-transitions never fire and `g634` stays 0. These are almost certainly signalled on
-real HW by **interrupt handlers via `iSignalSema`** (gate `0x109010`, syscall
-`-0x43`) that the runtime does not deliver. Next: identify the producer of sema 3
-and wire the missing interrupt/event -> `iSignalSema` path.
+The remaining blocker (refined in 9.42 by live PCSX2 debug): interrupt delivery is
+**fine** -- vblank/SIF/VIF handlers fire and the vblank -> worker(sema 27) ->
+main(sema 28) frame-sync chain is healthy. The four never-signalled semas
+(3/32/53/69) are command/event semas posted by vtable-dispatched game code that
+never runs because the scene never starts, not by a missing interrupt. Two fronts:
+(a) **the recomp never produces display output** -- `displayFbp` stays 0 and it
+never shows the opening FMV that HW plays, so it diverges before the movie even
+displays (a GS/display-init or IPU/FMV path gap); (b) **g634 gates the 3D scene
+system**, set only at the FMV->3D transition -- its true writer (a computed/indirect
+store, not `FUN_001576D0`) is to be captured via the write BP left armed on
+`0x32b634` in the PCSX2 reference. Front (a) is earlier and likely primary.
 
 ## 12. Working rules for this project
 

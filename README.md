@@ -173,13 +173,16 @@ allowed priorities `1..127`, but PS2 allows `0..127` (ps2sdk `MAX_PRIORITY 128`;
 the exec/main thread uses prio 0). Allowing prio 0 (patch `0002`) is **verified**:
 the recomp now runs all 10 guest threads and the dispatcher executes.
 
-The remaining blocker: semaphores **3, 32, 53, 69** are waited on but never
-signalled. Sema 3 is the dispatcher's command queue (handle `0x32c100`); with no
-posts, scene transitions never fire and `g634` stays 0. On hardware these are
-almost certainly signalled by interrupt handlers via `iSignalSema` (the
-interrupt-context syscall `-0x43`) that the runtime does not yet deliver. Pinning
-the producer of sema 3 and wiring that missing interrupt/event path is the active
-blocker.
+The remaining blocker (refined by live PCSX2 debug): interrupt delivery is **fine**
+-- vblank/SIF/VIF handlers fire and the vblank -> worker -> main frame-sync chain is
+healthy, so the never-signalled semas (3/32/53/69) are command/event semas posted
+by vtable-dispatched game code that never runs, not a missing interrupt. Two fronts:
+**(a)** the recomp produces no display output (`displayFbp`=0) and never shows the
+opening FMV the real console plays -- a display/GS or IPU/FMV gap, earlier and
+likely primary; **(b)** `g634` gates the 3D scene system, written only at the
+FMV->3D transition by an indirect store (not the previously-assumed `FUN_001576D0`,
+which never runs), to be captured via a memory breakpoint left armed on `0x32b634`
+in the reference.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
