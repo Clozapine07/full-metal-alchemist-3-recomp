@@ -84,7 +84,22 @@ OPS = {'>=': operator.ge, '<=': operator.le, '==': operator.eq,
        '!=': operator.ne, '>': operator.gt, '<': operator.lt}
 
 
-def evaluate_expectations(data, rules):
+def check_logging_budgets(data, budgets):
+    checks = {}
+    for item in budgets:
+        name, sep, count = item.partition('=')
+        if not sep or name not in data['metrics'] or name in checks:
+            raise ValueError(f'Invalid or duplicate logging budget {item!r}; expected metric=positive_integer')
+        limit = int(count)
+        if limit <= 0:
+            raise ValueError(f'Logging budget must be positive: {item!r}')
+        observed = data['metrics'][name]['count']
+        checks[name] = dict(limit=limit, observed=observed, reached=observed >= limit)
+    return checks
+
+
+def evaluate_expectations(data, rules, budgets=None):
+    budgets = budgets or {}
     results = []
     for rule in rules:
         match = EXPECTATION.fullmatch(rule)
@@ -95,8 +110,11 @@ def evaluate_expectations(data, rules):
             raise ValueError(f'Unknown metric in expectation: {name!r}')
         actual = data['metrics'][name][field]
         expected = int(limit)
-        passed = actual is not None and OPS[op](actual, expected)
-        results.append(dict(rule=rule, actual=actual, expected=expected, passed=passed))
+        if budgets.get(name, {}).get('reached', False):
+            results.append(dict(rule=rule, actual=actual, expected=expected, passed=None, status='inconclusive_logging_budget'))
+        else:
+            passed = actual is not None and OPS[op](actual, expected)
+            results.append(dict(rule=rule, actual=actual, expected=expected, passed=passed, status='pass' if passed else 'fail'))
     return results
 
 
@@ -105,6 +123,7 @@ def main():
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path, nargs='?')
     parser.add_argument('--metric', action='append', default=[], metavar='NAME=REGEX')
+    parser.add_argument('--cap', action='append', default=[], metavar='METRIC=N', help='Known logging budget: reaching it makes the result inconclusive (exit 3), not a runtime failure')
     parser.add_argument('--expect', action='append', default=[], metavar='METRIC.FIELD>=N', help='Check candidate (or only log) and exit 1 on failure')
     parser.add_argument('--json', action='store_true', help='Machine-readable report')
     args = parser.parse_args()
@@ -112,15 +131,19 @@ def main():
         metrics = parse_metrics(args.metric)
         base = summarize(args.baseline, metrics)
         candidate = summarize(args.candidate, metrics) if args.candidate else None
-        checks = evaluate_expectations(candidate if candidate is not None else base, args.expect)
+        selected = candidate if candidate is not None else base
+        budgets = check_logging_budgets(selected, args.cap)
+        checks = evaluate_expectations(selected, args.expect, budgets)
     except (OSError, ValueError, re.error) as exc:
         parser.error(str(exc))
-    report = {'baseline': base, 'expectations': checks}
+    inconclusive = any(budget['reached'] for budget in budgets.values())
+    exit_code = 3 if inconclusive else (0 if all(check['passed'] for check in checks) else 1)
+    report = {'baseline': base, 'expectations': checks, 'logging_budgets': budgets, 'inconclusive': inconclusive}
     if candidate is not None:
         report.update(candidate=candidate, tag_comparison=compare(base['tags'], candidate['tags']))
     if args.json:
         print(json.dumps(report, indent=2))
-        return 0 if all(check['passed'] for check in checks) else 1
+        return exit_code
     for data in (base, candidate):
         if data is None:
             continue
@@ -138,9 +161,11 @@ def main():
             print(f'  {name}: {count}')
 
 
+    for name, budget in budgets.items():
+        print(f"Logging budget {name}: {budget['observed']}/{budget['limit']} records" + (' (INCONCLUSIVE: budget reached)' if budget['reached'] else ''))
     for check in checks:
-        print('{}: {} (actual={})'.format('PASS' if check['passed'] else 'FAIL', check['rule'], check['actual']))
-    return 0 if all(check['passed'] for check in checks) else 1
+        print('{}: {} (actual={})'.format(check['status'].upper(), check['rule'], check['actual']))
+    return exit_code
 
 
 if __name__ == '__main__':
