@@ -2452,13 +2452,24 @@ is still unreached, so the intro FMV does not start.
 
 **Next stall after 9.61:** thread 1 sits at `pc=0x12cb14` inside `0x12CAF0`
 (`enter=1 leave=0`) and spins in `0x111260` (255 hits). That function does
-`jal 0x1093f0` (syscall 122, `sceSifCheckStatRpc`), masks the result with
-`0x0004`, and returns 1 only when that bit is set. `SifCheckStatRpc`
-(`Syscalls/RPC.cpp`) returned `1` for busy, so the `0x4` mask never matched;
-it now returns `4`. Rebuilt and re-ran: the spin is unchanged at 255 hits, so
-the client is simply not reported busy — `g_rpc_clients` has no entry for the
-polled pointer, meaning the RPC was never issued or the client was never bound.
-That is the next thing to chase.
+`jal 0x1093f0` with `a0=4`, masks the result with `0x0004`, and returns 1 only
+when that bit is set.
+
+**Correction:** `0x1093f0` is `li v1,0x7A; syscall`, and syscall `0x7A` is
+`sceSifGetReg` (`Syscalls/Dispatcher.cpp:310`), **not** `sceSifCheckStatRpc`.
+So the spin polls SIF register 4 (`kSifRegBootStatus = 0x4`,
+`Stubs/SIF.cpp:90`), which defaults to `kSifBootReadyMask = 0x00020000`
+(bit 17). The guest tests bit `0x4`, which is never set, so it spins forever.
+Measured: `[sceSifGetReg] reg=0x4 value=0x20000 pc=0x111270`.
+
+An earlier attempt changed `SifCheckStatRpc` to report busy in bit 2; that was
+based on the wrong syscall mapping and has been reverted. Setting
+`PS2X_SIF_REG4=0x20004` did not take effect either — the value still read
+`0x20000`, so that override is applied on a path that does not run here.
+
+**Next step:** make register 4 report the bit the guest actually tests (or
+determine the correct boot-status value from the IOP side), and fix the
+`PS2X_SIF_REG4` override so it applies.
 
 ## 12. Working rules for this project
 
