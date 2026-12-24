@@ -2399,6 +2399,18 @@ still inside `0x1179e8` (frame base `0x1fbff30`), i.e. `$sp` was restored early.
 frame `0x1fbff60..0x1fbfff0` overwrites the saved `$ra` at `0x1fbffd0`. The
 remaining work is therefore the premature `$sp` restore, not the interrupt stack.
 
+**Correction:** the earlier "never dispatched" reading was an artefact of running
+`PS2X_FIRSTSEEN` *without* `PS2X_SIF_FORCE_FLAG`, so execution never reached that
+point. With the gate forced, `PS2X_FIRSTSEEN` logs `pc=0x10b650` (line 127) and
+`pc=0x117cc0`, and `FUN_0010b650` is confirmed as its own function
+(`config/fma3.csv`: `FUN_0010b650 0x0010B650 0x0010B778`). The measured frame
+arithmetic is consistent: `0x10b650` enters with `sp=0x1fbfff0`, its prologue
+`addiu sp,sp,-0x90` gives `0x1fbff60`, and the `jal 0x111c68` at `0x10b65c`
+therefore runs with `sp=0x1fbff60` and `ra=0x10b664` — exactly what
+`PS2X_CALL_FRAME_WATCH=0x111c68` reported. So the clobber is ordinary execution
+inside a chain whose `$sp` is already `0x10` above `0x1179e8`'s entry `$sp`,
+confirming a premature pop rather than an interrupt-stack overlap.
+
 **New diagnostics added (env-gated, no generated TU edits):**
 
 - `PS2X_CALL_FRAME_WATCH=<hex target>` — `$sp`/`$ra` on both sides of one guest
