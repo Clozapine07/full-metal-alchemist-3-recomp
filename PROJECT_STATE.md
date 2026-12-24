@@ -2157,6 +2157,94 @@ that the game never advances past early init to the stage that drives continuous
 rendering. Next tool: the armed g634 write BP on the PCSX2 reference, and/or EE
 execution tracing of the stuck steady-state loop.
 
+### 9.59 A much-earlier, uncommitted-work-era boot regression (not yet root-caused)
+
+Before resuming the §9.58 stream-scene investigation, Ghidra MCP failed to connect
+(`uvx` TLS cert error, fixed with `--system-certs` in `.mcp.json`; separately, the
+GhidraMCP Java plugin's HTTP backend failed its one `bind()` attempt on 8080
+because a second CodeBrowser window raced it — re-toggling the plugin in
+**File -> Configure** re-runs `init()` and re-binds once the port is free). While
+Ghidra was down, a routine re-run of the boot (to continue §9.58) found the game
+no longer reaches the documented steady state at all.
+
+**Symptom:** `activeThreads` sticks at 2 (vs. the historical 9-10), `dma=0 gif=0`
+always, and EE thread 1 legitimately returns (`jr $ra`, `ra=0x0`, not a crash —
+`running->invocations` is empty so `EeScheduler::run()` correctly calls it a real
+exit) from `FUN_001179e8` (`0x1179e8-0x117c84`, the boot/SIF-init orchestrator)
+after exactly **one** successful RPC round trip (`sid=0x80000592` CDVDFSV init,
+`fno=0`, bind -> call -> IOP HLE reply -> `WaitSema` wakes -> `DeleteSema`, all
+clean). No further IOP RPC calls happen (no `searchfile`, no IRX loads), and only
+one `CreateThread` fires in the whole run -- so the init routine takes an early
+"we're done" path instead of continuing to load the other 8 disc IRX modules
+milestone 4d says load on a healthy boot.
+
+**Full ordered call trace of the failing path** (`PS2X_FIRSTSEEN`, repo root
+`fsfull.err`): entry at `0x100008` -> ELF/CRT/kernel init -> `0x1179e8` -> SIF
+init (`0x111c20/0x111c68` cmd-handler registration) -> `0x10b304/0x10b358` SIF reg
+probes -> `0x80000002` INIT_CMD exchange -> `0x117ab0`: `a0=s1(caller struct)`,
+`a1=0x80000592`, calls `FUN_0010be98` (creates sema, sends RPC_BIND then
+RPC_CALL, blocks) -> IOP HLE answers (`handleHleRpc`, sid `0x80000592` fno `0`,
+writes `{1,0x226,0x226,0}` into the 16-byte reply) -> EE's registered SIF cmd
+handler `cb8` (`0x10bb28`, cid `0x80000008`) runs, signals the sema
+(`0x109010`) -> `WaitSema` wakes (`0x10bf70`) -> `DeleteSema` (`0x108ff0`) ->
+back in `0x117ab0` at `0x117ac4`: `bgezl $a1,...` (branch-if-`v0>=0`, taken,
+meaning the RPC call itself reports no transport error) -> loads
+`[s1+0x24]` (a field `cb8` is documented, 9.11, to fill from the completion
+packet) -> falls through `0x117b58` -> two more direct calls, `0x116fc8` then
+`0x1171b0` (register one more SIF cmd handler, `cid=0x80000012` at
+`0x117170`; both its internal branches converge on an unconditional
+`v0=1` return) -> `entry_00117c98` epilogue -> `jr $ra` with the thread's
+top-level `ra=0` -> thread exit.
+
+**What this session ruled out, each verified by diff against the git-tracked
+`tools/patches/0001-runtime-diagnostics.patch` as it stood at commit `530a93f`
+(the last commit whose session logs, `sif.out`/`g634.out`, show 9-10 threads and
+a live main loop) and by direct rebuild/run:**
+- The scene-handler probe added this session (`PS2X_SCENE_WATCH`,
+  `ps2_runtime.cpp`) -- env-gated, read-only, confirmed inert with the flag unset.
+- Every one of the ~1,827 uncommitted lines across 33 files in `ps2recomp/`
+  touched since `530a93f` (`iop_emulator.cpp`, `iop_kernel.cpp`, `iop_memory.cpp`,
+  `iop_intrman.cpp`, `iop_spu2.cpp`, `SIF.cpp`, `iop_rpc.cpp`, `Interrupt.cpp`,
+  `Deci2.cpp`) -- all are env-gated `std::cerr`/`std::fprintf` tracing with no
+  effect when the flag is unset, confirmed line-by-line.
+- The one real (non-diagnostic) delta found, `EeScheduler::createThread` /
+  `changePriority` accepting `priority == 0` (patch 0002, needed for the prio-0
+  dispatcher thread, milestone 4c) -- temporarily reverting it to `< 1` made the
+  symptom *worse* (1 thread, not 2), so it is confirmed beneficial, not the cause.
+- Build inconsistency -- a full clean rebuild of all 80 runtime+IOP TUs against
+  current headers reproduces the identical symptom.
+- Working directory -- reproduces identically whether run from the repo root or
+  (matching `tools/run_game.ps1`'s convention) from `game/`, and via the exact
+  PowerShell wrapper used for every historical run.
+- Flakiness/timing -- 6+ repeated runs (bash `timeout` and PowerShell) are all
+  deterministically identical; `tick` count tracks wall-clock 1:1, so the sim is
+  not starved for CPU.
+- Stale input files (`game/iopram.bin`, `IOPRP255.IMG`, `DATA0`, the ISO) --
+  mtimes all predate the last healthy run.
+- Reverting the whole tree to the exact `530a93f` snapshot (via its tracked
+  patch) and rebuilding reproduces the *same* failure, one thread *worse*
+  (because that snapshot predates patch 0002's prio-0 fix) -- so whatever
+  differs is not in `ps2recomp/` source at all. (This revert was done via
+  `git stash` + patch apply, fully reversed afterward; `git diff` confirms the
+  working tree is byte-identical to how this session found it.)
+
+**Net conclusion:** the regression reproduces on the pristine `530a93f` source
+tree too, so it is not caused by any uncommitted change in this session or
+earlier ones. Something outside `ps2recomp/` source -- most likely the
+generated `recomp_out_r5900/` tree's exact contents, a Ghidra/analyzer config
+change, or a process/environment difference not yet identified -- changed
+since the `sif.out`/`g634.out` captures. `recomp_out_r5900/` file mtimes all
+predate those captures too, so even that is not a clean explanation yet.
+
+**Fix frontier (next):** decode `[s1+0x24]`/`[s1+0x28]`/`[s1+0x2c]` against
+`FUN_0010bb28` (`cb8`)'s actual field-copy logic (not just the `0x80000009`
+case documented in 9.11) to see what value the guest's "continue loading
+modules" check actually reads and compares against on this path (`cb8` was
+reached with embedded orig-cid `0x8000000a`, not `0x80000009`, which 9.11 did
+not cover); and/or `git diff` the generated `recomp_out_r5900/` tree itself
+against a known-good copy if one exists, since this session could not find a
+`ps2recomp/`-side cause after exhausting every other lever.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
