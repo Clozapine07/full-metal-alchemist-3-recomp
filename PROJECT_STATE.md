@@ -1067,6 +1067,36 @@ flush.
 Open question for the next pass: which of `FUN_00160EF0` / `FUN_00154F10` /
 `FUN_001612C0` decides there is nothing to draw, and what guest state gates it.
 
+### 9.32 Audio and GS are idle, not blocked
+
+Two env-gated probes, both inside `ps2xIOP` (`PS2X_SPU2_TRACE`):
+
+* `[spu2:mix]` prints per-flush RMS/peak of the mixed SPU2 output. In a 15 s run
+  there is exactly one audible burst (`flush=128 rms=2947 peak=8028`, the boot
+  chime) and silence for the remaining ~2,300 flushes.
+* `[spu2:adma]` prints each core's AutoDMA state and keyed-on voice count every
+  64 blocks:
+
+```
+[spu2:adma] core=0 block=64  active=0 admas=0 addr=0x0 remaining=0 voicesOn=0
+[spu2:adma] core=1 block=64  active=0 admas=0 addr=0x0 remaining=0 voicesOn=0
+... unchanged through block 4096 (end of run)
+```
+
+So the guest is **not** waiting on audio: after the boot chime it never enables
+AutoDMA and never keys a voice, even though it keeps pushing XA data at MUSDVD.
+The 473 MB `/XA/XA.PAK` pass is a data preload, not playback.
+
+On the draw side, `sceDmaSend*` is never called at all (the stub logs a capped
+`[sceDmaSend]` line and none appears), and `gifCopyCount` stays 0 after boot, so
+the guest submits no GIF work. The engine loop is spinning over a scene with
+nothing in it.
+
+Next pass should split the two remaining candidates:
+1. guest-side: which engine state gates draw submission (Claude's seam);
+2. runtime-side: whether any GS path exists that would render without GIF DMA
+   (none is expected, so a guest that never submits is a guest that never draws).
+
 
 ## 10. Milestones
 
