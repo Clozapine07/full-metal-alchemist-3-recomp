@@ -2245,6 +2245,73 @@ not cover); and/or `git diff` the generated `recomp_out_r5900/` tree itself
 against a known-good copy if one exists, since this session could not find a
 `ps2recomp/`-side cause after exhausting every other lever.
 
+### 9.60 FIXED: checkpoint aborts unwound generated frames, leaking `$sp` and losing `$ra`
+
+**Symptom (the §9.59 regression):** `[EeScheduler] thread 1 reached pc=0 from
+branch_pc=0x117cc0 ra=0x0; treating as thread exit`, after one SIF DMA round.
+Thread 1 died, `activeThreads` fell to 2, and boot never advanced.
+
+**Diagnosis chain (all evidence, no guessing):**
+
+1. `PS2X_BRANCH_WATCH=0x1179E8` showed `ra=0x12cb04` **at entry** to
+   `FUN_001179e8`, so the caller `FUN_0012caf0` sets `$ra` correctly
+   (generated `SET_GPR_U32(ctx, 31, 0x12CB04u)` before the `jal`).
+2. The generated prologue/epilogue of `FUN_001179e8` correctly `sd`/`ld` `$ra`
+   at `sp+0xA0`; `PS2X_STRICT_RETURN_DIAGNOSTICS` was OFF, so returns were not
+   routed through `dispatchGuestBranch`.
+3. New env-gated `PS2X_CALL_FRAME_WATCH=<hex target>` (in
+   `PS2Runtime::dispatchGuestBranch`) logged both sides of one guest call:
+   `enter sp=0x1fbffe0 ra=0x12cb04` / `leave sp=0x1fbfef0 ra=0x117a34
+   pc=0x10b980`. `$sp` leaked exactly `0xF0` = `0xB0 + 0x40`, the frame sizes of
+   `FUN_001179e8` and `FUN_001171b0` — both frames abandoned still allocated.
+4. New env-gated `PS2X_WORD_WATCH=<hex addr>` pinned the clobber to one word:
+   `target=0x10c258 src=0x11785c addr=0x1fbffd0 before=0x0 after=0x12cb04`
+   (prologue stores `$ra` correctly) then
+   `target=0x111c68 src=0x10b65c before=0x12cb04 after=0x0` (a nested call
+   zeroes it). That nested call entered with `sp=0x1fbff60`, i.e. **above**
+   `0x1179e8`'s frame base `0x1fbff30`, so its frame overlapped the saved `$ra`.
+   `$sp` had jumped `+0x70` from `0x1fbfef0` — a double-pop from abandoned frames.
+
+**Root cause:** two checkpoint sites returned "yield" in a way that abandoned
+generated frames instead of yielding at a dispatch boundary.
+
+- `PS2Runtime::eeCheckpointDue()` (used by generated backward edges) returned
+  `true`, so the generated function did `return` with `ctx->pc` set to an
+  in-function label. The caller then saw `pc != fallthroughPc`,
+  `dispatchGuestBranch` returned `false`, and the caller unwound **without
+  running its epilogue**.
+- `dispatchGuestBranch`'s own `checkpointDue()` guard returned `false` *before*
+  invoking the callee, with the same unwinding effect.
+
+**Fix (both in `ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp`):**
+
+- `eeCheckpointDue()` still charges the cycles but now always returns `false`,
+  so generated code never abandons its frame mid-function.
+- `dispatchGuestBranch` still charges `kGuestDispatchCycles` but no longer
+  returns early on a pending checkpoint; `EeScheduler::run()` re-checks
+  `checkpointDue()` at the next dispatch boundary, so yielding still happens,
+  one call deeper, with the guest stack balanced.
+
+**Verified result:** `thread exit` count 1 → **0**. Thread 1 survives and loops
+in the CRT main loop at `0x1001A0` (`jal 0x109260` → `EI` → `jal 0x12CAF0` →
+`j 0x112290`) instead of dying. `PS2X_FIRSTSEEN` reaches 69 distinct functions
+(was ~40 before dying). `$sp` stays balanced at `0x1fc0000`.
+
+**Still open:** `activeThreads` is 2 and only one `CreateThread` is logged
+(`id=2 entry=0x109ce0`), versus 10 threads in the healthy `sif.out` capture. So
+the §9.59 regression is now a *thread-creation* stall rather than a crash. The
+stream-scene root of §9.58 (`FUN_00271C10` never dispatched) is still unreached
+and remains the blocker for the intro FMV.
+
+**New diagnostics added (env-gated, no generated TU edits):**
+
+- `PS2X_CALL_FRAME_WATCH=<hex target>` — `$sp`/`$ra` on both sides of one guest
+  call.
+- `PS2X_WORD_WATCH=<hex addr>` — first guest call that changes one guest word.
+- `tools/xref_scan.py` — Capstone xref scanner over the retail ELF (`jal`,
+  materialised 32-bit constants, pointer words, and `a0` at each call site),
+  usable while the Ghidra project is locked by the GUI.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

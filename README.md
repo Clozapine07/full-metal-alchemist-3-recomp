@@ -75,7 +75,7 @@ address: retail and any fan-patched ELF are separate targets.
 | SIF init (`INIT_CMD`, `SET_SREG`, `CHANGE_SADDR`) | 100% | answered through the guest's own callback path |
 | SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
-| VBlank interrupts and multi-thread scheduling | 98% | VBlank IRQ fires, 9 guest threads live, stream consumer drains `0x336700`; IOP vblank callbacks deliver PADMAN polls |
+| VBlank interrupts and multi-thread scheduling | 98% | VBlank IRQ fires; an earlier healthy capture had 9 guest threads live and the stream consumer draining `0x336700`. Current build: 2 threads — see the §9.60 note below |
 | Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 0% | not started |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
@@ -87,6 +87,15 @@ still missing is the real IOP side (module loading, disc I/O, sound) and the
 game's own post-intro scene hand-off: the opening sequencer runs, but the
 stream-start gate (`0x32b634`) is never set, so the main thread parks in
 `WaitSema` at `0x1275a4` and the screen stays black.
+
+**§9.60 fix (latest):** the `thread 1 reached pc=0 ... ra=0x0` boot regression is
+fixed. Two checkpoint sites were abandoning generated frames instead of yielding
+at a dispatch boundary, which leaked `$sp` and lost the saved `$ra`
+(`eeCheckpointDue()` and the `dispatchGuestBranch` guard in
+`ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp`). Thread exits went 1 → 0 and
+thread 1 now loops in the CRT main loop at `0x1001A0` instead of dying. The
+remaining stall is thread creation: only one `CreateThread` is logged, so
+`activeThreads` stays at 2 instead of the 9 seen in the earlier healthy capture.
 
 ## What you get
 
