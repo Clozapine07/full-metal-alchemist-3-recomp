@@ -2620,6 +2620,113 @@ fires, even though the intro task is published. The next probe is
 `PS2X_BRANCH_WATCH` on the three setter entries, to see which handler runs after
 tick ~270 and what it dispatches.
 
+### 9.65 The intro state machine is fully traced, and two env-gated probes rule out its two candidate gates
+
+**A. ps2-native-recomp clears the build and renders — but not the FMV.**
+
+`scripts/port.sh fma3 <iso> --native-only --no-explore` now succeeds (exit 0) once
+Git's `usr/bin` is first on `PATH`: the harness ships its own `uname.exe` that
+reports `Windows_NT`, so `scripts/fetch_wgpu.sh` never mapped the OS to `windows`
+and aborted with `no v29.0.1.1 build for Windows_NT-x86_64`. With
+`/c/Program Files/Git/usr/bin` prepended, `uname -s` is `MINGW64_NT-...`, wgpu,
+SDL2 and DXC fetch, 38 units are generated and `build/native-fma3/ps2run` links.
+
+`ps2run --disc games/fma3/disc.iso --game-dir games/fma3 --frames 3600`:
+
+| Signal | Value |
+|---|---|
+| frames | 3600, then `frame limit reached` |
+| GIF path 2 | packed 2298991, reglist 754652, image 13841 |
+| VIF1 | `00:777212 11:13841 50:763302 51:27682` |
+| GS primitives | 5177814 |
+| captured frames | 30, mean sample 22.4/255 from frame 240 on (non-black) |
+| IPU | `commands: 0:2 5:2 6:1 9:1 ... out 0 qwords` |
+
+The picture is the Japanese memory-card prompt (`スロット1・2にメモリーカード
+（PS2）が差されていません …`), i.e. the screen **before** the opening FMV. 7200
+frames with `--press <frame>:cross:20` every 120 frames does not advance it
+(`parse_press` accepts `cross`/`start`, so the presses are valid; headless pad
+delivery is the open question). So ps2-native-recomp proves the disc and the
+renderer work and gives a rendering reference, but it does **not** clear gate 1
+either. No patch was ported from it.
+
+**B. The intro state machine, traced end to end.**
+
+The state object is `[0x32B6D4]`; its per-frame callback is `[obj+8]`, invoked by
+`jalr` at `0x161394` with `a0 = obj+0x30` from the task-list scheduler at
+`0x161388`. `PS2X_BRANCH_WATCH` on each state function gives the exact order:
+
+```
+0x164710 -> 0x1646d0 -> 0x164670 -> 0x164640 -> 0x1645d0 (x3) -> 0x164530 -> 0x1644c0  (parks)
+```
+
+`0x1644c0` is the stall. It tests `0x154e10(0) & 0x2000`, and `0x154e10` computes
+`0x36C640 + channel*0xE0 + 0x50`, so the gate word is `0x36C690`.
+
+**C. Why `0x36C690` can never gain `0x2000`.**
+
+- `0x154f10` (single caller `0x12cecc`, the main loop) loops channels 0..1 and
+  calls `0x157330(ch)` then `0x154f90(ch)`; both are reached every frame.
+- `0x157330` resets the channel (`+0xD4`, `+0xC0`, `+0x3A`, `+0x3B`, `+0xBC`,
+  `+0xDC`) whenever `(0x32B634 & 0x32B638) == 0`. `g638` is 1 but `g634` is 0,
+  so the channel is reset every frame.
+- `0x154f90` computes `+0x50 = +0x48 & ~(+0x4C)` at `0x156ecc`. `+0x48` never
+  receives `0x2000`, and no `ori ...,0x2000` exists anywhere in `0x154f90`.
+- `g634` is set only by `0x1576d0`, whose callers `0x1508b8`, `0x262860` and
+  `0x275208` are never dispatched (§9.64).
+
+So the intro state and the channel gate each other: the state waits on a channel
+bit that the channel cannot raise while `g634` is 0, and `g634` is raised only by
+the stream-scene task that the state is supposed to reach.
+
+**D. The callback queue is registered and then discarded.**
+
+`0x1644c0` also calls `0x1334b0(0, 0xC81, 0x164260, state+0x30)` every frame.
+`0x1334b0` appends a 12-byte record (`+0` next, `+4` fn, `+8` ctx) to the
+`(block, slot)` table at `0x360A20 + block*0x6500 + slot*8`, so the head is
+`0x366e28`. `PS2X_WORD_WATCH=0x366e28` shows the record landing and then being
+cleared, every frame:
+
+```
+[word:watch] target=0x1334b0 src=0x164508 addr=0x366e28 before=0x0      after=0x380140
+[word:watch] target=0x1370c0 src=0x12cf0c addr=0x366e28 before=0x380140 after=0x0
+```
+
+`0x1370c0` is the only caller-side drain (single call site `0x12cf0c`, `a0` =
+`[gp-31708]`, observed `0x12`, `0x14`, `0x32`). It takes the dispatch path at
+`0x137970` only while the countdown `[0x32B514]` is non-zero; otherwise it falls
+into the teardown at `0x137b48`, which zeroes all 3232 slots for every block and
+clears `[0x32B500]`/`[0x32B504]`. `0x137970` is never reached, so `0x164260` is
+never called. The reload `[0x32B510]` is stored only as 0 (at `0x137dcc`) and no
+instruction in the ELF stores a non-zero value there.
+
+**E. Two env-gated probes, both negative (kept, off by default).**
+
+`ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp`, next to `PS2X_SIF_FORCE_FLAG`:
+
+| Variable | Effect | Result |
+|---|---|---|
+| `PS2X_FORCE_G634=1` | holds `0x32B634` at 1 each tick | `0x32b634=1` held, `0x36c690` still 0, `0x1644c0` still parks, `0x1576d0` still not reached |
+| `PS2X_FORCE_QUEUE_RELOAD=0x1000` | holds `0x32B510` at `0x1000` | `0x32b510=0x1000` held, `0x137970` still not reached, `0x366e28` still 0 |
+
+So neither `g634` alone nor the queue countdown alone is the missing trigger.
+Both are necessary-looking but neither is sufficient, which means the real gap is
+still upstream of the intro state machine.
+
+**F. Soak after the probes: PASS.** 120 s, `PS2X_SIF_WATCH=1
+PS2X_SIF_BOOT_READY=1 PS2X_SIF_FORCE_FLAG=1 PS2X_THREAD_TRACE=1`:
+
+| Check | Result |
+|---|---|
+| ticks | 7080 |
+| `CreateThread` / `activeThreads` | 9 / 10 |
+| thread exits | 0 |
+| `sp` | `0x1fbffd0` |
+| `dma` / `vif` / `gif` | 1 / 5 / 0 |
+| final pc | `0x1275a4` |
+
+No regression against §9.62/§9.64.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
@@ -2637,7 +2744,7 @@ loaded, PADMAN DS2 config, VBlank IRQ, `dma=1`, `vif=5`) is the floor.
 
 | # | Gate | Pass criteria | Fail signal |
 |---|---|---|---|
-| 1 | Opening FMV starts | `PS2X_STREAM_PROBE` logs `0x271c10` (or `0x1505f0`/`0x1576d0`); `gif` counter > 0; IPU decodes frames | `pc` parked at `0x1275a4`, `gif=0`, no stream probe hit |
+| 1 | Opening FMV starts | `PS2X_STREAM_PROBE` logs `0x271c10` (or `0x1505f0`/`0x1576d0`); `gif` counter > 0; IPU decodes frames | `pc` parked at `0x1275a4`, `gif=0`, intro state parked at `0x1644c0`, no stream probe hit |
 | 2 | FMV renders | Non-black frames reach DISPFB; `dispfb1` changes from the boot value `0x1400` | `dispfb1` frozen at `0x1400` |
 | 3 | Attract / title | Title screen reached; `0x32b634` set; scene task list head `0x32B6D0` non-empty | task list head stays 0 |
 | 4 | Menus and 3D scenes | Menu navigation responds to pad input; 3D scene draws with VU1 microprograms | pad input ignored, no VU1 program run |
@@ -2651,17 +2758,35 @@ standing instruction not to ship a one-off FMV hack.
 
 ### Open blocker for gate 1
 
-The stream-scene task `FUN_00271C10` is still never dispatched. §9.64 narrows it:
-the intro **does** publish a task (`0x32b6d0 = 0x488f00` from tick ~270) and sets
-`g638`, but `g634` and every channel-0 field stay `0`, and the three setters
-(`0x1576d0`, `0x1576c0`, `0x1576b0`) are never called. Their only callers
-(`0x1508B8`, `0x262860`, `0x275208`, `0x1508C4`, ...) have no direct `jal` or
-pointer-word xref, so the gap is in a computed dispatch, not in a missing call
-site that a static scan can find.
+The stream-scene task `FUN_00271C10` is still never dispatched. §9.65 traces the
+whole intro state machine and pins the stall to one instruction:
 
-Next attempt: `PS2X_CALL_FRAME_WATCH` on `0x151900`, `0x160D80`, `0x163920`,
-`0x163750` and `PS2X_BRANCH_WATCH` on the three setter entries, to see which
-handler runs after tick ~270 and what it dispatches. A PCSX2 build with a working
-PINE pipe (or the debugger's breakpoint log) would confirm `0x32B6D0`,
-`0x32b634` and `0x36c640` across boot to FMV,
+```
+0x164710 -> 0x1646d0 -> 0x164670 -> 0x164640 -> 0x1645d0 (x3) -> 0x164530 -> 0x1644c0  (parks)
+0x1644c0: 0x154e10(0) & 0x2000   ==   [0x36C690] & 0x2000   ==   0
+```
+
+`0x36C690` is `[0x36C688] & ~[0x36C68C]`, computed at `0x156ecc` inside
+`0x154f90`, which runs every frame for channels 0 and 1. It stays 0 because
+`0x157330` resets the channel every frame while `(0x32B634 & 0x32B638) == 0`,
+and `g634` is set only by `0x1576d0`, whose callers `0x1508b8` / `0x262860` /
+`0x275208` are never dispatched. The intro state and the channel gate therefore
+wait on each other.
+
+Two env-gated probes were run and both are negative: `PS2X_FORCE_G634=1` holds
+`0x32B634=1` but leaves `0x36C690` at 0 and the state parked, and
+`PS2X_FORCE_QUEUE_RELOAD=0x1000` holds the `0x1370c0` countdown non-zero but the
+dispatch path `0x137970` is still not reached. So the missing trigger is upstream
+of the intro state machine, not inside it.
+
+The callback `0x164260` that `0x1644c0` registers into slot `0xC81` of the
+`(block, slot)` table at `0x360A20` is appended and then discarded every frame by
+the `0x1370c0` teardown at `0x137b48`, because the reload `[0x32B510]` is only
+ever stored as 0.
+
+Next attempt: find what should set `[0x32B510]` (or which `a0` value makes
+`0x1370c0` take `0x137970` instead of `0x137b48`) and what should dispatch
+`0x1508b8` / `0x262860` / `0x275208`. A PCSX2 build with a working PINE pipe (or
+the debugger's breakpoint log) would confirm `0x32B6D0`, `0x32b634`, `0x36c640`
+and `0x32B510` across boot to FMV,
 then compare against the same addresses in this runtime via `PS2X_MEM_WATCH`.

@@ -76,7 +76,7 @@ address: retail and any fan-patched ELF are separate targets.
 | SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires; with the SIF boot gate open, 9 `CreateThread` calls and 10 live threads match the healthy capture |
-| Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet |
+| Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet (`gif=0`, `dispfb1=0x1400`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached |
@@ -199,9 +199,9 @@ body extends past it and that failure disappears.
 | EE boot: CRT init, heap, SIF init | done |
 | SIF RPC handshakes (INIT_CMD / RPC_BIND / RPC_CALL / RPC_END) | done through the guest's own handlers |
 | IOP module loading (SIO2MAN / PADMAN / MCMAN / MCSERV / LIBSD / MUSDVD) | done — LOADFILE loads all nine disc IRX, servers register |
-| VBlank IRQ + multi-thread scheduling | partial — VBlank IRQ fires; current build has 2 guest threads (9 in the earlier healthy capture) |
+| VBlank IRQ + multi-thread scheduling | done — VBlank IRQ fires; 9 `CreateThread` calls, 10 live threads, 0 exits over a 120 s soak |
 | SIO2 pad detect/config (PADMAN) | done — DualShock 2 enters config mode, PADMAN leaves `DISCONN`, Circle reaches the pad buffer |
-| Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
+| Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading; the intro state parks at `0x1644c0` before any GS write |
 | Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
 
 **Current wall.** A PCSX2 reference run (user-supplied ISO + PS2 BIOS) settled two
@@ -219,7 +219,18 @@ the recomp now runs all 10 guest threads and the dispatcher executes.
 The remaining blocker (refined by live PCSX2 debug): interrupt delivery is **fine**
 — vblank/SIF/VIF handlers fire and the vblank → worker → main frame-sync chain is
 healthy, so the never-signalled semas (3/32/53/69) are command/event semas posted
-by vtable-dispatched game code that never runs, not a missing interrupt. Two fronts:
+by vtable-dispatched game code that never runs, not a missing interrupt. The intro
+state machine is now traced end to end (`0x164710 → 0x1646d0 → 0x164670 →
+0x164640 → 0x1645d0 ×3 → 0x164530 → 0x1644c0`, where it parks) and the stall is
+one instruction: `0x1644c0` tests `[0x36C690] & 0x2000`, and `0x36C690` is
+`[0x36C688] & ~[0x36C68C]` computed by `0x154f90`, which runs every frame but can
+never raise the bit because `0x157330` resets the channel while
+`(0x32B634 & 0x32B638) == 0`. Two env-gated probes (`PS2X_FORCE_G634`,
+`PS2X_FORCE_QUEUE_RELOAD`) are both negative, so the trigger is upstream of the
+intro state machine. A differential build of `exoteric33/ps2-native-recomp`
+compiles and renders (5.1M GS primitives, GIF path 2 active) up to the
+memory-card prompt, which confirms the disc and the renderer and gives a
+rendering reference, but it does not reach the FMV either. Two fronts:
 **(a)** the recomp produces no display output (`displayFbp`=0) and never shows the
 opening FMV the real console plays — a display/GS or IPU/FMV gap, earlier and
 likely primary; **(b)** `g634` gates the 3D scene system, written only at the
