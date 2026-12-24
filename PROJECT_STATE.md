@@ -2570,6 +2570,56 @@ that the game never sends SIF commands. No fix was applied for this, because the
 guest polls that queue for *incoming* IOP commands and the outgoing path is a
 separate concern; changing it without a PCSX2 reference would be speculative.
 
+### 9.64 MEM_WATCH soak: the task list head appears, but the scene setters never run
+
+**Method.** `PS2X_MEM_WATCH=0x32b634,0x32b638,0x32b6d0,0x36c688,0x36c68c,0x36c690,0x36c714`
+(sampled every 30 ticks, 200 samples) on top of the §9.62 gate set
+(`PS2X_SIF_WATCH=1 PS2X_SIF_BOOT_READY=1 PS2X_SIF_FORCE_FLAG=1`), 25 s wall clock.
+The channel-0 fields are `0x36c640 + 0x48/0x4c/0x50/0xd4`.
+
+**Result.**
+
+| Address | Meaning | Observed |
+|---|---|---|
+| `0x32b6d0` | scene task list head | `0x0` until tick ~240, then `0x488f00` from tick ~270 on |
+| `0x32b638` | `g638` | `0` -> `1` at the same tick 240->270 transition |
+| `0x32b634` | `g634` (3D scene enable) | stays `0` for the whole run |
+| `0x36c688/68c/690/714` | channel-0 fields | all `0` for the whole run |
+
+So the intro **does** publish a task (`0x488f00`) and flips `g638`, and the
+transition happens at `pc=0x10b650`. `g634` and every channel-0 field stay zero,
+which is exactly the gate-1 fail signal in §13.
+
+**Writer chain (all addresses from `tools/xref_scan.py` plus an ad-hoc
+gp-relative scan; `GP=0x333070`).**
+
+- `0x32b6d0` is `gp-0x79a0`. Word-watch: written by `0x164810` (`sw`, src
+  `0x12ce34`, before `0`, after `0x488f00`). `0x164810` builds a task entry at
+  `0x1647E0` (size `0x100`, prio `0x44`) through `j 0x161560`.
+- Intro chain reached, `firstseen=1` on each: `0x1647E0 -> 0x1647B0 ->
+  0x164770 -> 0x164710`. `0x164770` calls `0x160160`; `0x164710` calls
+  `0x157970` (which calls `0x15AF50(0x60000)`, resource id 6 lookup at
+  `gp-31272`, fallback `0x15B560`), `0x163920` and `0x163750`.
+- `g634` = `gp-0x7a3c` (`-31292`): written at `0x15709c` (`sb` zero),
+  `0x1576c0` (clear), `0x1576d4` (set 1).
+- `g638` = `gp-0x7a38` (`-31288`): written at `0x1570a4` (set 1), `0x157690`,
+  `0x1576a4`.
+- **None of the setters is ever reached.** `0x1576d0` (sets `g634=1`) is called
+  only from `0x1508C4` (entry `0x1508B8`), `0x262870` (entry `0x262860`) and
+  `0x275214` (entry `0x275208`). `0x1576c0` callers: `0x1508D8`, `0x260FC0`,
+  `0x262880`, `0x2639A0`, `0x275228`. `0x1576b0` callers: `0x150D48`,
+  `0x151268`, `0x262950`, `0x274B1C`, `0x2752D0`.
+- None of `0x1508B8`, `0x262860`, `0x275208`, `0x1508C4` has a direct `jal` or
+  pointer-word xref, so they are reached only through computed dispatch
+  (vtable / task dispatch), which is why a static xref scan cannot close the gap.
+
+**Conclusion for gate 1.** The missing trigger is upstream of the setters: the
+computed dispatch that should enter `0x1508B8` / `0x262860` / `0x275208` never
+fires, even though the intro task is published. The next probe is
+`PS2X_CALL_FRAME_WATCH` on `0x151900`, `0x160D80`, `0x163920`, `0x163750` plus
+`PS2X_BRANCH_WATCH` on the three setter entries, to see which handler runs after
+tick ~270 and what it dispatches.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
@@ -2601,13 +2651,17 @@ standing instruction not to ship a one-off FMV hack.
 
 ### Open blocker for gate 1
 
-The stream-scene task `FUN_00271C10` is still never dispatched. Two candidate
-causes remain, and they are distinguishable only with a PCSX2 reference that this
-build cannot provide over PINE:
+The stream-scene task `FUN_00271C10` is still never dispatched. §9.64 narrows it:
+the intro **does** publish a task (`0x32b6d0 = 0x488f00` from tick ~270) and sets
+`g638`, but `g634` and every channel-0 field stay `0`, and the three setters
+(`0x1576d0`, `0x1576c0`, `0x1576b0`) are never called. Their only callers
+(`0x1508B8`, `0x262860`, `0x275208`, `0x1508C4`, ...) have no direct `jal` or
+pointer-word xref, so the gap is in a computed dispatch, not in a missing call
+site that a static scan can find.
 
-1. The EE never posts the SIF command that creates the task.
-2. The task is created but the vtable dispatch path is not reached.
-
-Next attempt should use a PCSX2 build with a working PINE pipe (or the debugger's
-breakpoint log) to read `0x32B6D0`, `0x32b634` and `0x36c640` across boot to FMV,
+Next attempt: `PS2X_CALL_FRAME_WATCH` on `0x151900`, `0x160D80`, `0x163920`,
+`0x163750` and `PS2X_BRANCH_WATCH` on the three setter entries, to see which
+handler runs after tick ~270 and what it dispatches. A PCSX2 build with a working
+PINE pipe (or the debugger's breakpoint log) would confirm `0x32B6D0`,
+`0x32b634` and `0x36c640` across boot to FMV,
 then compare against the same addresses in this runtime via `PS2X_MEM_WATCH`.
