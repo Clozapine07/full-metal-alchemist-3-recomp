@@ -1244,6 +1244,36 @@ So the stream subsystem does not merely fail to start: it is live for the first
 ~5.5 s (seq 1, gate object 0x360960) and then shuts down when the streaming
 thread runs, after which nothing re-opens it.
 
+### 9.38 Known-good tree restored, and the patch files were not applyable
+
+A boot regression appeared after the VU1/VIF1 tracing edits (main thread dying
+on the first SIF-init call with `ra` corrupted to 0 in `FUN_001179e8`). The
+`ps2recomp/` checkout is gitignored, so `tools/patches/0001-runtime-diagnostics.patch`
+is the only record of it — and every copy committed so far was written by
+PowerShell redirection, i.e. **UTF-16LE**. `git apply` rejects that with
+"No valid patches in input", so the patch had never actually been applyable.
+
+Both problems are fixed:
+
+* `ps2recomp/` was restored from the last verified tree (`2332dfd`) by
+  `git checkout -- .` followed by `git apply` of the decoded diff. The WIP tree
+  (including Claude's `[stream:reach]` probe, which is superseded by
+  `PS2X_MEM_WATCH` / `PS2X_BRANCH_WATCH`) was backed up outside the repository
+  and is not carried forward.
+* `tools/patches/0001-runtime-diagnostics.patch` is now written with raw
+  redirection (`cmd /c "git diff > file"`), starts `diff --git a/...`, and
+  `git apply --check` passes against a pristine `ps2recomp` checkout at
+  `d21b8ac`. Reproduce with:
+  `cd ps2recomp && git checkout -- . && git apply ../tools/patches/0001-runtime-diagnostics.patch`
+
+Verification of the restored tree (12 s, `PS2X_IRQ_THREAD_STACK=1
+PS2X_SIF_BOOT_READY=1`): nine `loadfile` lines (SIO2MAN, PADMAN, MCMAN, MCSERV,
+LIBSD, MODMIDI, MODHSYN, MODMSIN, MUSDVD), 844 SIF DMA descriptors, 9 active
+threads, ticks to 600, and `p1=0 p2=3 p3=0` as before. The boot regression is
+gone; anyone still seeing `ra=0` at `FUN_001179e8` is running without the
+invocation-stack override from 9.13.
+
+
 
 
 ## 10. Milestones
