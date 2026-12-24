@@ -44,7 +44,7 @@ address: retail and any fan-patched ELF are separate targets.
 | SIF init (`INIT_CMD`, `SET_SREG`, `CHANGE_SADDR`) | 100% | answered through the guest's own callback path |
 | SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
-| VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires, 9 guest threads live, stream consumer reaches sema 35 and drains `0x336700` |
+| VBlank interrupts and multi-thread scheduling | 98% | VBlank IRQ fires, 9 guest threads live, stream consumer drains `0x336700`; IOP vblank callbacks deliver PADMAN polls |
 | Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 0% | not started |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
@@ -160,9 +160,10 @@ body extends past it and that failure disappears.
 **Current wall:** the EE RPC `0x10000` poll loop is broken. All nine disc IRX
 modules now load through the LOADFILE RPC into `ps2xIOP`; `MUSDVD.IRX` binds
 SID `0x1010`, serves its `0x10000`/`0x10016` calls and the streaming thread
-advances through chunks while frames keep uploading. Remaining work is the
-still-partial CDVD/LOADFILE HLE fidelity, IOP streaming throughput, and the
-game's next disc/audio hand-off.
+advances through chunks while frames keep uploading. IOP vblank callbacks run
+PADMAN, which now DMAs pad state to EE; the next gate is the SIO2 DualShock 2
+detect/config handshake so PADMAN reports connected and Circle input reaches
+the game, then the remaining CDVD/NCMD and title-screen hand-offs.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ

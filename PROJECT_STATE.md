@@ -931,6 +931,29 @@ PS2X_SIF_BOOT_READY=1`, up-to-date `game_r5900` executable, no
 Next: improve CDVD/LOADFILE fidelity and IOP streaming throughput, then follow
 the next disc/audio hand-off after the MUSDVD stream.
 
+### 9.29 IOP client bind + vblank callbacks: PADMAN threads run and DMA pad state
+
+* `IopRpcBridge::dispatchSifCmdImport` now handles IOP-side `sceSifBindRpc`
+  (case 15) by writing a non-zero `cd->server` handle, so a module client thread stops retrying forever. MUSDVD's SID `0x1011` client
+  thread had been looping `BindRpc` with 10,000-iteration soft delays at
+  priority 39, starving PADMAN/SIO2MAN threads at priority 46. It now blocks at
+  `WaitSema` (`pc=0x631e0`, IOP thread state Semaphore).
+* `IopVblank` now records `RegisterVblankHandler` callbacks (start/end phases,
+  priority, handler, arg, gp) and `IopEmulator::runCycles` invokes them from
+  `serviceDue()` at the 59.94 Hz field cadence. PADMAN had been calling
+  `RegisterVblankHandler` through the old no-op path and never polling SIO2.
+* Host pad input is plumbed into the IOP: `PS2IopHostAdapter::samplePadButtons`
+  calls `ps2_stubs::hostPadButtons()` (keyboard/gamepad or `PS2X_PAD_FORCE`
+  active-low mask); `IopMemory::setPadButtons` updates `IopDualShock2`; SIO2
+  poll replies use the injected buttons.
+* Verified with `PS2X_PAD_FORCE=0xDFFF` (Circle) and `PS2X_SIO2_TRACE=1`:
+  PADMAN reaches its vblank callbacks, polls SIO2 (`cmd: 42 0 0 0
+  buttons=0xdfff`), and DMAs pad state into EE padArea `0x488c40`
+  (previously untouched; frame counter advances). PADMAN reports state 0
+  (DISCONN) because the DualShock 2 config/detect sequence still needs the
+  SIO2 handshake fix; this commit isolates that plumbing from the SIO2 state
+  machine fix.
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
