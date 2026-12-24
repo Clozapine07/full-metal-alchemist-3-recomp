@@ -1943,6 +1943,33 @@ registration missing/mismatched (an IRX init that didn't run) so the assembled c
 dispatch target after 0x13ec8/0x18324 and whether any IOP->EE SIF DMA is issued while cmd-6 is pending.
 
 
+### 9.55 — the 0x1b220 mailbox WORKS; it is normal traffic, not the stall (2026-12-24)
+
+Added PS2X_IOPDMA_TRACE (iop_rpc.cpp case 7, IOP-side sceSifSetDma) and repointed PS2X_PCWATCH at the
+IOP sceSifCmd receive loop (0x15560). Results over 30 s flip the §9.50/§9.54 premise:
+- IOP->EE DMAs DO fire: ~1003x, IOP `0x1b1a0`/`0x1b8b0` -> EE `0x488c40/0x488cc0/0x488d80/0x488e00`,
+  128 bytes each, ~251x per channel (= per-frame struct mirror of the 4 SIF channels).
+- The IOP sceSifCmd receive loop (0x15560 -> poll 0x13100 -> assemble 0x13d84 -> validate ->
+  dispatch 0x1562c / reset 0x156e0) runs the resents to completion: **442 assembled, 440 validated
+  and dispatched** (magic `[0x12a]=0x5a`, `[0x129]==[0xc1]`), only 2 rejected. Reset path 0x156e0
+  clears the channel for the next command. This is textbook sceSifCmd plumbing, working.
+- ~440 dispatches / 30 s ≈ 15/s — a per-frame cadence, i.e. a NORMAL periodic IOP<->EE status
+  exchange, not a tight spin-wait.
+
+So the "EE resends 0x1b220 forever because the IOP never reads/acks it" model is RETIRED. The IOP reads,
+validates, dispatches and mirrors the struct back every frame. `struct[0]` staying 0 in the mirror is
+not a missing ACK; this channel is simply the normal per-frame sync. The EE gate at 0x1554bc
+(stop when `struct[0]!=0`) is one branch of a routine that mostly just re-sends the heartbeat.
+
+**Re-grounded blocker (unchanged, firmly confirmed):** the EE never issues the stream-open RPC
+(fno 0x10002-7 -> 0x64ab8), so `[0x66940]` stays NULL and thread 7 is never enqueued. The open is not
+gated on the 0x1b220 mailbox (which works). The real question is purely EE-side: what is the EE main
+thread waiting on before it opens the stream? Next session should re-ground on the EE main thread's
+spin (not the SIF transport, now cleared): find the EE loop that should lead to the fno-0x1000x call
+and what condition it blocks on. The IOP RPC server (0x62c80), SIF transport, SPU2/audio and the
+0x1b220 mailbox are all now verified working and can be excluded.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
