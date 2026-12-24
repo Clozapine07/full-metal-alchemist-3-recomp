@@ -948,11 +948,57 @@ the next disc/audio hand-off after the MUSDVD stream.
   poll replies use the injected buttons.
 * Verified with `PS2X_PAD_FORCE=0xDFFF` (Circle) and `PS2X_SIO2_TRACE=1`:
   PADMAN reaches its vblank callbacks, polls SIO2 (`cmd: 42 0 0 0
-  buttons=0xdfff`), and DMAs pad state into EE padArea `0x488c40`
-  (previously untouched; frame counter advances). PADMAN reports state 0
-  (DISCONN) because the DualShock 2 config/detect sequence still needs the
-  SIO2 handshake fix; this commit isolates that plumbing from the SIO2 state
-  machine fix.
+  buttons=0xdfff`), and DMAs pad state into EE padArea `0x488c40`. This commit
+  isolated that plumbing from the SIO2 state machine fix in 9.30.
+
+### 9.30 SIO2 CTRL reset bits are edge-triggered — PADMAN leaves DISCONN
+
+PADMAN stayed in state 0 (`DISCONN`) and only ever issued the find-pads poll
+(`01 42 00 00 00`), never the DualShock 2 config sequence. The defect was in
+`IopSio2::write32` at `0x1F808268` (`SIO2_CTRL`):
+
+```c
+m_ctrl = value;
+if ((value & kCtrlResetFifos) != 0u) { m_fifoIn.clear(); m_fifoOut.clear(); }
+```
+
+SIO2MAN's transfer sequence is `ctrl |= 0xC` (RESET_STATE|RESET_FIFOS), then
+`send_td()` writes port ctrl, regdata and the in-FIFO bytes, then `ctrl |= 1`
+(START). CTRL starts at `0x3BC`, which already carries bits 2 and 3, so the
+start write is `0x3BD` — still with bits 2/3 set. The level-triggered test
+therefore cleared the FIFOs *after* the command bytes arrived, dropping the
+reply (`ff 41 5a ff df` …) the pad state machine had just queued. `recv_td()`
+then read an empty FIFO as `0xFF`, PADMAN saw id `0xFF` (no pad) and retried
+the poll forever.
+
+Fix: treat bits 2/3 as transitions, not levels — the FIFO reset only fires on
+`(value & 0xC) & ~previous`. Sources: `iop/sio/sio2man/src/sio2man.c`
+(`sio2_set_ctrl_c`, `send_td`, `sio2_set_ctrl_1`) and `sio2regs.h`
+(`CTRL_RESET_STATE(x)`, `CTRL_RESET_FIFOS(x)`); the connection decision PADMAN
+makes is `readSio2OutBuffer` in `iop/input/padman/src/padData.c`.
+
+Verified run (`PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1
+PS2X_PAD_FORCE=0xDFFF PS2X_SIO2_TRACE=1`, 8 s):
+
+```
+[sio2:start] ctrl=0x3bd replyBytes=5  reply: ff 41 5a ff df
+[sio2:pad] cmd: 42 0 0 0 buttons=0xdfff
+[sio2:pad] cmd: 43 0 1 0 buttons=0xdfff          <- EnterConfigMode
+[sio2:start] ctrl=0x3bd replyBytes=14 reply: ff f3 5a 3 2 0 2 1 0 ff ff ff
+[sio2:pad] cmd: 45 0 5a ...  46 0 0 ...  46 0 1 ...  47 0 0 ...  4c 0 0 ...
+[sio2:pad] cmd: 4c 0 1 ...   4d 0 ff ...  41 0 5a ...  43 0 0 ...   <- config done
+[sio2:pad] cmd: 42 0 0 0 buttons=0xdfff          <- back to polling, pad live
+```
+
+`43`/`45`/`46`/`47`/`4C`/`4D` are `padPortOpen.c`'s
+`EnterConfigMode` -> `QueryModel` -> `QueryAct/Comb/Mode` ->
+`QueryButtonMask`/`SetButtonInfo` path, which the module only enters after
+`PadIsSupported` reports a live controller, so the port has left `DISCONN`.
+The poll reply carries the forced Circle: buttons `0xFFDF`, i.e. bit 13 low.
+
+Tooling: `tools/run_game.ps1` now defaults to `build\game_r5900`
+(`-StockMips` selects the rejected stock-MIPS tree). The previous default,
+`build\game`, made every plain run look like the pre-R5900 entry-jump failure.
 
 ## 10. Milestones
 
@@ -965,20 +1011,19 @@ the next disc/audio hand-off after the MUSDVD stream.
 | 4a | EE boot: CRT init, heap, SIF init (INIT_CMD/SET_SREG/CHANGE_SADDR) | 100% | **PASS** |
 | 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 95% | EE packet protocol routed to ps2xIOP; LOADFILE/IOP-heap/CDVDFSV HLE routes; real IRX servers dispatch |
 | 4c | VBlank IRQ + multi-thread scheduling | 95% | 9 guest threads live; stream consumer drains 0x336700 |
-| 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD) | 80% | all nine disc IRX load/start; real RPC servers registered |
+| 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD) | 85% | all nine disc IRX load/start; real RPC servers registered; PADMAN completes the DS2 detect/config handshake |
 | 4e | Display / GS init | 65% | GsPutIMR, GsSetCrt, GIF DMA active; frame uploads; no drawn frame |
 | 5 | Disc / file I/O, audio, title/menu, gameplay | 10% | CDVD HLE search/read serving boot files; MUSDVD stream active; title not reached |
 
-**Rough overall: ~40% of boot-to-title bring-up.**
+**Rough overall: ~42% of boot-to-title bring-up.**
 
 ## 11. Active blocker
 
-The `0x1541C0..0x1542B0` RPC `0x10000` retry loop is cleared: all nine disc
-IRX modules load through LOADFILE into `ps2xIOP`, bind responses carry real
-server pointers, and `MUSDVD` (SID `0x1010`) serves `0x10000`/`0x10016` while
-the streaming thread advances and frames keep uploading. Next: raise IOP
-streaming throughput / complete CDVDFSV NCMD read fidelity, then follow the
-next game hand-off past the MUSDVD stream.
+PADMAN leaves `DISCONN` and the pad is live (9.30). Both remaining stalls are
+past the EE side: the CDVD/NCMD read path (NCMD fidelity for the boot reads) and
+the MUSDVD stream hand-off that keeps the main thread parked before the title
+screen. Next: complete CDVDFSV NCMD read fidelity, then follow the game's
+hand-off past the MUSDVD stream.
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

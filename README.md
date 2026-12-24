@@ -117,9 +117,11 @@ sema (`0x12FBD0`).
 8. Run it for a fixed window and capture the log.
    ```bash
    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_game.ps1 ^
-     -Seconds 45 -Tag run2 ^
-     -Exe build\game_r5900\ps2x_build\ps2xRuntime\ps2EntryRunner.exe
+     -Seconds 45 -Tag run2
    ```
+   The runner defaults to `build\game_r5900` (the R5900 export). `-StockMips`
+   selects the older `build\game` tree, which is kept only as a reference for the
+   rejected stock-MIPS export.
 
 ## Why the R5900 extension is not optional
 
@@ -154,16 +156,14 @@ body extends past it and that failure disappears.
 | SIF RPC handshakes (INIT_CMD / RPC_BIND / RPC_CALL / RPC_END) | done through the guest's own handlers |
 | IOP module loading (SIO2MAN / PADMAN / MCMAN / MCSERV / LIBSD / MUSDVD) | done — LOADFILE loads all nine disc IRX, servers register |
 | VBlank IRQ + multi-thread scheduling | done — 9 guest threads live, GIF DMA active |
+| SIO2 pad detect/config (PADMAN) | done — DualShock 2 enters config mode, PADMAN leaves `DISCONN`, Circle reaches the pad buffer |
 | Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
 | Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
 
-**Current wall:** the EE RPC `0x10000` poll loop is broken. All nine disc IRX
-modules now load through the LOADFILE RPC into `ps2xIOP`; `MUSDVD.IRX` binds
-SID `0x1010`, serves its `0x10000`/`0x10016` calls and the streaming thread
-advances through chunks while frames keep uploading. IOP vblank callbacks run
-PADMAN, which now DMAs pad state to EE; the next gate is the SIO2 DualShock 2
-detect/config handshake so PADMAN reports connected and Circle input reaches
-the game, then the remaining CDVD/NCMD and title-screen hand-offs.
+**Current wall:** PADMAN now runs the full DualShock 2 detect/config handshake
+(`43`, `45`, `46`, `47`, `4C`, `4D`, exit `43`) instead of polling forever in
+`DISCONN`, so pad input is live. What still parks the main thread is the
+CDVD/NCMD read path and the MUSDVD stream hand-off before the title screen.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
@@ -173,7 +173,10 @@ the game, then the remaining CDVD/NCMD and title-screen hand-offs.
 - SIF packet protocol (`RPC_BIND`/`RPC_CALL`/`RPC_END`) routed between EE and
   `ps2xIOP`; LOADFILE, IOP-heap and CDVDFSV RPC routes implemented; `Deci2Call`
   send completion invokes the guest handler; ps2xIOP loads disc IRX by path and
-  dispatches their registered RPC servers.
+  dispatches their registered RPC servers;
+- SIO2 `CTRL` reset bits (2/3) are edge-triggered: sio2man leaves them set and
+  ORs in `START`, so a level-triggered reset dropped every reply queued by the
+  pad/memory-card state machines before the transfer started.
 
 Earlier walls are recorded in [PROJECT_STATE.md](PROJECT_STATE.md) (§9).
 
