@@ -2384,6 +2384,21 @@ Also fixed in this pass: the third `$sp` seeding site
 (`EeScheduler.cpp:215`, the `acquireInvocationThread` path) now applies the same
 `Interrupt` rule; it previously only seeded when `$sp == 0`.
 
+**Dispatcher seed attempted, no effect:** the run loop now seeds a dispatcher
+thread (`id < 0`, `pc == 0`) from its pending invocation
+(`context = running->invocations.back().context;`). Rebuilt and re-ran: the
+`0x1fbffd0` clobber and the `pc=0` exit are unchanged. Combined with
+`PS2X_CALL_FRAME_WATCH=0x10b650` logging nothing, this shows `0x10b650` is not
+entered through `dispatchGuestBranch` at all — it is dispatched by the scheduler
+loop itself (`function(m_rdram, &context, &m_runtime)` at `EeScheduler.cpp:314`)
+after a `DirectJump`, so no branch hook sees it.
+
+**Current best explanation:** thread 1's live `$sp` is `0x1fbfff0` while it is
+still inside `0x1179e8` (frame base `0x1fbff30`), i.e. `$sp` was restored early.
+`0x10b650` is then reached as a jump target in that chain, pushes `0x90`, and its
+frame `0x1fbff60..0x1fbfff0` overwrites the saved `$ra` at `0x1fbffd0`. The
+remaining work is therefore the premature `$sp` restore, not the interrupt stack.
+
 **New diagnostics added (env-gated, no generated TU edits):**
 
 - `PS2X_CALL_FRAME_WATCH=<hex target>` — `$sp`/`$ra` on both sides of one guest
