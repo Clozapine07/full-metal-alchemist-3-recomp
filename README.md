@@ -10,7 +10,9 @@ statically recompiled from your own disc and runs on a PS2 compatibility runtime
 so there is no emulator involved.
 
 The project is in **bring-up**: the recompiled executable builds and now boots
-through EE initialisation into SIF RPC, but does not reach the title screen yet.
+through EE initialisation, SIF RPC, IOP module startup and sustained frame pacing.
+Controller detection and initial disc reads are working, but the title screen has
+not been reached.
 The state, evidence and current blocker are kept in [PROJECT_STATE.md](PROJECT_STATE.md)
 and summarised under [Status](#status).
 
@@ -36,25 +38,46 @@ address: retail and any fan-patched ELF are separate targets.
 
 ## Progress
 
+**Latest team estimate: approximately 42% of boot-to-title bring-up**, up from the
+previous README estimate of 40% (+2 percentage points). Updated December 23, 2026.
+This is a qualitative engineering estimate from the current working PROJECT_STATE
+milestones, not a measured percentage of the full game, an ETA, or a guarantee that
+the remaining work is linear. The percentages below retain that milestone scale
+rather than average the rows.
+
 | Stage | Progress | State |
 | --- | ---: | --- |
-| Toolchain, ELF identification, Ghidra R5900 export | 100% | 6,569 functions / 36,911 labels, 89.8% of image decoded |
-| Recompilation and game build (43,481 TUs) | 100% | clean regenerate → build → run reproducible |
-| EE CRT init, heap, entry | 100% | runs to SIF |
-| SIF init (`INIT_CMD`, `SET_SREG`, `CHANGE_SADDR`) | 100% | answered through the guest's own callback path |
-| SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
-| IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
-| VBlank interrupts and multi-thread scheduling | 98% | VBlank IRQ fires, 9 guest threads live, stream consumer drains `0x336700`; IOP vblank callbacks deliver PADMAN polls |
-| Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet |
-| Disc / file I/O (IOMAN, CDVD via SIF RPC) | 0% | not started |
-| Audio / SPU2 and IOP sound modules | 0% | not started |
-| Title screen / menu / gameplay | 0% | not reached |
+| Toolchain, ELF identification, Ghidra R5900 export | 100% | 6,569 functions / 36,911 labels; 89.8% decode coverage |
+| Recompilation and host build (43,481 TUs) | 100% | Generated output builds and links |
+| EE CRT init, heap, entry, SIF init | 100% | Basic boot and SIF initialization verified |
+| SIF RPC bind/call round-trip | 95% | EE packets routed to IOP servers; module, heap and CDVD routes exercised |
+| IOP module loading | 85% | All nine disc IRX modules load/start; RPC registrations verified |
+| VBlank IRQ and multi-thread scheduling | 95% | Nine live threads; repeated interrupt delivery and main-thread wake-ups verified |
+| PADMAN detect/config milestone | 100% | DualShock 2 handshake completes; forced button reaches pad buffer (not full controller QA) |
+| Display / GS initialization | 65% | Display setup and initial frame uploads verified; no visible title screen |
+| Disc / file I/O and audio bring-up (combined) | 10% | CDVD read/search working for initial data; audio diagnostics show a boot burst, then no sustained playback |
+| Title screen / menu | 0% | Not reached |
+| Gameplay / completion / compatibility QA | 0% | Not reached or tested |
 
-Rough overall: **about 40%** of a boot-to-title bring-up. The EE side runs
-correctly through SIF init, RPC handshakes, VBlank and display setup; what is
-still missing is the real IOP side (module loading, disc I/O, sound) and the
-game's own job-queue/worker hand-off that currently parks the last worker on a
-sema (`0x12FBD0`).
+### How much closer are we?
+
+The project has moved past several earlier boot walls: the EE scheduler continues
+to wake the main thread, PADMAN completes detection, the IOP modules start, and
+initial file reads occur. The team has ruled out the original hard semaphore
+deadlock hypothesis; frame pacing continues in timed traces.
+
+The remaining frontier is the transition from initialization and data preload to
+a visible scene. Stream readiness and draw submission are under investigation.
+The last printed upload index of 127 is **not** a reliable rendering-stall metric:
+the generic runtime logs only its first 128 uploads unless display parameters
+change. Likewise, the GIF DMA-copy counter does not cover all graphics paths.
+
+Next verification gates: establish reliable uncapped rendering diagnostics,
+confirm the scene transition produces visible output, reach the title/menu, then
+validate controls, sound, loading, gameplay and compatibility. A synthetic
+GIF-arbitration ordering fix has passed five standalone tests ([PR #7](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/7)),
+but is not yet a verified full-game boot fix. In-flight findings and proposed
+changes are tracked in [issue #1](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/issues/1).
 
 ## What you get
 
@@ -155,15 +178,18 @@ body extends past it and that failure disappears.
 | EE boot: CRT init, heap, SIF init | done |
 | SIF RPC handshakes (INIT_CMD / RPC_BIND / RPC_CALL / RPC_END) | done through the guest's own handlers |
 | IOP module loading (SIO2MAN / PADMAN / MCMAN / MCSERV / LIBSD / MUSDVD) | done — LOADFILE loads all nine disc IRX, servers register |
-| VBlank IRQ + multi-thread scheduling | done — 9 guest threads live, GIF DMA active |
+| VBlank IRQ + multi-thread scheduling | basic bring-up verified — 9 live threads; repeated wake-ups |
 | SIO2 pad detect/config (PADMAN) | done — DualShock 2 enters config mode, PADMAN leaves `DISCONN`, Circle reaches the pad buffer |
-| Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
-| Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
+| Display / GS init | in progress — GsPutIMR, GsSetCrt, initial 640x448 uploads; visible scene not verified |
+| Disc I/O and audio | partial — initial CDVD read/search; boot audio burst; sustained playback not verified |
+| Title/menu and gameplay | not reached |
 
-**Current wall:** PADMAN now runs the full DualShock 2 detect/config handshake
-(`43`, `45`, `46`, `47`, `4C`, `4D`, exit `43`) instead of polling forever in
-`DISCONN`, so pad input is live. What still parks the main thread is the
-CDVD/NCMD read path and the MUSDVD stream hand-off before the title screen.
+**Current wall:** the EE scheduler and controller handshake are verified healthy
+in the basic bring-up. The project still has not reached a visible title screen.
+The active focus is the streaming/scene transition and distinguishing graphics
+submission from actual rendering. The previous MUSDVD semaphore deadlock
+interpretation was not supported by later traces. An exact root cause has not
+been confirmed.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
