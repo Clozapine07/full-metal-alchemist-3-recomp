@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/fma3-recomp-banner.svg" alt="Fullmetal Alchemist 3: Kami o Tsugu Shoujo — PS2 Static Recompilation" width="820">
+  <img src="docs/media/logo.png" alt="Fullmetal Alchemist 3: The Girl who Succeeds God" width="760">
 </p>
 
 <h1 align="center">Fullmetal Alchemist 3 — Recomp</h1>
@@ -32,6 +32,29 @@
 > executable builds and boots through EE initialisation into SIF RPC, but **does not
 > reach the title screen yet**. You must supply your own copy of the game — no game
 > files or game code are included here, and none ever will be.
+
+---
+
+## Media
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/media/cover-front.png" alt="Front cover" width="230"><br>
+      <sub><strong>Front cover</strong> · SLPM-66073</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/cover-back.png" alt="Back cover" width="230"><br>
+      <sub><strong>Back cover</strong> · Square Enix, 2003</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/disc.png" alt="Disc label" width="230"><br>
+      <sub><strong>Disc label</strong> · DVD-ROM, NTSC-J</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Artwork shown for identification only. All trademarks and copyrights remain with their respective owners.</sub></p>
 
 ---
 
