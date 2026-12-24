@@ -1723,6 +1723,40 @@ game ever calls sceSifAddCmdHandler / sceSifRegisterRpc on the EE side. Alternat
 capture of what signals sema 3 / sets channel [+0x50] bit 0x2000 across the intro->FMV point.
 
 
+### 9.50 REAL STALL FOUND — EE resends an IOP command forever (FUN_00118840 mailbox)
+
+Instrumented the runtime: added env-gated PS2X_STREAM_RPC_TRACE in SIF.cpp's RPC_CALL path
+(dumps each SIF RPC's send payload before handleIopRpc and the reply after). Ran 32s. This
+overturns the §9.48 "bit 0x2000" model:
+
+* **The stream read COMPLETES.** sid=0x1010 fno=0x10000 is a "read next 0x2000-byte chunk"
+  call: word2 = read offset advancing +0x2000/call (0x135b40 -> 0x1bfb40), word3 = 0x2000 =
+  chunk size (the "0x2000" I chased is the CHUNK SIZE, not a status bit), word1 = 0x733c0 =
+  segment total, word4 = 0x36e290 dest. The offset runs to end-of-segment (final chunk word3
+  = 0x490 partial), then the EE issues fno=0x10001 (next segment). So logical stream
+  consumption finishes the first segment fine, despite the physical CDVD read halting earlier.
+* **Then all SIF activity collapses to ONE resend.** After a CDVD read (sid=0x80000595 fno=1
+  lba=0x35b) and a system RPC (sid=0x80000100 reply 0xffff0100/0xffff/1), from trace line
+  2156 to the end there is ONLY a tight spin: sceSifSetDma of a 0x20-byte packet from EE
+  0x331f40 to alternating IOP slots 0x1b220/0x1b240, attr=0 (raw data, NOT a 0x40 command),
+  491 times, pc=0x118904. No more CDVD, no more stream RPC, nothing else.
+* **Call chain of the spin:** FUN_00154F90 (the 8236-byte stream/scene manager) @0x155500 ->
+  FUN_00119558 (send 6-byte cmd; writes payload to cmdtable[0x331e50], sets entry[+4]=1,
+  [+8]=6) -> FUN_00118840 (@0x118904: increments a seq counter, double-buffers to IOP
+  0x1b220/0x1b240, jal sceSifSetDma 0x1093a0). The send is gated in FUN_00154F90 by: check
+  0x118f08 != 0, entry[0]==0, (entry[+0x40] & 2), and value[sp+0x18c]==6. Those never clear,
+  so the SAME command is resent every frame with only the seq counter changing.
+* **Meaning:** the EE sends a 6-byte command to a custom IOP mailbox at IOP 0x1b220/0x1b240
+  and waits for the IOP to change the entry's gating state (clear flag 2 / change value 6 /
+  write back the entry struct). The IOP never responds -> infinite resend. This is the
+  terminal stall, NOT the "bit 0x2000" gate.
+
+Instrument added (not yet in a patch): SIF.cpp RPC_CALL dump under PS2X_STREAM_RPC_TRACE.
+Next: instrument the IOP->EE direction to confirm the IOP never processes/acks the
+0x1b220 mailbox (does any IOP code read 0x1b2xx; does dispatchSifCommand ever fire during the
+spin). If the IOP module owning that mailbox isn't running/polling, that is the gap to fix.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
