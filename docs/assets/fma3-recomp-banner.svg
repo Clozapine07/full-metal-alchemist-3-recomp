@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" width="1000" height="320" role="img" aria-label="Fullmetal Alchemist 3: Kami o Tsugu Shoujo — PS2 Static Recompilation">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a1012"/>
+      <stop offset="0.5" stop-color="#0e0b0d"/>
+      <stop offset="1" stop-color="#050406"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#c0392b" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#c0392b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe9a8"/>
+      <stop offset="0.5" stop-color="#f2c94c"/>
+      <stop offset="1" stop-color="#c9972f"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef2f6"/>
+      <stop offset="0.5" stop-color="#c3ccd6"/>
+      <stop offset="1" stop-color="#8b95a1"/>
+    </linearGradient>
+    <linearGradient id="crimson" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e94b3a"/>
+      <stop offset="0.5" stop-color="#c0392b"/>
+      <stop offset="1" stop-color="#8e1f17"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1000" height="320" rx="14" fill="url(#bg)"/>
+  <rect width="1000" height="320" rx="14" fill="none" stroke="#3a2a2c" stroke-width="1.5"/>
+
+  <!-- transmutation circle, original geometry -->
+  <g transform="translate(168,160)" fill="none" stroke-linecap="round">
+    <circle r="150" fill="url(#glow)" stroke="none"/>
+    <circle r="120" stroke="url(#gold)" stroke-width="2.2"/>
+    <circle r="104" stroke="url(#crimson)" stroke-width="1.2"/>
+    <circle r="62" stroke="url(#gold)" stroke-width="1.6"/>
+    <!-- upward + downward triangles (hexagram) -->
+    <polygon points="0,-104 90,52 -90,52" stroke="url(#steel)" stroke-width="1.8"/>
+    <polygon points="0,104 90,-52 -90,-52" stroke="url(#steel)" stroke-width="1.8"/>
+    <!-- node points on the ring -->
+    <g fill="url(#gold)" stroke="none">
+      <circle cx="0" cy="-120" r="4.5"/>
+      <circle cx="104" cy="60" r="4.5"/>
+      <circle cx="-104" cy="60" r="4.5"/>
+    </g>
+    <g fill="url(#crimson)" stroke="none">
+      <circle cx="0" cy="120" r="3.2"/>
+      <circle cx="104" cy="-60" r="3.2"/>
+      <circle cx="-104" cy="-60" r="3.2"/>
+    </g>
+    <!-- inner accents -->
+    <circle r="26" stroke="url(#gold)" stroke-width="1.2"/>
+    <path d="M -26 0 A 26 26 0 0 1 26 0" stroke="url(#crimson)" stroke-width="1.4"/>
+  </g>
+
+  <!-- title block -->
+  <g font-family="'Trebuchet MS','Segoe UI',Helvetica,Arial,sans-serif">
+    <text x="372" y="116" font-size="29" letter-spacing="8" fill="url(#steel)" font-weight="700">FULLMETAL ALCHEMIST</text>
+    <text x="370" y="188" font-size="88" fill="url(#crimson)" font-weight="800" letter-spacing="1" stroke="#2a1416" stroke-width="0.6">
+      3<tspan font-size="40" dy="-4" dx="16" fill="url(#steel)" font-weight="600" letter-spacing="2" stroke="none">Kami o Tsugu Shoujo</tspan>
+    </text>
+    <text x="374" y="230" font-size="18.5" letter-spacing="2.5" fill="#e6c17a" font-weight="600">PS2 · STATIC RECOMPILATION · NATIVE WINDOWS</text>
+    <text x="374" y="259" font-size="14.5" letter-spacing="1" fill="#8a7a6a">Hagane no Renkinjutsushi 3 — SLPM-66073 — recompiled, not emulated</text>
+  </g>
+</svg>

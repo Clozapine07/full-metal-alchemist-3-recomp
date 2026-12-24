@@ -1,21 +1,52 @@
-# Fullmetal Alchemist 3: Kami o Tsugu Shoujo — static recompilation
+<p align="center">
+  <img src="docs/assets/fma3-recomp-banner.svg" alt="Fullmetal Alchemist 3: Kami o Tsugu Shoujo — PS2 Static Recompilation" width="820">
+</p>
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-f2c94c)](LICENSE)
-[![Status](https://img.shields.io/badge/status-bring--up-b33a3a)](#status)
-[![Target](https://img.shields.io/badge/target-SLPM--66073-2ea44f)](#the-target)
+<h1 align="center">Fullmetal Alchemist 3 — Recomp</h1>
 
-A native Windows static recompilation of **Fullmetal Alchemist 3: Kami o Tsugu
-Shoujo** (*Hagane no Renkinjutsushi 3*, PS2, Japan, `SLPM-66073`). The game code is
-statically recompiled from your own disc and runs on a PS2 compatibility runtime,
-so there is no emulator involved.
+<p align="center">
+  A native Windows static recompilation of <strong>Fullmetal Alchemist 3: Kami o Tsugu Shoujo</strong><br>
+  <em>Hagane no Renkinjutsushi 3</em> · PlayStation 2 · Japan · <code>SLPM-66073</code><br>
+  <strong>Recompiled from your own disc — no emulator in the loop.</strong>
+</p>
 
-The project is in **bring-up**: the recompiled executable builds and now boots
-through EE initialisation into SIF RPC, but does not reach the title screen yet.
-The state, evidence and current blocker are kept in [PROJECT_STATE.md](PROJECT_STATE.md)
-and summarised under [Status](#status).
+<p align="center">
+  <a href="#the-target">Target</a> ·
+  <a href="#progress">Progress</a> ·
+  <a href="#requirements">Requirements</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#status">Status</a> ·
+  <a href="PROJECT_STATE.md">Project log</a>
+</p>
 
-This is an unofficial fan project. You need your own copy of the game; no game
-files or game code are included here, and none ever will be.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-f2c94c" alt="License: GPL-3.0-only"></a>
+  <img src="https://img.shields.io/badge/status-bring--up-b33a3a" alt="Status: bring-up">
+  <img src="https://img.shields.io/badge/target-SLPM--66073-2ea44f" alt="Target: SLPM-66073">
+  <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0a66c2" alt="Platform: Windows 11 x64">
+  <img src="https://img.shields.io/badge/engine-ps2recomp-6f42c1" alt="Engine: ps2recomp">
+</p>
+
+> [!WARNING]
+> This is an **unofficial fan project** and a **work in progress**. The recompiled
+> executable builds and boots through EE initialisation into SIF RPC, but **does not
+> reach the title screen yet**. You must supply your own copy of the game — no game
+> files or game code are included here, and none ever will be.
+
+---
+
+## About
+
+This project statically recompiles the retail PS2 executable into native C++ and
+links it against the [ran-j/ps2recomp](https://github.com/ran-j/ps2recomp) runtime.
+The game's own code runs directly on your CPU on top of a thin PS2 compatibility
+layer — there is no interpreter and no dynamic recompiler at runtime.
+
+Because the retail ELF is fully stripped, the load-bearing part of this repository
+is a reproducible **Ghidra R5900 export pipeline** that recovers function
+boundaries from the raw image, feeds them to the recompiler, and builds the result
+headless. Every milestone, with the command, the observed output and the next
+falsifiable step, is logged in [PROJECT_STATE.md](PROJECT_STATE.md).
 
 ## The target
 
@@ -59,14 +90,14 @@ stream-start gate (`0x32b634`) is never set, so the main thread parks in
 
 ## What you get
 
-- **A working export pipeline**: headless Ghidra import, analysis and function
+- **A working export pipeline** — headless Ghidra import, analysis and function
   export, driven by the R5900 processor definition rather than stock MIPS.
-- **A headless build of the game**: the generated C++ is compiled and linked
+- **A headless build of the game** — the generated C++ is compiled and linked
   against the upstream runtime without editing the upstream checkout.
-- **Diagnostics that answer questions with numbers**: decode-density sweeps,
+- **Diagnostics that answer questions with numbers** — decode-density sweeps,
   instruction-alignment cross-checks, a minimal R5900-capable ELF reader and a
   timed run harness that captures stdout/stderr.
-- **The evidence trail**: every milestone in `PROJECT_STATE.md` records the
+- **The evidence trail** — every milestone in `PROJECT_STATE.md` records the
   command, the observed output and the next falsifiable step.
 
 ## Requirements
@@ -85,44 +116,40 @@ stream-start gate (`0x32b634`) is never set, so the main thread parks in
 
 ## Getting started
 
-1. Clone the upstream recompiler next to this repository. It is not vendored here.
-   ```bash
-   git clone https://github.com/ran-j/ps2recomp.git ps2recomp
-   ```
-2. Build the host tools.
-   ```bash
-   cmd /c tools\build.bat
-   ```
-   This produces `ps2_recomp.exe`, `ps2_analyzer.exe` and the runtime library.
-3. Extract the ELF from your own disc image.
-   ```bash
-   python tools\iso_probe.py   "path\to\your.iso"
-   python tools\iso_extract.py "path\to\your.iso" game SLPM_660.73 SYSTEM.CNF
-   python tools\elf_info.py    game\SLPM_660.73
-   ```
-4. Install `ghidra-emotionengine-reloaded` into `Ghidra/Extensions/` and check that
-   its `extension.properties` reports the same version as Ghidra. A mismatch never
-   raises an error — the extension simply does not load.
-5. Export function boundaries.
-   ```bash
-   cmd /c tools\export_ghidra.bat
-   ```
-6. Recompile.
-   ```bash
-   build\ps2x\ps2xRecomp\ps2_recomp.exe config\fma3.toml
-   ```
-7. Build the game executable from the generated sources.
-   ```bash
-   cmd /c "tools\build_game.bat game_r5900 C:\path\to\recomp_out_r5900"
-   ```
-8. Run it for a fixed window and capture the log.
-   ```bash
-   powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_game.ps1 ^
-     -Seconds 45 -Tag run2
-   ```
-   The runner defaults to `build\game_r5900` (the R5900 export). `-StockMips`
-   selects the older `build\game` tree, which is kept only as a reference for the
-   rejected stock-MIPS export.
+```bash
+# 1. Clone the upstream recompiler next to this repository (it is not vendored here)
+git clone https://github.com/ran-j/ps2recomp.git ps2recomp
+
+# 2. Build the host tools -> ps2_recomp.exe, ps2_analyzer.exe, runtime library
+cmd /c tools\build.bat
+
+# 3. Extract the ELF from your own disc image
+python tools\iso_probe.py   "path\to\your.iso"
+python tools\iso_extract.py "path\to\your.iso" game SLPM_660.73 SYSTEM.CNF
+python tools\elf_info.py    game\SLPM_660.73
+
+# 4. Install ghidra-emotionengine-reloaded into Ghidra/Extensions/ and confirm its
+#    extension.properties reports the SAME version as Ghidra. A mismatch never
+#    raises an error -- the extension simply does not load.
+
+# 5. Export function boundaries
+cmd /c tools\export_ghidra.bat
+
+# 6. Recompile the ELF into generated C++
+build\ps2x\ps2xRecomp\ps2_recomp.exe config\fma3.toml
+
+# 7. Build the game executable from the generated sources
+cmd /c "tools\build_game.bat game_r5900 C:\path\to\recomp_out_r5900"
+
+# 8. Run it for a fixed window and capture the log
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_game.ps1 -Seconds 45 -Tag run2
+```
+
+The runner defaults to `build\game_r5900` (the R5900 export). `-StockMips` selects
+the older `build\game` tree, kept only as a reference for the rejected stock-MIPS
+export. Run the recompiled EE with `PS2X_IRQ_THREAD_STACK=1` and
+`PS2X_SIF_BOOT_READY=1`; without the first, the main thread returns to `ra=0`
+during SIF init and looks like a crash.
 
 ## Why the R5900 extension is not optional
 
@@ -161,12 +188,12 @@ body extends past it and that failure disappears.
 | Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
 | Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
 
-**Current wall:** A PCSX2 reference run (user-supplied ISO + PS2 BIOS) settled two
+**Current wall.** A PCSX2 reference run (user-supplied ISO + PS2 BIOS) settled two
 questions. (1) The real console boots and renders the entire opening — animated
 title logo, FMV, real-time 3D, subtitled narration — so the black screen is
 recomp-specific and `g634` (`0x32b634`) genuinely = 1 on hardware. (2) The recomp
 is **not** deadlocked: its main loop cycles every frame (frame-sync sema signalled
-273x over 25 s). The logic runs but never advances to a drawing scene (`gif=0`
+273× over 25 s). The logic runs but never advances to a drawing scene (`gif=0`
 throughout) because a **priority-0 command-dispatcher thread** (`0x109ce0`) was
 being rejected at create time with `KE_ILLEGAL_PRIORITY` — the scheduler only
 allowed priorities `1..127`, but PS2 allows `0..127` (ps2sdk `MAX_PRIORITY 128`;
@@ -174,17 +201,17 @@ the exec/main thread uses prio 0). Allowing prio 0 (patch `0002`) is **verified*
 the recomp now runs all 10 guest threads and the dispatcher executes.
 
 The remaining blocker (refined by live PCSX2 debug): interrupt delivery is **fine**
--- vblank/SIF/VIF handlers fire and the vblank -> worker -> main frame-sync chain is
+— vblank/SIF/VIF handlers fire and the vblank → worker → main frame-sync chain is
 healthy, so the never-signalled semas (3/32/53/69) are command/event semas posted
 by vtable-dispatched game code that never runs, not a missing interrupt. Two fronts:
 **(a)** the recomp produces no display output (`displayFbp`=0) and never shows the
-opening FMV the real console plays -- a display/GS or IPU/FMV gap, earlier and
+opening FMV the real console plays — a display/GS or IPU/FMV gap, earlier and
 likely primary; **(b)** `g634` gates the 3D scene system, written only at the
-FMV->3D transition by an indirect store (not the previously-assumed `FUN_001576D0`,
-which never runs), to be captured via a memory breakpoint left armed on `0x32b634`
-in the reference.
+FMV→3D transition by an indirect store, to be captured via a memory breakpoint left
+armed on `0x32b634` in the reference.
 
-**Runtime fixes carried as local patches** (in `tools/patches/`):
+### Runtime fixes carried as local patches (`tools/patches/`)
+
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
   clobbering `ra`);
 - `EnableIntc`/`DisableIntc` return the previous enable state;
@@ -193,21 +220,13 @@ in the reference.
   `ps2xIOP`; LOADFILE, IOP-heap and CDVDFSV RPC routes implemented; `Deci2Call`
   send completion invokes the guest handler; ps2xIOP loads disc IRX by path and
   dispatches their registered RPC servers;
-- SIO2 `CTRL` reset bits (2/3) are edge-triggered: sio2man leaves them set and
-  ORs in `START`, so a level-triggered reset dropped every reply queued by the
-  pad/memory-card state machines before the transfer started.
+- SIO2 `CTRL` reset bits (2/3) are edge-triggered: sio2man leaves them set and ORs
+  in `START`, so a level-triggered reset dropped every reply queued by the
+  pad/memory-card state machines before the transfer started;
 - EE thread priority `0` is accepted by `CreateThread`/`ChangeThreadPriority`
   (`EeScheduler` allowed only `1..127`; PS2 allows `0..127`), so the game's
   priority-0 command dispatcher thread (`0x109ce0`) now creates and runs
   (`tools/patches/0002-ee-thread-priority0.patch`).
-
-**Tooling / process notes:**
-- The recompiled EE must be run with `PS2X_IRQ_THREAD_STACK=1` (the thread-stack
-  override); without it the main thread returns to `ra=0` during SIF init and
-  looks like a crash. Pair it with `PS2X_SIF_BOOT_READY=1` for every run.
-- Patches in `tools/patches/` are now UTF-8 and pass `git apply --check` against
-  a pristine checkout; earlier PowerShell-redirected copies were UTF-16LE and
-  were silently rejected by `git apply`.
 
 Earlier walls are recorded in [PROJECT_STATE.md](PROJECT_STATE.md) (§9).
 
@@ -217,7 +236,9 @@ Earlier walls are recorded in [PROJECT_STATE.md](PROJECT_STATE.md) (§9).
 | --- | --- |
 | `tools/` | extraction, ELF, Ghidra, build and run scripts |
 | `tools/ghidra_scripts/` | headless exporter variant and the decode-density probe |
+| `tools/patches/` | runtime fixes carried as env-gated patches against upstream |
 | `templates/` | recompiler configuration template |
+| `docs/assets/` | README banner and project art |
 | `CMakeLists.txt` | attaches generated sources to the upstream runtime target |
 | `PROJECT_STATE.md` | milestone state, evidence and active blocker |
 
@@ -225,10 +246,21 @@ Earlier walls are recorded in [PROJECT_STATE.md](PROJECT_STATE.md) (§9).
 
 `ExportPS2Functions.java` asks for its output paths with `askFile()`, which cannot
 be answered under `analyzeHeadless`; it returns without writing anything and the
-run still looks successful. `tools/ghidra_scripts/ExportPS2FunctionsAuto.java` is
-a copy with exactly two changes: the class is renamed to match the file name, and
-the two `askFile()` calls read `getScriptArgs()` instead. The file carries an SPDX
+run still looks successful. `tools/ghidra_scripts/ExportPS2FunctionsAuto.java` is a
+copy with exactly two changes: the class is renamed to match the file name, and the
+two `askFile()` calls read `getScriptArgs()` instead. The file carries an SPDX
 header and a change notice. The upstream checkout is never modified.
+
+## Credits
+
+- **[ran-j/ps2recomp](https://github.com/ran-j/ps2recomp)** — the PS2 static
+  recompiler and runtime this project builds on.
+- **[ghidra-emotionengine-reloaded](https://github.com/chaoticgd/ghidra-emotionengine-reloaded)**
+  — the R5900 / EE language extension for Ghidra that makes the export possible.
+- **[Ghidra](https://ghidra-sre.org/)** — the disassembler and decompiler driving
+  the headless export.
+- **[PCSX2](https://pcsx2.net/)** — the ground-truth reference used to verify
+  hardware behaviour and pin down the bring-up blockers.
 
 ## License
 
@@ -237,6 +269,7 @@ text is the one from [ran-j/ps2recomp](https://github.com/ran-j/ps2recomp), beca
 this repository ships a modified copy of one of its scripts; that file keeps
 upstream attribution.
 
-Fullmetal Alchemist and Hagane no Renkinjutsushi are trademarks of their
-respective owners. This project is not affiliated with or endorsed by Square Enix,
-Bones or Sony.
+Fullmetal Alchemist and Hagane no Renkinjutsushi are trademarks of their respective
+owners. This project is not affiliated with or endorsed by Square Enix, Bones or
+Sony. The license does not cover the original game executable or its assets, and no
+game data is distributed here.
