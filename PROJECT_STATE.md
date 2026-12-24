@@ -1020,8 +1020,11 @@ With the pad path fixed, the guest is in its asset loader. Measured with
   (extent 297, 231,089 sectors).
 * After the file boundary at LBN 868 no further READ is issued for the rest of
   a 120 s run (tick 7080), while the main thread keeps pacing at `0x1275A4`
-  (`FUN_00127588` -> `WaitSema(node+8)`, the vsync wait) and `[frame:upload]`
-  stops at tick 131 with `gif=0`.
+  (`FUN_00127588` -> `WaitSema(node+8)`, the vsync wait). **Correction**: the
+  `[frame:upload]` records that stop at idx 127 are a logging cap
+  (`ps2_runtime.cpp:508` logs unconditionally only while
+  `s_uploadDebugCount < 128`, then only on FBP/size change), so they say nothing
+  about whether frames keep being uploaded.
 * `PS2X_IOP_THREAD_DUMP` now reports the wait object per blocked IOP thread:
 
 ```
@@ -1088,14 +1091,82 @@ AutoDMA and never keys a voice, even though it keeps pushing XA data at MUSDVD.
 The 473 MB `/XA/XA.PAK` pass is a data preload, not playback.
 
 On the draw side, `sceDmaSend*` is never called at all (the stub logs a capped
-`[sceDmaSend]` line and none appears), and `gifCopyCount` stays 0 after boot, so
-the guest submits no GIF work. The engine loop is spinning over a scene with
-nothing in it.
+`[sceDmaSend]` line and none appears). **Correction**: `gif=` in `[run:tick]`
+reads `m_memory.gifCopyCount()`, which is only incremented by the Path3
+copy/upload routes (`ps2_memory.cpp:2054/2083/2102/2354/2544/2627`);
+`submitGifPacket` itself (`ps2_memory.cpp:2312`) did not count anything, and
+Path1 (VU1 xgkick, `ps2_vu1_core.cpp:923`) and Path2 (VIF1 direct,
+`ps2_vif1_interpreter.cpp:327/501`) call it without touching that counter. So
+`gif=0` was never evidence that the guest submits no draw work.
 
-Next pass should split the two remaining candidates:
-1. guest-side: which engine state gates draw submission (Claude's seam);
-2. runtime-side: whether any GS path exists that would render without GIF DMA
-   (none is expected, so a guest that never submits is a guest that never draws).
+The tick log now carries independent per-path submission counters
+(`m_gifPathSubmit[3]`, reset with the others in `PS2Memory::reset`) as
+`p1=`/`p2=`/`p3=`, counted at `submitGifPacket` entry — submitted requests, not
+completed draws.
+
+### 9.33 EE-side gate handed over: `*(0x32B634)` / `*(0x32B638)`
+
+Claude's read-only analysis of `FUN_00157330` (the per-frame stream parser
+called from `FUN_0012CAF0 -> FUN_00154F10`) reports:
+
+```
+lbu v1, -0x7a3c(gp)   ; *0x32B634
+lbu v1, -0x7a38(gp)   ; *0x32B638
+and v1, flagB, flagA
+bnez v1, 0x1573b0     ; parse/advance only when both bytes are non-zero
+                      ; else reset channel (+0xc0 = -1, +0xd4 = 0, +0xdc = 0,
+                      ;               +0xbc = 0, +0x3a/+0x3b = 0) and return
+```
+
+with channels at `0x36C640` (ch0) / `0x36C720` (ch1), `0xE0` bytes each,
+`chan+0x40` a status word whose bit 0 is push-in-flight, `chan+0xD4` the stream
+buffer pointer and `chan+0xDC` the packet position.
+
+Neither address has a Ghidra xref: both are reached only through
+`gp`-relative `lbu` (`gp = 0x333070`), so a static cross-reference search cannot
+name the writer. `PS2X_STREAM_WATCH` (env-gated in `ps2_runtime.cpp`) prints
+both gate bytes plus the channel fields every 60 ticks so the runtime can show
+whether they are ever set.
+
+### 9.34 The stream gate is EE-side state, and it is never enabled
+
+`tools/gp_xref.py` (new) decodes every word of the loaded segment and matches
+gp-relative displacements, which is the only way to find these accesses. For
+`0x32B634` (`-0x7A3C($gp)` = `0x85C4`) and `0x32B638` (`-0x7A38($gp)` = `0x85C8`):
+
+```
+0x0015709C  sb $zero, -0x7a3c($gp)   FUN_00157080  init: g634 = 0, g638 = 1
+0x001570A4  sb $v1,   -0x7a38($gp)   FUN_00157080
+0x00157354  lbu $v1,  -0x7a38($gp)   FUN_00157330  parser gate read
+0x0015735C  lbu $v1,  -0x7a3c($gp)   FUN_00157330
+0x00157690  sb $zero, -0x7a38($gp)   FUN_00157690
+0x001576A4  sb $v1,   -0x7a38($gp)   FUN_001576a0  "set stream flag"
+0x001576C0  sb $zero, -0x7a3c($gp)   FUN_001576c0  "stop stream"
+0x001576D4  sb $v1,   -0x7a3c($gp)   FUN_001576d0  "start stream"
+```
+
+The gate has exactly one enabler, `FUN_001576D0` (stores its argument into
+`0x32B634`), called from `FUN_001505F0` (`0x1508C4`), `FUN_00262770`
+(`0x262870`) and `FUN_002750F0` (`0x275214`). `FUN_00157080` runs the opposite
+way at init (`g634 = 0`, `g638 = 1`) and is called from the boot function
+`FUN_0012CAF0` at `0x12CDEC`.
+
+Measured with `PS2X_STREAM_WATCH` (12 s run):
+
+```
+[stream:gate]  tick=60  g634=0 g638=1 writerPc=0x12e858     <- only change, at init
+[stream:watch] tick=60  ... ch0_status=0x1 ch0_c0=0xffffffff ch0_d4=0x0 ch0_dc=0x0
+[stream:watch] tick=240 ... ch0_status=0x3 ch0_c0=0xffffffff ch0_d4=0x0 ch0_dc=0x0
+[stream:watch] tick=660 ... ch0_status=0x3 ch0_c0=0xffffffff ch0_d4=0x0 ch0_dc=0x0
+```
+
+`g634` is 0 for the whole run and never returns to 1; both channels stay with
+`+0xD4 = 0` (no buffer) and `+0xC0 = -1` (idle). Conclusion: the missing
+IOP-to-EE "stream ready" signal Claude hypothesised does not exist. Nothing on
+the IOP side can open this gate; the guest never calls its own `start stream`.
+The trigger that should reach `FUN_001505F0` / `FUN_00262770` / `FUN_002750F0`
+is where the boot flow stops, and that is guest logic, not emulation.
+
 
 
 ## 10. Milestones
