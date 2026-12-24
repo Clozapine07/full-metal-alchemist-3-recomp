@@ -2326,6 +2326,37 @@ block is nested inside `PS2X_SIF_WATCH`, so both env vars are required.
 to 1 and `pc=0` again. So the spin is a genuine wait, and a *second* return-address
 loss remains after the gate opens. That is the next thing to chase.
 
+**Second loss, localised (with the gate forced):**
+
+- `PS2X_WORD_WATCH=0x1fbffd0` still shows the same two events:
+  `target=0x10c258 src=0x11785c before=0x0 after=0x12cb04` (prologue stores
+  `$ra`), then `target=0x111c68 src=0x10b65c before=0x12cb04 after=0x0`
+  (handler zeroes it).
+- `PS2X_CALL_FRAME_WATCH=0x111c68` shows that clobbering call entering with
+  `sp=0x1fbff60`, i.e. inside `0x1179e8`'s frame (base `0x1fbff30`).
+- `PS2X_CALL_FRAME_WATCH=0x10b650` logs **nothing**, and
+  `grep -rn "0x10B650u" recomp_out_r5900/` finds **no reference at all**, so
+  `0x10b650` is never reached through `dispatchGuestBranch`. It is dispatched
+  directly by the scheduler as a registered handler.
+- `tools/xref_scan.py 0x10B650` finds exactly one materialisation:
+  `const from=0x10B2DC (lui 0x10B2D4)`, where `0x10b2d8` does
+  `addiu a0,zero,5; addiu a1,a1,0xB650; jal 0x108CF0` — a handler registration
+  (`a0=5`, handler `0x10B650`, arg 0). So it is an interrupt/DMA handler invoked
+  as an invocation, which bypasses the branch hook entirely.
+- Its entry `sp` is `0x1fbfff0`, which is `0x10` *above* `0x1179e8`'s entry sp
+  `0x1fbffe0`: the captured `$sp` is stale, taken before the thread pushed its
+  frame, so the handler frame overlaps the live frame.
+
+**Attempted fix (in place, did not resolve it):** `EeScheduler::invokeCurrent`
+and the pending-invocation path now force `invocationStackTop()` for
+`GuestInvocationKind::Interrupt` instead of only when `$sp == 0`, so interrupt
+handlers never run on the interrupted thread's live stack. Rebuilt and re-ran:
+`thread exit` is still 1 and the same `0x1fbffd0` clobber persists, so this
+particular dispatch is **not** kind `Interrupt`. The remaining kinds are
+`GsCallback` and `RpcCallback` (`EeScheduler.cpp:2015`, `RPC.cpp:671/687`,
+`MPEG.cpp:1614`); the next step is to log the invocation kind at dispatch for
+`pc == 0x10b650` and extend the same stack rule to it.
+
 **New diagnostics added (env-gated, no generated TU edits):**
 
 - `PS2X_CALL_FRAME_WATCH=<hex target>` — `$sp`/`$ra` on both sides of one guest
