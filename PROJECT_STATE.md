@@ -1469,6 +1469,51 @@ Dug into why the screen stays black while "frame uploads" happen.
 
 
 
+### 9.44 FMV stream dig — the per-frame sub-sequencer idles; root is upstream state
+
+Dug into why the recomp never streams the opening movie to the IPU.
+
+**Stream components are up, sustained streaming never starts.**
+
+* `MUSDVD.IRX` loads (id=9), the audio STREAM inits ("48000 Hz, 16 bit, Stereo").
+* In 15 s the game issues only ~8 distinct CDVD data reads (18-sector/36 KB chunks at
+  scattered LBNs 26/238/358/376/696/1619/1907/2195), then stops. No large, sustained
+  movie read. The `fno=1`(read)+`fno=14`(diskready) NCMD loop keeps polling but no new
+  data moves. The IPU is never driven (run:tick `dma=1` total), so the recomp does not
+  even attempt the FMV decode.
+
+**The per-frame update/render sub-sequencer is idle because it is starved, not broken.**
+
+* `FUN_001370C0` (per-frame) is a frame-divider: counter `[0x32b514]` counts down,
+  reload `[0x32b510]`; the update-gate `0x32b57c` is set active (= `FUN_00132E10`'s
+  return) only when the counter hits 0, else nulled.
+* `FUN_00132E10` is a 2-slot ping-pong sequencer: `seq`@`0x32b4ec` toggles 0/1; modes at
+  `0x360960` stride `0x28`, done-flag at `+0x1a`. Its branch-delay at `0x132e34` is
+  `daddu v0,0,0`, so it **returns 0 (gate null, idle) whenever the current mode's
+  done-flag is set**, and returns `&mode[seq]` only when the flag is clear.
+* Both slots' done-flags end up set (mode0 from boot, mode1 after the intro, per §9.40),
+  so `FUN_00132E10` returns 0 every frame -> gate `0x32b57c` stays null -> permanent idle.
+* The mode-reset `FUN_00132eb0` (clears both `+0x1a` flags + `jal 0x160ec0` per slot) has
+  exactly one caller, `FUN_0012caf0` @`0x12cd54` -- a one-time boot init, not a
+  per-transition reload. So nothing re-arms the slots after the intro completes.
+
+**Not input-gated.** Forcing START held (`PS2X_PAD_FORCE=0xFFF7`) for 15 s changes nothing:
+same frozen counters, same 8 LBN reads, `sourceFbp=0`. Combined with §9.42 (IRQ delivery
+fine) the stall is purely in game-logic state progression: the per-frame loop
+(vblank->worker->main) runs healthily each frame but never advances the mode/scene state
+to produce new frames or request the movie stream.
+
+**Conclusion.** The FMV front converges with the display/scene front onto one root: after
+the intro the game never loads a successor mode (clear a slot's done-flag + set up new
+content), so the render sub-sequencer idles, no movie stream is requested, and the screen
+stays black. Static analysis bottoms out at "a successor-setup condition is false / data
+not loaded." The decisive next tool is a dynamic HW comparison on the PCSX2 reference:
+read the sequencer state (`0x32b4ec` seq, `0x32b510/514` divider, `0x360960` mode slots +
+their `+0x1a` flags) at the equivalent moment and find the variable that diverges, and/or
+trace what sets mode1's done-flag and what should re-arm a slot afterward.
+
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
