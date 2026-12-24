@@ -39,7 +39,9 @@ address: retail and any fan-patched ELF are separate targets.
 ## Progress
 
 **Latest team estimate: approximately 42% of boot-to-title bring-up**, up from the
-previous README estimate of 40% (+2 percentage points). Updated December 23, 2026.
+previous main-branch README estimate of 40% (+2 percentage points). Updated December 23, 2026.
+The new graphics evidence narrows the blocker but does not yet establish a higher
+boot milestone, so this estimate is retained.
 This is a qualitative engineering estimate from the current working PROJECT_STATE
 milestones, not a measured percentage of the full game, an ETA, or a guarantee that
 the remaining work is linear. The percentages below retain that milestone scale
@@ -67,17 +69,40 @@ initial file reads occur. The team has ruled out the original hard semaphore
 deadlock hypothesis; frame pacing continues in timed traces.
 
 The remaining frontier is the transition from initialization and data preload to
-a visible scene. Stream readiness and draw submission are under investigation.
-The last printed upload index of 127 is **not** a reliable rendering-stall metric:
-the generic runtime logs only its first 128 uploads unless display parameters
-change. Likewise, the GIF DMA-copy counter does not cover all graphics paths.
+a visible scene. The latest [team diagnostic run](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/issues/1#issuecomment-8016996617)
+narrows the graphics blocker: over a 20-second window, uncapped counters reported
+**0 Path1 submissions, 3 Path2 submissions, 0 Path3 submissions and 5 VIF events**.
+The earlier suspected stream shutdown was reinterpreted as ordinary double-buffer
+bookkeeping. The constant packet-buffer base was not evidence of a stalled list.
+The working hypothesis is now why the VU1 render path does not kick a packet,
+rather than a confirmed stream shutdown. The root cause remains unverified.
 
-Next verification gates: establish reliable uncapped rendering diagnostics,
-confirm the scene transition produces visible output, reach the title/menu, then
-validate controls, sound, loading, gameplay and compatibility. A synthetic
-GIF-arbitration ordering fix has passed five standalone tests ([PR #7](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/7)),
-but is not yet a verified full-game boot fix. In-flight findings and proposed
-changes are tracked in [issue #1](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/issues/1).
+The last printed upload index of 127 is not a rendering-stall metric (the log is
+capped). A branch watch records an attempted transfer, not necessarily execution;
+scheduler-direct entries can bypass it. These distinctions matter when ruling
+out a path.
+
+### Compiler and runtime correctness (pending integration)
+
+| Proposed change | Verification | Integration status |
+| --- | --- | --- |
+| GIF arbiter ordering ([#7](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/7)) | 5/5 standalone tests passed | Proposed |
+| GP-relative and control-flow fixtures ([#10](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/10)) | 7 GP emitted-code checks; 8 control-flow checks passed | Proposed |
+| Discarded-link JALR dispatch ([#11](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/11)) | 8/9 before, 9/9 after | Proposed |
+| ELF return reachability ([#12](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/12)) | 3/5 before, 5/5 after | Proposed |
+| ELF pointer-flow inference ([#13](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/13)) | 6/9 before, 9/9 after | Proposed |
+| FPU/VU branch classification ([#14](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/pull/14)) | 3/9 before, 9/9 after | Proposed |
+
+The isolated combined compiler rebuild with #11–#13 passed 23/23 regression
+checks; #14 passed nine additional checks separately. These are real
+compiler-correctness results, not game boot results. Do not add their test
+percentages to the boot estimate.
+
+Next verification gates: identify why VU1/Path1 submission is missing, establish
+a visible frame and scene transition, reach the title/menu, then validate
+controls, sound, loading, gameplay and compatibility. Follow [issue #1](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/issues/1)
+for ongoing coordination and evidence.
+
 
 ## What you get
 
@@ -184,12 +209,11 @@ body extends past it and that failure disappears.
 | Disc I/O and audio | partial — initial CDVD read/search; boot audio burst; sustained playback not verified |
 | Title/menu and gameplay | not reached |
 
-**Current wall:** the EE scheduler and controller handshake are verified healthy
-in the basic bring-up. The project still has not reached a visible title screen.
-The active focus is the streaming/scene transition and distinguishing graphics
-submission from actual rendering. The previous MUSDVD semaphore deadlock
-interpretation was not supported by later traces. An exact root cause has not
-been confirmed.
+**Current wall:** the basic EE scheduler, controller handshake and initial IOP
+startup have been verified. A visible title screen is still absent. The team's
+latest uncapped counters isolate a missing Path1/VU1 submission in the observed
+run. Microprogram upload/start and VIF/VU execution are under investigation;
+no exact cause or fix has been validated in the full game.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
