@@ -2357,6 +2357,33 @@ particular dispatch is **not** kind `Interrupt`. The remaining kinds are
 `MPEG.cpp:1614`); the next step is to log the invocation kind at dispatch for
 `pc == 0x10b650` and extend the same stack rule to it.
 
+**Correction — it IS `Interrupt`, and the stack rule cannot work as written:**
+`PS2X_INV_TRACE` now prints `sp` too and reports
+`[inv] start pc=0x10b650 kind=0 tag=0x0 thread=-1 sp=0x0`. `kind=0` is
+`GuestInvocationKind::Interrupt` (first enumerator in
+`include/runtime/ee_scheduler.h:84`), and `sp=0x0` is logged before the
+assignment, so the handler is seeded with `invocationStackTop()`. The clobber
+still happens because the dispatcher never uses that context: the run loop does
+`R5900Context &context = running->activeContext();` (`EeScheduler.cpp:241`) and
+calls `function(m_rdram, &context, &m_runtime)`, so the invocation's `$sp` is
+stored but never applied. The handler therefore runs on the thread's live `$sp`
+(`0x1fbfff0`), pushes `0x90`, and its frame `0x1fbff60..0x1fbfff0` overwrites
+the saved `$ra` at `0x1fbffd0`.
+
+Two consequences for the next step:
+
+1. Seeding `invocation.context.$sp` is inert until the dispatcher copies the
+   invocation context into the thread context (or calls the handler with
+   `&invocation.context`).
+2. The thread's live `$sp` is `0x1fbfff0`, which is *above* `0x1179e8`'s frame
+   base `0x1fbff30` even though the thread is still inside that function — the
+   same early-pop symptom seen earlier. So there may be two independent defects:
+   the unapplied invocation context, and a premature `$sp` restore.
+
+Also fixed in this pass: the third `$sp` seeding site
+(`EeScheduler.cpp:215`, the `acquireInvocationThread` path) now applies the same
+`Interrupt` rule; it previously only seeded when `$sp == 0`.
+
 **New diagnostics added (env-gated, no generated TU edits):**
 
 - `PS2X_CALL_FRAME_WATCH=<hex target>` — `$sp`/`$ra` on both sides of one guest
