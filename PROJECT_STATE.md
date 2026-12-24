@@ -1000,6 +1000,42 @@ Tooling: `tools/run_game.ps1` now defaults to `build\game_r5900`
 (`-StockMips` selects the rejected stock-MIPS tree). The previous default,
 `build\game`, made every plain run look like the pre-R5900 entry-jump failure.
 
+### 9.31 Loader/stream triage: reads run, then stop; MUSDVD parks on IOP sema 4
+
+With the pad path fixed, the guest is in its asset loader. Measured with
+`PS2X_CDVD_TRACE` (env-gated, `ps2xIOP/src/emulator/iop_emulator.cpp`) and
+`tools/lbn_lookup.py`:
+
+```
+[cdvd:read] #1 t=+0ms     ncmd=1 lbn=26   sectors=14 dst=0x1bca000
+[cdvd:read] #4 t=+300ms   ncmd=1 lbn=696  sectors=1
+[cdvd:read] #16 t=+655ms  ncmd=1 lbn=238  sectors=18 dst=0x349e80
+[cdvd:read] #64 t=+2133ms ncmd=1 lbn=2195 sectors=18 dst=0x340e80
+[cdvd:read] #79 t=+2415ms ncmd=1 lbn=859  sectors=9  dst=0x349e80   <- last read
+```
+
+* Reads are 18 sectors (36 KB) into two alternating EE buffers `0x340E80` /
+  `0x349E80`, ~26-34 ms apart, and they advance monotonically — the CDVD READ
+  HLE route works. `lbn_lookup.py` maps them to the boot files and `XA/XA.PAK`
+  (extent 297, 231,089 sectors).
+* After the file boundary at LBN 868 no further READ is issued for the rest of
+  a 120 s run (tick 7080), while the main thread keeps pacing at `0x1275A4`
+  (`FUN_00127588` -> `WaitSema(node+8)`, the vsync wait) and `[frame:upload]`
+  stops at tick 131 with `gif=0`.
+* `PS2X_IOP_THREAD_DUMP` now reports the wait object per blocked IOP thread:
+
+```
+id=5 st=5 prio=38 pc=0x62bac wait=4     <- MUSDVD playback thread, semaphore 4
+id=7 st=5 prio=39 pc=0x631e0 wait=8     <- MUSDVD client bind thread
+id=8 st=6 prio=20 pc=0x13194 wait=4     <- PADMAN vblank workers (event flags)
+```
+
+Thread 5 sits in MUSDVD (base `0x62800`) on semaphore 4 and nothing signals it,
+which fits the guest waiting on the audio stream that never drains. Not yet
+proven, and no behaviour was changed for it: the next step is to find semaphore
+4's owner and signaller through the IOP kernel semaphore trace.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
