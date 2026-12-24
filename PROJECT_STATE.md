@@ -2450,6 +2450,16 @@ balanced.
 earlier healthy capture, and the §9.58 stream-scene dispatch (`FUN_00271C10`)
 is still unreached, so the intro FMV does not start.
 
+**Next stall after 9.61:** thread 1 sits at `pc=0x12cb14` inside `0x12CAF0`
+(`enter=1 leave=0`) and spins in `0x111260` (255 hits). That function does
+`jal 0x1093f0` (syscall 122, `sceSifCheckStatRpc`), masks the result with
+`0x0004`, and returns 1 only when that bit is set. `SifCheckStatRpc`
+(`Syscalls/RPC.cpp`) returned `1` for busy, so the `0x4` mask never matched;
+it now returns `4`. Rebuilt and re-ran: the spin is unchanged at 255 hits, so
+the client is simply not reported busy — `g_rpc_clients` has no entry for the
+polled pointer, meaning the RPC was never issued or the client was never bound.
+That is the next thing to chase.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
