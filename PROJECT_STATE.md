@@ -1199,6 +1199,18 @@ busy; it simply never reaches the stream entry points.
 Next question is therefore: which test in `FUN_0012CAF0`'s flow (or in the
 scene/mode manager) should lead to `FUN_001505F0`, and what does that test read?
 
+### 9.36 The pad path is the guest's own libpad, not the runtime stubs
+
+`PS2X_PAD_CALLS` (env-gated in `Stubs/Pad.cpp`) logs the first 32 calls to
+`scePadGetState` / `scePadRead`. A 12 s run with `PS2X_PAD_FORCE=0xDFFF` logs
+**zero** calls to either. Yet PADMAN still runs its DualShock 2 detect/config
+sequence (9.30), which only happens after a port open request.
+
+So the game reaches the pad through its own statically linked libpad -> SIF RPC
+-> PADMAN, and the runtime's `scePad*` stubs are not on that path for this title.
+That makes the SIO2/PADMAN fix the load-bearing one for input, and it means a
+"press START" state would not be visible in the stub logs either.
+
 
 
 ## 10. Milestones
