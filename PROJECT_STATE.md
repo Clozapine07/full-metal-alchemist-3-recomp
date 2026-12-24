@@ -1035,6 +1035,38 @@ which fits the guest waiting on the audio stream that never drains. Not yet
 proven, and no behaviour was changed for it: the next step is to find semaphore
 4's owner and signaller through the IOP kernel semaphore trace.
 
+Follow-up with `PS2X_IOP_SEMA_TRACE` (env-gated in `iop_kernel.cpp`) settles that
+thread 5 is **not** stuck: every iteration is `wait sema 4` (pc `0x66814`),
+`signal sema 6` + `signal sema 4` from interrupt context (pc `0x6680C`, tid `-1`,
+i.e. the libsd/SPU2 handler) then `poll 7`/`poll 6`, and the pattern repeats for
+the whole run. The audio DMA loop is pumping; semaphore 4 is a normal handoff,
+not a deadlock.
+
+Engine side, from the decompiled boot function `FUN_0012CAF0`:
+
+```c
+FUN_001179e8(0); FUN_0010b828(0); FUN_00117ec0(2);
+... load SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD via FUN_00110d98 ...
+FUN_00127418(); FUN_00127490(0x3346e0,1);
+do {
+    drain vsync (FUN_00127588(node,0)); wait frameBudget vsyncs;
+    frameCount = FUN_001275d8();
+    FUN_00160ef0(); FUN_00154f10();
+    if (frameCount changed) { FUN_0015afc0(); FUN_0015fde0(); FUN_0015a960(); }
+    FUN_001612c0(); FUN_00137bf0(); FUN_001370c0(...);
+} while (1);
+```
+
+So the guest is running its engine frame loop every vblank (which is why the
+tick log shows thread 1 parked at `0x1275A4`), and the CD reader simply stops
+queueing work after the bulk read `lbn=383 sectors=287 dst=0x588F00`
+(587,776 bytes) plus a sequential pass ending at LBN 868. No GIF packets follow,
+so the render side is being asked to draw an empty scene rather than failing to
+flush.
+
+Open question for the next pass: which of `FUN_00160EF0` / `FUN_00154F10` /
+`FUN_001612C0` decides there is nothing to draw, and what guest state gates it.
+
 
 ## 10. Milestones
 
