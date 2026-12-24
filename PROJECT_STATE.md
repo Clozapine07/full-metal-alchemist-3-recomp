@@ -1559,6 +1559,40 @@ never reaches it — the fix target. Candidate: trace the intro-exit on PCSX2 wi
 execute BP as mode1's done-flag flips, or diff the frame where HW leaves the intro.
 
 
+### 9.46 Trigger hunt — the gate is the scene manager in the main loop, not the mode table
+
+Chased the intro-exit trigger. HW side was attempted on PCSX2 but the desktop was
+contended (user active, Avast popup, resized-window tab clicks not registering), so the
+clean write-BP/step capture was not completed. Static tracing on the recomp instead
+corrected the model and narrowed the gate:
+
+* **`FUN_0012caf0` is the top-level game loop, not "the intro."** The EE entry
+  (`0x100008`) calls it at `0x1001b8`; if it ever returns, entry jumps to `0x112290`
+  (exit). It has no `jr ra` -- it loops forever by design. Each frame it: frame-syncs on
+  a sema (`FUN_00127588` WaitSema/PollSema on `[0x3346e0+8]`), then calls `0x1275d8`,
+  `0x160ef0`, `0x154f10`, conditionally `0x15afc0`/`0x15fde0`/`0x15a960`, `0x1612c0`,
+  `0x137bf0` (a countdown on `0x32b4c4`), and the mode updater `FUN_001370C0`.
+* **The mode sub-sequencer is a secondary render system, not the scene gate.**
+  `FUN_001370C0` is a frame-divider over `FUN_00132E10` (2-slot ping-pong, table
+  `0x360960`); its gate-null (both-done) path at `0x137b48` just zeroes a render buffer
+  at `0x360a20` and returns. No stage/advance logic lives there. So §9.44/§9.45's
+  "both-done stall" is the current scene's render updater idling, downstream of the real
+  gate -- not the gate itself.
+* **The scene/stage transition is inside one of the per-frame subsystems**, gated on a
+  scene-state the recomp never reaches. Unconditional every-frame candidates for the
+  scene manager: `0x154f10` and `0x1612c0` (the conditional trio `0x15afc0/0x15fde0/
+  0x15a960` runs only when `[0x32b580]` changed). On HW this manager advances
+  intro->FMV; in the recomp the main loop runs every frame but the scene never advances
+  (§9.45: `0x360960` populated+both-done here, torn down on HW during the FMV).
+
+**Next (two ways to finish):**
+1. HW capture on a free machine: execute-BP `0x154f10` / `0x1612c0`, step across the
+   intro->FMV frame, and watch which one writes the scene-state that flips; or BP the
+   main-loop return path. (Bring Ghidra's backend up for decompiler help -- it was down.)
+2. Static: trace `0x154f10` and `0x1612c0` to find the scene-state global and its
+   advance condition, then check why the recomp's never becomes true.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
