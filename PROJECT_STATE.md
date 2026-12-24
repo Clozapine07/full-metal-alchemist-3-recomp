@@ -2420,6 +2420,36 @@ confirming a premature pop rather than an interrupt-stack overlap.
   materialised 32-bit constants, pointer words, and `a0` at each call site),
   usable while the Ghidra project is locked by the GUI.
 
+### 9.61 FIXED: async callback stacks descended into the main thread stack
+
+**Symptom:** the `pc=0` thread exit persisted after every scheduler-side stack
+fix, and `PS2X_WORD_WATCH=0x1fbffd0` kept showing the saved `$ra` going
+`0x12cb04 -> 0x0` at `target=0x111c68 src=0x10b65c`.
+
+**Root cause:** `PS2Runtime::reserveAsyncCallbackStack` carves interrupt and
+invocation stacks downward from `PS2_RAM_SIZE` (`0x2000000`) in `0x4000` chunks.
+The main thread stack top is `0x1FC0000`, so the 17th reservation lands at
+`0x1FBC000..0x1FC0000` — inside the main thread's live frame. Handler `0x10b650`
+pushed `0x90` from that region and overwrote the saved `$ra` at `0x1fbffd0`.
+A one-shot diagnostic confirmed the exact numbers:
+`[async-stack] refuse base=0x1fbc000 top=0x1fc0000 alloc=0x4000 floor=0x1f00000`.
+
+**Fix (`ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp`):** when the next base
+would fall below `kMainThreadStackTop` (`0x1FC0000`), recycle the region instead
+of failing or descending — restart allocation from `PS2_RAM_SIZE` and hand out a
+stack above the main stack. `EeScheduler::invocationStackTop` also reuses an
+existing invocation stack rather than throwing when reservation returns 0.
+
+**Verified:** `thread exit` 0, `PS2X_FIRSTSEEN` 69 → **103** functions, and the
+`$ra` slot at `0x1fbffd0` now holds real return addresses
+(`0x12cb04 -> 0x12cb0c -> 0x12cb14 -> 0x12cb24 -> 0x12cb40`) instead of being
+zeroed. Thread 1 runs to tick 1440 at `pc=0x12cb14` with `sp=0x1fbffe0`
+balanced.
+
+**Still open:** `activeThreads` is 2 with one `CreateThread`, versus 9 in the
+earlier healthy capture, and the §9.58 stream-scene dispatch (`FUN_00271C10`)
+is still unreached, so the intro FMV does not start.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
