@@ -1893,7 +1893,54 @@ to deliver the EE->IOP `0x1b220` data to an IOP reader, or fails to deliver the 
 
 Diagnostics added this session (env-gated, ps2recomp tree): PS2X_INTR_TRACE (intrman RegisterIntrHandler/
 EnableIntr/dispatchInterrupt + IopMemory::queueInterrupt), PS2X_PCWATCH (IOP step-loop address watch),
-PS2X_SPU2_IRQ (SPU2 CORE_ATTR writes + checkIrq fire/miss).
+PS2X_SPU2_IRQ (SPU2 CORE_ATTR writes + checkIrq fire/miss), PS2X_MBOX_WATCH (IOP step-loop decode of
+loads/stores hitting the 0x1b200-0x1b27c SIF mailbox region, logging READ/WRITE+addr+pc), and the
+PS2X_PCWATCH block now traces the RPC dispatch jalr at 0x62cf4 (fno/handler) + open/enqueue sites.
+
+
+### 9.54 — EE->IOP mailbox transport fully mapped; IOP receives every resend but never ACKs (2026-12-24)
+
+Two earlier models were WRONG and are retired:
+- §9.50 "the IOP never reads the 0x1b220 mailbox / no notification wakes it" — FALSE. PS2X_MBOX_WATCH
+  shows the IOP actively reads 0x1b220/0x1b224/0x1b22c and writes the 0x1b200 region ~507x in 30s
+  (matching the EE resend count). Reader/assembler PCs: 0x17444 (byte copy), 0x135c0-0x1368c (field
+  unpack), 0x13e60-0x13ec8 (command assemble + dispatch).
+- The audio/SPU2 theory (§9.53) stays retired.
+
+**Full transport, EE -> IOP (all verified running):**
+1. EE sender `FUN_00119558` (gated on `[ctx+0x72]==1`): copies the 6-byte payload into the packet
+   buffer `[pkt+0xc..0x11]`, sets `[pkt+4]=1`, `[pkt+8]=6` (len), then `jal 0x118840`.
+2. EE `FUN_00118840` = raw `sceSifSetDma` (jal 0x1093a0, attr=0, no interrupt) of 0x20 bytes from
+   EE 0x331f40 to IOP `0x1b220`/`0x1b240`, double-buffered by `(counter++ & 1)<<5`. So this is a
+   RAW-DMA mailbox, NOT sceSifCallRpc -> there is no automatic RPC ACK; the IOP must custom-ACK.
+3. IOP poller `0x13100` (called from 0x155b0): slot = ctx + ((readpos<writepos)?0xa0:0x80) =
+   `0x1b220`/`0x1b240`; if `[slot+4]!=0` (valid) -> `jal 0x173bc` receive, then clears `[slot+4]=0`.
+4. IOP receive `0x173bc` (SIF-channel struct base **0x1b1a0**): gates on `[s0+0xc0]==1` or
+   `[s0+0x1b0]==1` (buffer registered); copies 6 bytes -> `[s0+0x16c]`; sets `[s0+0x174]=6` (BYTE
+   COUNT, not a cmd code — earlier note corrected); returns 1.
+5. IOP assembler `0x13e60`: loops count(6), per-byte status `[s0+0x176+i]` (0xff=pending); copies
+   ready bytes `[s0+0x16c+i]` -> `[s0+0x108+i]`; then `jal 0x18324` (a table copy helper, not the
+   handler) and SetEventFlag/wait plumbing (thevent stubs 0x1ad58-0x1adcc).
+
+**EE resend gate (the thing that must clear) — `FUN_00154F90`:** at **0x1554bc** the EE stops
+resending when `struct[0]` (byte at the channel struct `[sp+0x190]`) becomes nonzero. That byte is
+the ACK the IOP must write back. The resend also requires `(struct[0x40]&2)` and payload value 6.
+After each send it sets `[struct+0x44]=1`.
+
+**The recomp's IOP->EE return path WORKS in general:** the sid-0x1010 RPC reads (fno 0x10000) return
+their results to the EE (70 completed). So EE<-IOP delivery is not the gap.
+
+**Therefore the gap is:** the IOP receives & assembles every resent 6-byte packet but never produces
+the custom ACK that sets the EE's `struct[0]`. RPC dispatch (0x62c80, two-level table) handles exactly
+the fnos the EE sent (0x0 init, 0x10010, 0x10016, 0x10000 read x70, 0x10001) and NO open (fno 0x10002-7
+-> 0x64ab8) ever runs, so the stream list head `[0x66940]` stays NULL and thread 7 is never enqueued.
+
+**Next (precise):** find the handler the assembled cmd-6 packet (`[s0+0x108]`) is dispatched to and why
+it emits no ACK DMA back to the EE `struct[0]`. Candidates: (a) a `sceSifAddCmdHandler`-style
+registration missing/mismatched (an IRX init that didn't run) so the assembled command finds no handler;
+(b) the handler is game code waiting on the stream-open that the EE won't send until the ACK arrives
+(apparent deadlock — if so, the open must be driven another way). Decisive experiment: trace the
+dispatch target after 0x13ec8/0x18324 and whether any IOP->EE SIF DMA is issued while cmd-6 is pending.
 
 
 ## 10. Milestones
