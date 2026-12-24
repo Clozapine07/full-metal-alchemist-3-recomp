@@ -1757,6 +1757,42 @@ Next: instrument the IOP->EE direction to confirm the IOP never processes/acks t
 spin). If the IOP module owning that mailbox isn't running/polling, that is the gap to fix.
 
 
+### 9.51 IOP IS FULLY IDLE during the stall — EE mailbox DMA wakes no IOP thread
+
+Second runtime instrument: added IopKernel::debugDumpThreads + an env-gated (PS2X_IOP_THREADS)
+periodic dump in iop_emulator.cpp runCycles. Confirmed the IOP has a real free-running
+scheduler (runCycles services DMA/vblank/timers and runs ready threads, driven from
+EeScheduler::accountCycles) — so background IOP threads DO get time. But during the §9.50
+resend spin the IOP is completely idle: dump shows cur=-1 (no thread running), all 21 threads
+blocked or dormant and NEVER changing:
+
+* id=1 EventFlag @0x103c4 waitBits=0x4155 (main dispatcher, prio 16)
+* id=2,3 Sleep @0x1aa1c/0x1aae0; id=6 Sleep @0x62fa4; id=4 Sleep @0x4542c
+* id=5 Semaphore waitId=4 @0x62bac; id=7 Semaphore waitId=8 @0x631e0
+* id=8,9,10,16,17 EventFlag @0x13194 (waitId 4/5/6, bits 0x1001/0x1004/0x1100) — SIF
+  command/RPC handler threads waiting for an incoming-SIF event
+* id=11,12,13 Dormant @0x15c14/0x15d50/0x15e88 (created, never started/exited)
+
+Meaning: the EE's mailbox command (FUN_00118840, raw attr=0 SIF DMA to IOP 0x1b220/0x1b240)
+writes IOP memory but delivers NO IOP-side notification — no SIF0 DMA interrupt, no event-flag
+signal — so none of the parked handler threads (esp. the @0x13194 SIF handlers) ever wakes to
+process it. The IOP stays asleep, never writes back the entry state the EE polls, and the EE
+resends forever. The runtime handles EE->IOP SIFCMD (attr=0x40) by synthesizing responses on
+the EE side and bypasses the IOP's own handler threads; for this game's raw-DMA mailbox there is
+no equivalent IOP wake, which is the gap. (stdout also shows the runtime's "STREAM: Initialized
+successfully 48000Hz" HLE audio path came up — separate from this.)
+
+Diagnostics left in the ps2recomp working tree (env-gated, to fold into
+0001-runtime-diagnostics.patch when the fix lands): PS2X_STREAM_RPC_TRACE (SIF.cpp RPC_CALL
+send/reply dump) and PS2X_IOP_THREADS (IopKernel::debugDumpThreads + runCycles throttled call).
+
+Fix direction (next): raise the IOP SIF0-DMA interrupt (or signal the specific event flag the
+@0x13194 handler waits on) when the EE SIF-DMAs to the IOP, so the IOP handler thread wakes and
+runs the game's mailbox processor. Needs: identify which IOP module/thread owns 0x1b220 and what
+IRQ/event-flag its handler waits on (RE the IOP code at 0x13194 / 0x15cxx), then deliver it from
+the EE->IOP DMA path in the runtime.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
