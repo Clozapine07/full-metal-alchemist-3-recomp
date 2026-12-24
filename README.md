@@ -82,6 +82,17 @@ capped). A branch watch records an attempted transfer, not necessarily execution
 scheduler-direct entries can bypass it. These distinctions matter when ruling
 out a path.
 
+### Reported intro milestone (pending reproduction)
+
+The project owner reports a visibly rendered intro of approximately 5.5 seconds,
+followed by a stall before the next scene/title transition. This is encouraging
+and may represent a substantial milestone beyond initialization. It has not yet
+been reconciled with the latest logged graphics-path counters or independently
+reproduced from a matching build. A display-list address and upload count alone
+are not proof of visible rendering. Confirm with a direct visual observation or
+frame capture and matching run metadata; then update the boot-stage estimate.
+The title screen remains unreached.
+
 ### Compiler and runtime correctness (pending integration)
 
 | Proposed change | Verification | Integration status |
