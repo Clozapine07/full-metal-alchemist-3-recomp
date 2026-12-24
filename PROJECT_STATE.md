@@ -1638,6 +1638,47 @@ but its done-flag is never written, then fix the corresponding runtime path (SIF
 completion), env-gated in tools/patches/ if it is a runtime deviation.
 
 
+### 9.48 Trigger refined — real stall is intro state 0x1644c0 waiting on stream-channel bit 0x2000
+
+Longer live runs (26–28s MEM_WATCH) correct §9.47's stuck-state (0x1646d0 was a
+transient the short runs caught). The intro task's handler (`node 0x488F00 +8`)
+actually PROGRESSES through a chain of load states, then stalls terminally:
+
+* Handler over time: `0x1646D0` (ticks 30–660) → `0x1645D0` (690–780) →
+  **`0x1644C0` (810–1620+, stuck ~15s, no further change)**. Transition primitive is
+  `FUN_00161240` = `[curTask+8] = a0` (set handler). `FUN_001645D0` kicks a transfer
+  (`0x146a60/0x1469d0/0x145e70`) then hands off to `0x1644C0`.
+* **Stuck state `FUN_001644C0`** reads `FUN_00154E10(0)` = stream channel 0's status
+  word `[0x36C640 + 0x50]` (= `[0x36C690]`; 0x36C640 is the stream-channel array,
+  stride 0xE0, serviced each frame by the pump `FUN_00154F10`). It advances to the next
+  state `0x164220` only when **bit `0x2000`** of that word is set; otherwise it calls
+  `0x1334b0(0,0xc81,0x164260)` and stays.
+* **Live at the stall (tick 1530–1620, handler=0x1644C0):** channel-0 head
+  `[0x36C640]=0xffff7300` (populated/live), `[+0x20]=0x20001`, but status
+  **`[0x36C690] (+0x50) = 0`** — bit `0x2000` never appears.
+
+**Why the bit never sets — the CDVD stream halts.** CDVD reads run fine and advance
+(`lbn` +18/read, into the 0x340E80/0x349E80 double-buffer) up to **read #64, lbn 2195**,
+then stop; the game then only re-issues `fno=1`/`fno=14` N-commands (69 each) and a
+repeating game-side IOP RPC `sid=0x1010` (recv 16B to 0x36B5C0, handled=1) that never
+changes. So the IOP stream module never produces the completion event, the EE status
+word never gets bit `0x2000`, and `0x1644C0` waits forever. (The `0x2000` immediates in
+the stream module are buffer-size clamps / `malloc(0x2000)`, not the status bit — the bit
+comes from the IOP reply path.)
+
+This is a producer/consumer stall at the stream boundary, consistent with §9.42's
+never-signalled command/event semas (3/32/53/69) posted by vtable-dispatched EE code that
+never runs: the EE stream-advance/consume step appears not to run, so the IOP stream
+stops at lbn 2195 and the `0x2000` event never fires.
+
+**Fix target (next):** find who writes stream channel `[+0x50]` and what gates bit
+`0x2000` (likely the `sid=0x1010` IOP reply copied into the channel), and why the stream
+stops at lbn 2195 — i.e. whether the EE never consumes/acks the double-buffer (deadlock)
+or the IOP module is waiting on a command the broken EE path never sends. HW capture
+(watch `[0x36C690]` + the stream reads across the intro→FMV point) would show the setter
+directly.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
