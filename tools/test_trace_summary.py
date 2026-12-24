@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from trace_summary import compare, parse_metrics, summarize
+from trace_summary import compare, parse_metrics, summarize, evaluate_expectations
 
 
 class TraceSummaryTests(unittest.TestCase):
@@ -24,6 +24,15 @@ class TraceSummaryTests(unittest.TestCase):
         for entries in (['missing'], ['x=a', 'x=b'], ['=a']):
             with self.assertRaises(ValueError):
                 parse_metrics(entries)
+
+    def test_expectations(self):
+        data = {'metrics': {'frames': {'count': 3, 'max': 127, 'min': None}}}
+        checks = evaluate_expectations(data, ['frames.count>=3', 'frames.max>127', 'frames.min!=5'])
+        self.assertEqual([c['passed'] for c in checks], [True, False, False])
+        with self.assertRaises(ValueError):
+            evaluate_expectations(data, ['absent.count==0'])
+        with self.assertRaises(ValueError):
+            evaluate_expectations(data, ['frames.unknown==0'])
 
     def test_empty_log(self):
         with tempfile.TemporaryDirectory() as folder:
