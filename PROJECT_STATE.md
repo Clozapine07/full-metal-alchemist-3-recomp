@@ -1593,6 +1593,51 @@ corrected the model and narrowed the gate:
    advance condition, then check why the recomp's never becomes true.
 
 
+### 9.47 TRIGGER FOUND — intro gate is a resource-load completion flag that never gets set
+
+Traced the intro-exit trigger end to end (static + live MEM_WATCH on the stalled recomp)
+and pinned a single, verified root cause. This supersedes the §9.44–9.46 mode-table focus:
+the `0x360960` mode system was a secondary render updater; the real gate is the task-system
+resource loader.
+
+**The chain (all addresses in the EE ELF `game/SLPM_660.73`):**
+1. EE entry `0x100008` calls the top-level game loop `FUN_0012caf0` (`0x1001b8`); each frame it
+   runs the task scheduler `FUN_001612c0` (tasks: linked list, head `0x32B6D0`, next `+4`,
+   state byte `+0x2f`, current handler `+8`).
+2. The single live task (node `0x488F00`, state 1) runs handler `FUN_001646D0`. Each frame
+   it calls `0x163740`→`FUN_00161090(0x10)` and **advances to the next scene
+   `FUN_00164670` only when that returns 0** — i.e. when every type-`0x10` child-task has
+   finished. `FUN_00164670` is the payoff chain (`0x172070,0x163070,0x162f10,0x151530,
+   0x1b9a00,0x2524f0` → state `0x164640`): the FMV / next stage.
+3. `FUN_00161090(0x10)` walks the task's child list (head `task+0x14`) and counts children
+   whose object type (`[+0xc]+0x12`) is `0x10` and whose active flag (`+0x12`) is 0. The
+   intro entry `0x1647E0` spawned these children (`0x163920` ids 1/2/0xf, `0x163750`).
+4. One child (node `0x488FFC`, obj `0x488FE0`, type `0x10`) is parked in `FUN_00163620`,
+   driving its load via `FUN_0015ACC0`. That function finds the resource in the loader list
+   `0x32B648`, and reports ready only when the node's **transfer-complete flag `[+0x18]`**
+   (read via `FUN_001310F0` = `lw [a0]`) is nonzero.
+
+**Live-verified stall (MEM_WATCH, stable):** loader node `0x1A88398` — id (`+0xe`) = **2**,
+status (`+0xc`) = **1 (transferring)**, transfer-flag (`+0x18`) = **0 (never set)**. So id-2's
+transfer never signals completion → child never advances → `FUN_00161090(0x10)` never hits 0
+→ `FUN_001646D0` never reaches `FUN_00164670` → the FMV/next stage never starts. Matches HW
+(§9.45): on hardware the whole intro mode region is torn down during the FMV.
+
+**Who sets `[+0x18]`:** no EE game code writes it. The loader pump `FUN_0015AFC0` (a per-frame
+call in the main loop) drives transfers through primitives in `0x12F000–0x132E00` and creates
+a worker thread (`FUN_00131100` → CreateThread entry `0x131470`, "thread 6", which `WaitSema`s
+on `[0x32B4C8]`). `[+0x18]` is set by that transfer/DMA path on completion. In the recomp the
+completion never arrives — the same missing-signal class as §9.42 (stuck IOP semas, stream
+reads halting after ~8 CDVD reads). The recomp's stall PCs (`0x1311c0/0x1313a8/0x1313f0`) sit
+in `FUN_00131180`, a tight per-frame buffer-copy loop (busy work), not a hardware poll.
+
+**Fix target:** make id-2's resource transfer complete so `[node+0x18]` is set — i.e. deliver
+the transfer/DMA completion the worker path expects. Next: determine whether thread 6 is
+blocked at `WaitSema([0x32B4C8])` (completion/signal never delivered) or the transfer kicks
+but its done-flag is never written, then fix the corresponding runtime path (SIF/DMA/CDVD
+completion), env-gated in tools/patches/ if it is a runtime deviation.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
