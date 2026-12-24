@@ -2056,6 +2056,47 @@ PS2X_BRANCH_WATCH the [ch+0x48] event-poster and FUN_0015AFC0; or read the chann
 (0x36C640) at steady state.
 
 
+### 9.58 ROOT unified: stream-scene task never dispatched -> g634=0 AND data node unset
+
+Live channel-0 dump (PS2X_STREAM_WATCH) + static climb + a forcing experiment collapse §9.42
+("scene never starts / g634 never set") and §9.48 ("stream event bit 0x2000 never posts") into
+ONE root.
+
+**Live steady state (channel 0 @ 0x36C640):** `e48=0 e4c=0 e50=0` (event masks empty -> waiter
+0x1644c0 never advances), `d4=0` (no data node attached), `c0=0xffffffff` (= FUN_00157330 reset
+value), `g634=0 g638=1`, gif=0 every frame.
+
+**Static causal chain (all confirmed):**
+- Waiter `FUN_001644C0`: advance iff bit 0x2000 of status `[ch+0x50]`.
+- Status `[ch+0x50] = [ch+0x48] & ~[ch+0x4c]` (writer 0x156ecc in per-frame pump FUN_00154F90).
+- Events posted into `[ch+0x48]` only by pump part1 `FUN_00157330`, which processes ONLY when
+  `(g634 & g638) != 0` AND `[ch+0xd4]` (data node) != 0; otherwise it resets the channel (sets
+  c0=-1, clears d4). With g634=0 it always resets.
+- `g634` (0x32B634) set=1 only by leaf `FUN_001576D0`; its sole boot-path caller is `FUN_001505F0`
+  (0x1508c4), which does `g634 = ([s0+0x21] != 0)`. `FUN_001505F0`'s only caller is `FUN_00271C10`
+  (0x271c78). `FUN_00271C10` has NO direct jal callers and is NOT constructed as an immediate
+  anywhere except self (0x271d18) -> it is **invoked indirectly (task/vtable dispatch) and is never
+  reached** (confirmed: PS2X_FIRSTSEEN shows 0x1505f0/0x271c10/0x1576d0 never run; frontier stops
+  ~0x157048). This is §9.42's "vtable-dispatched scene code that never starts", now pinned to the
+  exact stream-scene handler.
+
+**Forcing experiment (PS2X_FORCE_G634, writes 1 to 0x32B634/0x32B638 each tick):** g634 goes 1 but
+boot does NOT advance -- `ch0_d4` stays 0, so FUN_00157330 still resets, `ch0_e48` stays 0, gif=0.
+=> g634 is necessary but NOT sufficient; the data-node attachment `[ch+0xd4]` is an independent,
+also-missing effect of the same un-dispatched stream-scene task. Rules out any "just set g634" fix.
+
+**Also settled this session:** IOP never sends to EE and EE registers no SIFCMD handler
+(PS2X_SIFCMD_WATCH) -> §9.49 hypothesis (b) (EE-hosted RPC server) retired. CDVD producer is
+HEALTHY: continuous ping-pong reads (sid 0x80000595 fno=1, lbn advancing, 18 sectors ->
+0x340e80/0x349e80); no RPC reply carries 0x2000 (bit is EE-posted, not reply-delivered).
+
+**Fix frontier (next):** find how the stream-scene task (initial 0x27xxxx handler, transitions to
+FUN_00271C10) is created/dispatched -- enumerate FUN_00161240 (set-handler) callers with 0x27xxxx
+a0, and which task-create installs it -- and why the recomp never schedules it. New diagnostics
+(env-gated, runtime source): PS2X_SIFCMD_WATCH, PS2X_FORCE_G634, stream:watch extended with
+e48/e4c/e50.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
