@@ -1343,6 +1343,60 @@ remains unproven (no drawn frame) and is a parallel front.
 
 
 
+### 9.41 PCSX2 reference run: NOT a deadlock — a prio-0 thread fails to create (FIXED)
+
+Stood up a PCSX2 v2.9.263 reference (user supplied the ISO + a PS2 BIOS, both in
+the project folder) to break the static dead-end in 9.40. Portable build in
+`../pcsx2-ref`, BIOS in its `bios/`, PINE on slot 28011.
+
+* **Real HW fully boots and renders.** PCSX2 plays the whole opening — animated
+  title logo, FMV cutscenes, real-time 3D scenes, subtitled narration — at 60 VPS.
+  Target confirmed; the recomp's black screen is recomp-specific, not a bad dump.
+* **`g634` IS set on real HW.** Debugger memory read at `0x32b634` = `01 00 00 00`
+  (g638=0). The stream gate the recomp never writes is enabled on the console, so
+  the 9.40 chain (gate off -> stream parser no-ops -> no scene) is the right lever.
+* **Real-HW EE thread table** (paused mid-intro): idle thread (prio 128, RUN) plus
+  10 game threads, all cycling through SEMAPHORE waits (normal inter-frame idle).
+  Entries/prios: 0x100008/50 (main), 0x109CE0/0, 0x127620/5, 0x132760/20,
+  0x12FD70/40, 0x131470/46, 0x1323B0/42, 0x154010/43, 0x1522A0/41, 0x14FA10/49.
+
+* **The recomp is NOT deadlocked.** `PS2X_SEMA_TRACE`: sema 28 (main frame-sync,
+  created @0x1274b0) is `SignalSema`'d 273x from worker `FUN_00127620`@0x1276d8 and
+  thread 1 (main, sp=0x1fbffd0) wakes 262x. The main loop cycles every frame
+  (1687 SignalSema / 1282 WaitSema over 25 s). The earlier "parks in WaitSema =
+  deadlock" reading (9.39/9.40) was just catching a normal transient frame-wait.
+* **But nothing ever draws.** Across the whole run `gif=0`, `gsw=0`,
+  `displayFbp=0`, state completely static -> the logic runs but never reaches a
+  scene that submits GIF primitives. Consistent with g634 staying 0.
+
+* **ROOT CAUSE — a prio-0 thread fails to create (FIXED).** Comparing recomp
+  `[CreateThread]` to the real-HW table: all 10 entries/prios match EXCEPT the
+  recomp returns `id=-403` (`KE_ILLEGAL_PRIORITY`) for `entry=0x109ce0 prio=0`, so
+  it runs 9 threads, not 10 (`activeThreads=9`). `0x109ce0` is a prio-0 command
+  DISPATCHER: `WaitSema`(sema 3) then walk a command ring buffer. Dead -> no
+  commands dispatched -> scene never advances. `EeScheduler::createThread` and
+  `changePriority` rejected `priority < 1`, but PS2 priorities are `0..127`
+  (ps2sdk `MAX_PRIORITY 128`; the exec/main thread and the recomp's own dispatcher
+  already use prio 0; PCSX2 shows the prio-0 thread running). **Fix: allow prio 0**
+  (`< 1` -> `< 0` at `EeScheduler.cpp:473` and `:752`). Carried as
+  `tools/patches/0002-ee-thread-priority0.patch`.
+* **Verified after fix.** Prio-0 thread now creates (`id=2`), `activeThreads=10`,
+  and thread 2 runs and blocks on sema 3 at its command-wait (`0x109d28`) — the
+  fix took effect. Still black (`gif=0`) because of the next layer.
+
+* **NEXT BLOCKER.** Semas **3, 32, 53, 69** are `WaitSema`'d but NEVER
+  `SignalSema`'d the whole run. Sema 3 (counting, max 255, created @0x109de8;
+  handle at `0x32c100`) is the dispatcher's command queue — nobody posts to it, so
+  scene transitions never fire and g634 stays 0. On real HW these are almost
+  certainly signalled by **interrupt handlers via `iSignalSema`** (gate `0x109010`,
+  syscall `-0x43`, the interrupt-context variant). Syscall gates confirmed by
+  spacing: 0x108fe0 CreateSema(0x40), 0x108ff0 DeleteSema, 0x109000 SignalSema,
+  0x109010 iSignalSema(-0x43), 0x109020 WaitSema(0x44), 0x109030 PollSema,
+  0x109050 ReferSemaStatus. Next: find the producer of sema 3 and wire the missing
+  interrupt/event delivery so `iSignalSema` reaches these event semas.
+
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
@@ -1353,7 +1407,7 @@ remains unproven (no drawn frame) and is a parallel front.
 | 3 | Host build of generated game target | 100% | **PASS** - `ps2EntryRunner.exe` |
 | 4a | EE boot: CRT init, heap, SIF init (INIT_CMD/SET_SREG/CHANGE_SADDR) | 100% | **PASS** |
 | 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 95% | EE packet protocol routed to ps2xIOP; LOADFILE/IOP-heap/CDVDFSV HLE routes; real IRX servers dispatch |
-| 4c | VBlank IRQ + multi-thread scheduling | 95% | 9 guest threads live; stream consumer drains 0x336700 |
+| 4c | VBlank IRQ + multi-thread scheduling | 97% | 10 guest threads live (prio-0 dispatcher 0x109ce0 now creates, patch 0002); stream consumer drains 0x336700 |
 | 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD) | 85% | all nine disc IRX load/start; real RPC servers registered; PADMAN completes the DS2 detect/config handshake |
 | 4e | Display / GS init | 65% | GsPutIMR, GsSetCrt, GIF DMA active; frame uploads; no drawn frame |
 | 5 | Disc / file I/O, audio, title/menu, gameplay | 10% | CDVD HLE search/read serving boot files; MUSDVD stream active; title not reached |
@@ -1362,15 +1416,21 @@ remains unproven (no drawn frame) and is a parallel front.
 
 ## 11. Active blocker
 
-The EE boots and runs the opening sequencer, but the post-intro scene transition
-never fires. The stream-start gate `0x32b634` is never written (9.39); its
-enabler `FUN_001576D0` and the three actor methods that call it (`FUN_001505F0` /
-`FUN_00262770` / `FUN_002750F0`) never dispatch (9.35); and the main thread parks
-in `WaitSema` at `0x1275a4` with a black screen. Next: find what spawns/dispatches
-the stream-start actor after the sequencer ends -- the object/scene-setup path
-that should run when `seq`@0x32b4ec clears and `*0x32b57c` goes null -- and why
-that hand-off is skipped. The update-gate pointer `0x32b57c` going null at
-~tick 1110 without a replacement is the prime suspect.
+PCSX2 reference (9.41) corrected the picture: the recomp is **not** deadlocked --
+its main loop cycles every frame (sema 28 signalled 273x). The real console boots
+and renders the whole opening and has `g634`=1; the recomp runs the logic but
+never advances to a drawing scene (`gif=0` always), because a prio-0 command
+dispatcher thread (`0x109ce0`) was being rejected at create time
+(`KE_ILLEGAL_PRIORITY`). That is **fixed** (patch 0002, verified: 10 threads, the
+dispatcher now runs).
+
+The remaining blocker: semas **3, 32, 53, 69** are waited on but never signalled.
+Sema 3 (dispatcher command queue, handle @`0x32c100`) gets no posts, so scene
+transitions never fire and `g634` stays 0. These are almost certainly signalled on
+real HW by **interrupt handlers via `iSignalSema`** (gate `0x109010`, syscall
+`-0x43`) that the runtime does not deliver. Next: identify the producer of sema 3
+and wire the missing interrupt/event -> `iSignalSema` path.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

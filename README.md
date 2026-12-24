@@ -161,19 +161,25 @@ body extends past it and that failure disappears.
 | Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
 | Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
 
-**Current wall:** The recompiled EE boots cleanly when run with
-`PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1`: it creates its eight semaphores
-and nine guest threads and runs the opening **sequencer** for ~16 s (`seq`
-@`0x32b4ec` = 1, update-gate `*0x32b57c` = `0x360960`, display-list head
-`*0x32b6d0` = `0x488F00`). The sequencer then finishes inside the SIF-DMA stream
-loader `FUN_00154010` (`seq`→ 0, `*0x32b57c`→ null at ~tick 1110), after
-which the main thread parks in `WaitSema` at `0x1275a4` and the screen stays
-black — no title, confirmed on-screen in the Runtime Debugger (thread 1:
-WAIT/SEMA). The scene never advances because the stream-start gate `0x32b634` is
-**never written**: the enabler `FUN_001576D0` and its three actor-method callers
-(`FUN_001505F0` / `FUN_00262770` / `FUN_002750F0`) never run. Pinning why the
-post-intro scene transition that should spawn that stream actor never fires is
-the active blocker.
+**Current wall:** A PCSX2 reference run (user-supplied ISO + PS2 BIOS) settled two
+questions. (1) The real console boots and renders the entire opening — animated
+title logo, FMV, real-time 3D, subtitled narration — so the black screen is
+recomp-specific and `g634` (`0x32b634`) genuinely = 1 on hardware. (2) The recomp
+is **not** deadlocked: its main loop cycles every frame (frame-sync sema signalled
+273x over 25 s). The logic runs but never advances to a drawing scene (`gif=0`
+throughout) because a **priority-0 command-dispatcher thread** (`0x109ce0`) was
+being rejected at create time with `KE_ILLEGAL_PRIORITY` — the scheduler only
+allowed priorities `1..127`, but PS2 allows `0..127` (ps2sdk `MAX_PRIORITY 128`;
+the exec/main thread uses prio 0). Allowing prio 0 (patch `0002`) is **verified**:
+the recomp now runs all 10 guest threads and the dispatcher executes.
+
+The remaining blocker: semaphores **3, 32, 53, 69** are waited on but never
+signalled. Sema 3 is the dispatcher's command queue (handle `0x32c100`); with no
+posts, scene transitions never fire and `g634` stays 0. On hardware these are
+almost certainly signalled by interrupt handlers via `iSignalSema` (the
+interrupt-context syscall `-0x43`) that the runtime does not yet deliver. Pinning
+the producer of sema 3 and wiring that missing interrupt/event path is the active
+blocker.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
@@ -187,6 +193,10 @@ the active blocker.
 - SIO2 `CTRL` reset bits (2/3) are edge-triggered: sio2man leaves them set and
   ORs in `START`, so a level-triggered reset dropped every reply queued by the
   pad/memory-card state machines before the transfer started.
+- EE thread priority `0` is accepted by `CreateThread`/`ChangeThreadPriority`
+  (`EeScheduler` allowed only `1..127`; PS2 allows `0..127`), so the game's
+  priority-0 command dispatcher thread (`0x109ce0`) now creates and runs
+  (`tools/patches/0002-ee-thread-priority0.patch`).
 
 **Tooling / process notes:**
 - The recompiled EE must be run with `PS2X_IRQ_THREAD_STACK=1` (the thread-stack
