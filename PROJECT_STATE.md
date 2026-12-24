@@ -2471,6 +2471,51 @@ based on the wrong syscall mapping and has been reverted. Setting
 determine the correct boot-status value from the IOP side), and fix the
 `PS2X_SIF_REG4` override so it applies.
 
+### 9.62 SIF boot gate: the wait tests BOOTEND (0x40000), not bit 0x4
+
+**Symptom:** thread 1 looped forever at `0x12CB38` calling `0x111260`, which
+never returned 1, so `0x12CAF0` never returned and only one thread was ever
+created.
+
+**Root cause, confirmed against ps2sdk** (`ee/kernel/include/sifdma.h`):
+
+```
+enum _sif_regs { SIF_REG_MAINADDR = 1, SIF_REG_SUBADDR, SIF_REG_MSFLAG, SIF_REG_SMFLAG, ... };
+#define SIF_STAT_SIFINIT 0x10000
+#define SIF_STAT_CMDINIT 0x20000
+#define SIF_STAT_BOOTEND 0x40000
+```
+
+So register 4 is `SIF_REG_SMFLAG`, not a "boot status" register, and the three
+`0x10000/0x20000/0x40000` values are status bits. The guest's wait at `0x111260`
+does `lui v1,0x0004` = **`0x40000`** (`SIF_STAT_BOOTEND`), not `0x4`. The runtime
+seeded register 4 with only `0x20000` (`CMDINIT`), so `BOOTEND` was never set and
+the loop could never exit. An earlier note in this file claiming the mask was
+`0x4` was a misread of `lui 0x0004` and is corrected here.
+
+**Fix:** `kSifBootReadyMask` is now `SIFINIT | CMDINIT | BOOTEND`
+(`Stubs/SIF.cpp`), and the existing `PS2X_SIF_BOOT_READY` path ORs `0x40000` into
+guest writes of register 4 (the guest itself writes `0x20000` at `0x1111f8`,
+overwriting any seed).
+
+**Verified with both gates open** (`PS2X_SIF_BOOT_READY=1 PS2X_SIF_FORCE_FLAG=1`):
+
+| Metric | Before | After |
+|---|---|---|
+| `CreateThread` count | 1 | **9** |
+| `activeThreads` | 2 | **10** |
+| `PS2X_FIRSTSEEN` functions | 69 | **550** |
+| `dma` / `vif` counters | 0 / 0 | **1 / 5** |
+| thread exits | 0 | 0 |
+
+Thread 1 now parks at `pc=0x1275a4` (`WaitSema`), which is exactly the §9.58
+frontier: the stream-scene task `FUN_00271C10` is still never dispatched, so the
+intro FMV does not start.
+
+**Also fixed:** `PS2X_BRANCH_WATCH` used one shared hit counter, so logging
+stopped after 256 hits across all targets and later targets looked unreached.
+Counters are now per-target with `PS2X_BRANCH_WATCH_MAX` (default 256).
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
