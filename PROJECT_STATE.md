@@ -2516,6 +2516,60 @@ intro FMV does not start.
 stopped after 256 hits across all targets and later targets looked unreached.
 Counters are now per-target with `PS2X_BRANCH_WATCH_MAX` (default 256).
 
+### 9.63 Differential session: PCSX2 oracle limits, soak pass, and a queue artifact
+
+**Step 1 — ps2-native-recomp (time-boxed).** Cloned `exoteric33/ps2-native-recomp`
+to `C:/Users/lucky/Downloads/ps2-native-recomp`. It is a GUI app whose headless
+path is `scripts/port.sh <name> <iso> --native-only --no-explore`. It needs an
+llvm-mingw toolchain that was not present, so the toolchain was installed with
+winget (`MartinStorsjo.LLVM-MinGW.UCRT`, `Kitware.CMake`, `Ninja-build.Ninja`,
+exit 0). No build was run inside the time box, so **no divergence claim is made
+about it**. It remains an untested comparison path.
+
+**Step 2 — PCSX2 oracle: what works and what does not.**
+
+- The ISO is valid: PVD at sector 16 reads `CD001` + `PLAYSTATION`.
+- `-batch` **cannot** boot the ISO in this build: it exits 0 immediately after
+  `Applying settings...` with no `ELF Loading` line, for both the original path
+  and a space-free hardlink at `C:/Temp/fma3.iso`. `-batch -bios` does run, so
+  batch mode itself works; only the ISO boot path fails.
+- GUI mode boots correctly: `ELF Loading: cdrom0:\SLPM_660.73;1,
+  Game CRC = 54EAD1B8, EntryPoint = 0x00100008`, then `UpdateVSyncRate: Mode
+  Changed to NTSC` and repeated `Pad: DS2 Config Finished ... AL: On - AB: Locked
+  - VS: Normal`. The entry point matches this recomp's `0x100008`.
+- **PINE is unavailable.** `EnablePINE = true` and `PINESlot = 28011` are set in
+  `inis/PCSX2.ini`, but no `pcsx2.sock` named pipe is ever created, including
+  while the game is running (enumerated all 607 host pipes). `tools/pine_client.py`
+  was written for this and reports `cannot open PINE pipe`. So scripted reads of
+  `0x32B6D0`, `0x32b634`, `0x36c640` and the SIF registers are **not possible**
+  in this build, and no PCSX2 memory values are claimed in this section.
+- Debugger BP quirk: a second launch while an instance is running raises a modal
+  `Startup Error` dialog that blocks the VM, so a stale dialog can look like a
+  boot failure. Stop the specific PID before relaunching.
+
+**Step 4 — regression and soak: PASS.** 120 s run with both gates open
+(`PS2X_SIF_BOOT_READY=1 PS2X_SIF_FORCE_FLAG=1`):
+
+| Check | Result |
+|---|---|
+| ticks reached | 6960 (no hang) |
+| `CreateThread` | 9 |
+| `activeThreads` | 10 |
+| thread exits | 0 |
+| `dma` / `vif` / `gif` | 1 / 5 / 0 |
+| `sp` | `0x1fbffd0` stable, no RA clobber |
+| final pc | `0x1275a4` (sema-28 frame loop) |
+
+No regression against the §9.62 baseline.
+
+**Step 3 — finding, not a stub.** `sceSifSendCmd` (`Stubs/SIF.cpp:27`) copies the
+payload into IOP memory and returns 1, but never enqueues anything into the
+guest-visible command queue at `0x32C980`. Therefore `queueFirstWord=0x0` in the
+`PS2X_SIF_WATCH` line is a **diagnostic artifact of the runtime**, not evidence
+that the game never sends SIF commands. No fix was applied for this, because the
+guest polls that queue for *incoming* IOP commands and the outgoing path is a
+separate concern; changing it without a PCSX2 reference would be speculative.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
@@ -2524,3 +2578,36 @@ Counters are now per-target with `PS2X_BRANCH_WATCH_MAX` (default 256).
 - No speculative stubs. A stub is added only with the PC/RA that demanded it.
 - Retail and any fan-patched ELF are separate targets: a patch changes SHA-256,
   addresses and override sets. Re-baseline section 1 if the ELF changes.
+
+## 13. Roadmap to 100% with pass/fail criteria
+
+Each gate is pass/fail on observable evidence, and no gate may regress an
+earlier one. The §9.62 baseline (9 `CreateThread`, 10 threads, 0 exits, 9 IRX
+loaded, PADMAN DS2 config, VBlank IRQ, `dma=1`, `vif=5`) is the floor.
+
+| # | Gate | Pass criteria | Fail signal |
+|---|---|---|---|
+| 1 | Opening FMV starts | `PS2X_STREAM_PROBE` logs `0x271c10` (or `0x1505f0`/`0x1576d0`); `gif` counter > 0; IPU decodes frames | `pc` parked at `0x1275a4`, `gif=0`, no stream probe hit |
+| 2 | FMV renders | Non-black frames reach DISPFB; `dispfb1` changes from the boot value `0x1400` | `dispfb1` frozen at `0x1400` |
+| 3 | Attract / title | Title screen reached; `0x32b634` set; scene task list head `0x32B6D0` non-empty | task list head stays 0 |
+| 4 | Menus and 3D scenes | Menu navigation responds to pad input; 3D scene draws with VU1 microprograms | pad input ignored, no VU1 program run |
+| 5 | Audio / FMV sync | `LIBSD`/`MUSDVD` output non-silent; A/V drift bounded over a 60 s capture | silence, or unbounded drift |
+| 6 | Memory card / saves | `MCMAN`/`MCSERV` create, write and reload a save | save RPC never completes |
+| 7 | Stability soak | 10 min run: 0 thread exits, no `sp` drift, no RA clobber, no hang | any exit, drift or hang |
+| 8 | Packaging | `FMA3.exe` launches with no arguments, boots to gate 3, and passes gate 7 | requires CLI args, or regresses a gate |
+
+Gate 8 is deliberately last: packaging is blocked until gates 1-7 pass, per the
+standing instruction not to ship a one-off FMV hack.
+
+### Open blocker for gate 1
+
+The stream-scene task `FUN_00271C10` is still never dispatched. Two candidate
+causes remain, and they are distinguishable only with a PCSX2 reference that this
+build cannot provide over PINE:
+
+1. The EE never posts the SIF command that creates the task.
+2. The task is created but the vtable dispatch path is not reached.
+
+Next attempt should use a PCSX2 build with a working PINE pipe (or the debugger's
+breakpoint log) to read `0x32B6D0`, `0x32b634` and `0x36c640` across boot to FMV,
+then compare against the same addresses in this runtime via `PS2X_MEM_WATCH`.
