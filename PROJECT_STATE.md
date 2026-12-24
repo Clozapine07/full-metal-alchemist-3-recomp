@@ -2097,6 +2097,19 @@ a0, and which task-create installs it -- and why the recomp never schedules it. 
 e48/e4c/e50.
 
 
+**9.58 addendum — reached/not-reached boundary pinned.** In the intro task, states
+0x1644c0,0x164530,0x1645d0,0x164640,0x164670,0x1646d0,0x164710,0x164770,0x1647b0,0x1647e0,0x164810
+ARE reached (firstseen); every stream-SETUP sibling 0x164ac0+ (0x164ac0,0x164c50,0x164fa0,0x165220,
+0x1655d0,0x165770,0x165920,0x165c30 — the callers of channel API FUN_001576E0) is NOT reached. The
+node-attach FUN_001577D0 (writes [ch+0xd4] at 0x1578a4) is only called from never-reached 0x1a6190 /
+0x231b20. FUN_001645D0 is a sequential loader: `jal 0x163740(0x10)`; if busy it stays, else kicks a
+transfer (0x15abe0 a0=0x70001, 0x12c140) and advances handler->0x164530->0x1644c0. So the intro
+CONSUMES channel 0 (waits event 13) while the code that CONFIGURES channel 0 (g634=1 via
+FUN_001505F0<-FUN_00271C10, and node-attach) is in the un-dispatched stream-scene. Root = the
+scene/stream-producer task is never created/dispatched (the §9.42 "scene never starts" wall, now
+bounded to this exact coupling). Cracking it needs the indirect-dispatch/task-create captured at
+runtime or via the PCSX2 reference (real boot's task-creation order).
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
