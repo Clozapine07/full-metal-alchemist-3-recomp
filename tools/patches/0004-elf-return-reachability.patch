@@ -1,0 +1,15 @@
+diff --git a/ps2xRecomp/src/lib/elf_parser.cpp b/ps2xRecomp/src/lib/elf_parser.cpp
+index 3c22f2d..7f9a4b9 100644
+--- a/ps2xRecomp/src/lib/elf_parser.cpp
++++ b/ps2xRecomp/src/lib/elf_parser.cpp
+@@ -873,7 +873,8 @@ namespace
+                 }
+ 
+                 const uint32_t opcode = OPCODE(raw);
+-                if (opcode == OPCODE_SPECIAL && FUNCTION(raw) == SPECIAL_JR)
++                if (opcode == OPCODE_SPECIAL &&
++                    (FUNCTION(raw) == SPECIAL_JR || (FUNCTION(raw) == SPECIAL_JALR && RD(raw) == GPR_ZERO)))
+                 {
+                     if (RS(raw) == GPR_RA)
+                     {
+
