@@ -2303,6 +2303,29 @@ the §9.59 regression is now a *thread-creation* stall rather than a crash. The
 stream-scene root of §9.58 (`FUN_00271C10` never dispatched) is still unreached
 and remains the blocker for the intro FMV.
 
+**Where thread 1 now parks (measured, current build):**
+
+- `PS2X_CALL_FRAME_WATCH=0x12CAF0` → `enter=1 leave=0`: the module-load function
+  never returns.
+- `PS2X_CALL_FRAME_WATCH=0x1179E8` → `enter=1 leave=0`: it is stuck inside
+  `FUN_001179e8`, not in `0x12CAF0`'s later loops.
+- `PS2X_BRANCH_WATCH=0x111298,0x111260,0x10D058,0x10FE48` → all zero hits, and
+  `0x110D98` is never entered, so it never reaches the RPC-bind loops.
+- `PS2X_BRANCH_WATCH=0x111C68,0x10B440` → only 4–8 hits, so it is not spinning
+  there. It stops after `0x10b944` and parks in the `0x10b980` loop
+  (`jal 0x10b110; beq v0,zero,0x10b980`), where `0x10b110` is a getter returning
+  `[0x33CB80 + a0*4]` (`lui 0x0033; addiu -13440`). So thread 1 waits for
+  `[0x33CB80] != 0`.
+
+**Diagnostic bug found and fixed:** `PS2X_SIF_FORCE_FLAG` wrote `0x32CB80`, but
+the spin gate reads `0x33CB80` — off by `0x10000`. It now writes both. Note the
+block is nested inside `PS2X_SIF_WATCH`, so both env vars are required.
+
+**Result of forcing the gate:** `[sif:force] wrote flag0=1 at 0x32CB80 and
+0x33CB80` fires and thread 1 advances past `0x10b980`, but `thread exit` returns
+to 1 and `pc=0` again. So the spin is a genuine wait, and a *second* return-address
+loss remains after the gate opens. That is the next thing to chase.
+
 **New diagnostics added (env-gated, no generated TU edits):**
 
 - `PS2X_CALL_FRAME_WATCH=<hex target>` — `$sp`/`$ra` on both sides of one guest
