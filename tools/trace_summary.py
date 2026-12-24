@@ -6,6 +6,7 @@ Metrics count matching lines; an optional named `value` capture collects integer
 import argparse
 import codecs
 import json
+import operator
 import re
 from collections import Counter
 from pathlib import Path
@@ -78,25 +79,48 @@ def parse_metrics(items):
     return metrics
 
 
+EXPECTATION = re.compile(r'^(.+)\.(count|first_line|last_line|invalid_values|first|last|min|max)(>=|<=|==|!=|>|<)([+-]?\d+)$')
+OPS = {'>=': operator.ge, '<=': operator.le, '==': operator.eq,
+       '!=': operator.ne, '>': operator.gt, '<': operator.lt}
+
+
+def evaluate_expectations(data, rules):
+    results = []
+    for rule in rules:
+        match = EXPECTATION.fullmatch(rule)
+        if not match:
+            raise ValueError(f'Invalid expectation {rule!r}; expected metric.field>=integer')
+        name, field, op, limit = match.groups()
+        if name not in data['metrics']:
+            raise ValueError(f'Unknown metric in expectation: {name!r}')
+        actual = data['metrics'][name][field]
+        expected = int(limit)
+        passed = actual is not None and OPS[op](actual, expected)
+        results.append(dict(rule=rule, actual=actual, expected=expected, passed=passed))
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path, nargs='?')
     parser.add_argument('--metric', action='append', default=[], metavar='NAME=REGEX')
+    parser.add_argument('--expect', action='append', default=[], metavar='METRIC.FIELD>=N', help='Check candidate (or only log) and exit 1 on failure')
     parser.add_argument('--json', action='store_true', help='Machine-readable report')
     args = parser.parse_args()
     try:
         metrics = parse_metrics(args.metric)
         base = summarize(args.baseline, metrics)
         candidate = summarize(args.candidate, metrics) if args.candidate else None
+        checks = evaluate_expectations(candidate if candidate is not None else base, args.expect)
     except (OSError, ValueError, re.error) as exc:
         parser.error(str(exc))
-    report = {'baseline': base}
+    report = {'baseline': base, 'expectations': checks}
     if candidate is not None:
         report.update(candidate=candidate, tag_comparison=compare(base['tags'], candidate['tags']))
     if args.json:
         print(json.dumps(report, indent=2))
-        return
+        return 0 if all(check['passed'] for check in checks) else 1
     for data in (base, candidate):
         if data is None:
             continue
@@ -114,7 +138,12 @@ def main():
             print(f'  {name}: {count}')
 
 
+    for check in checks:
+        print('{}: {} (actual={})'.format('PASS' if check['passed'] else 'FAIL', check['rule'], check['actual']))
+    return 0 if all(check['passed'] for check in checks) else 1
+
+
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
 
 
