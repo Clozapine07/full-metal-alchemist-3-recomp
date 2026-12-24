@@ -71,3 +71,12 @@ imgui.ini
 *.suo
 Thumbs.db
 .DS_Store
+
+# Local MCP server config (machine-specific absolute paths; do not commit)
+.mcp.json
+
+# Staged GhidraMCP python server wheel (third-party binary; do not commit)
+tools/ghidra_mcp/
+
+# Timed-run console captures (scratch logs)
+*.console.txt

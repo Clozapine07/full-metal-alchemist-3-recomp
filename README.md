@@ -53,8 +53,9 @@ address: retail and any fan-patched ELF are separate targets.
 Rough overall: **about 40%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup; what is
 still missing is the real IOP side (module loading, disc I/O, sound) and the
-game's own job-queue/worker hand-off that currently parks the last worker on a
-sema (`0x12FBD0`).
+game's own post-intro scene hand-off: the opening sequencer runs, but the
+stream-start gate (`0x32b634`) is never set, so the main thread parks in
+`WaitSema` at `0x1275a4` and the screen stays black.
 
 ## What you get
 
@@ -160,10 +161,19 @@ body extends past it and that failure disappears.
 | Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading |
 | Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
 
-**Current wall:** PADMAN now runs the full DualShock 2 detect/config handshake
-(`43`, `45`, `46`, `47`, `4C`, `4D`, exit `43`) instead of polling forever in
-`DISCONN`, so pad input is live. What still parks the main thread is the
-CDVD/NCMD read path and the MUSDVD stream hand-off before the title screen.
+**Current wall:** The recompiled EE boots cleanly when run with
+`PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1`: it creates its eight semaphores
+and nine guest threads and runs the opening **sequencer** for ~16 s (`seq`
+@`0x32b4ec` = 1, update-gate `*0x32b57c` = `0x360960`, display-list head
+`*0x32b6d0` = `0x488F00`). The sequencer then finishes inside the SIF-DMA stream
+loader `FUN_00154010` (`seq`→ 0, `*0x32b57c`→ null at ~tick 1110), after
+which the main thread parks in `WaitSema` at `0x1275a4` and the screen stays
+black — no title, confirmed on-screen in the Runtime Debugger (thread 1:
+WAIT/SEMA). The scene never advances because the stream-start gate `0x32b634` is
+**never written**: the enabler `FUN_001576D0` and its three actor-method callers
+(`FUN_001505F0` / `FUN_00262770` / `FUN_002750F0`) never run. Pinning why the
+post-intro scene transition that should spawn that stream actor never fires is
+the active blocker.
 
 **Runtime fixes carried as local patches** (in `tools/patches/`):
 - invocation stacks run on the interrupted thread's `sp` (fixes nested SIF IRQ
@@ -177,6 +187,14 @@ CDVD/NCMD read path and the MUSDVD stream hand-off before the title screen.
 - SIO2 `CTRL` reset bits (2/3) are edge-triggered: sio2man leaves them set and
   ORs in `START`, so a level-triggered reset dropped every reply queued by the
   pad/memory-card state machines before the transfer started.
+
+**Tooling / process notes:**
+- The recompiled EE must be run with `PS2X_IRQ_THREAD_STACK=1` (the thread-stack
+  override); without it the main thread returns to `ra=0` during SIF init and
+  looks like a crash. Pair it with `PS2X_SIF_BOOT_READY=1` for every run.
+- Patches in `tools/patches/` are now UTF-8 and pass `git apply --check` against
+  a pristine checkout; earlier PowerShell-redirected copies were UTF-16LE and
+  were silently rejected by `git apply`.
 
 Earlier walls are recorded in [PROJECT_STATE.md](PROJECT_STATE.md) (§9).
 

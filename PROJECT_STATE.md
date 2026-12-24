@@ -1000,6 +1000,311 @@ Tooling: `tools/run_game.ps1` now defaults to `build\game_r5900`
 (`-StockMips` selects the rejected stock-MIPS tree). The previous default,
 `build\game`, made every plain run look like the pre-R5900 entry-jump failure.
 
+### 9.31 Loader/stream triage: reads run, then stop; MUSDVD parks on IOP sema 4
+
+With the pad path fixed, the guest is in its asset loader. Measured with
+`PS2X_CDVD_TRACE` (env-gated, `ps2xIOP/src/emulator/iop_emulator.cpp`) and
+`tools/lbn_lookup.py`:
+
+```
+[cdvd:read] #1 t=+0ms     ncmd=1 lbn=26   sectors=14 dst=0x1bca000
+[cdvd:read] #4 t=+300ms   ncmd=1 lbn=696  sectors=1
+[cdvd:read] #16 t=+655ms  ncmd=1 lbn=238  sectors=18 dst=0x349e80
+[cdvd:read] #64 t=+2133ms ncmd=1 lbn=2195 sectors=18 dst=0x340e80
+[cdvd:read] #79 t=+2415ms ncmd=1 lbn=859  sectors=9  dst=0x349e80   <- last read
+```
+
+* Reads are 18 sectors (36 KB) into two alternating EE buffers `0x340E80` /
+  `0x349E80`, ~26-34 ms apart, and they advance monotonically — the CDVD READ
+  HLE route works. `lbn_lookup.py` maps them to the boot files and `XA/XA.PAK`
+  (extent 297, 231,089 sectors).
+* After the file boundary at LBN 868 no further READ is issued for the rest of
+  a 120 s run (tick 7080), while the main thread keeps pacing at `0x1275A4`
+  (`FUN_00127588` -> `WaitSema(node+8)`, the vsync wait). **Correction**: the
+  `[frame:upload]` records that stop at idx 127 are a logging cap
+  (`ps2_runtime.cpp:508` logs unconditionally only while
+  `s_uploadDebugCount < 128`, then only on FBP/size change), so they say nothing
+  about whether frames keep being uploaded.
+* `PS2X_IOP_THREAD_DUMP` now reports the wait object per blocked IOP thread:
+
+```
+id=5 st=5 prio=38 pc=0x62bac wait=4     <- MUSDVD playback thread, semaphore 4
+id=7 st=5 prio=39 pc=0x631e0 wait=8     <- MUSDVD client bind thread
+id=8 st=6 prio=20 pc=0x13194 wait=4     <- PADMAN vblank workers (event flags)
+```
+
+Thread 5 sits in MUSDVD (base `0x62800`) on semaphore 4 and nothing signals it,
+which fits the guest waiting on the audio stream that never drains. Not yet
+proven, and no behaviour was changed for it: the next step is to find semaphore
+4's owner and signaller through the IOP kernel semaphore trace.
+
+Follow-up with `PS2X_IOP_SEMA_TRACE` (env-gated in `iop_kernel.cpp`) settles that
+thread 5 is **not** stuck: every iteration is `wait sema 4` (pc `0x66814`),
+`signal sema 6` + `signal sema 4` from interrupt context (pc `0x6680C`, tid `-1`,
+i.e. the libsd/SPU2 handler) then `poll 7`/`poll 6`, and the pattern repeats for
+the whole run. The audio DMA loop is pumping; semaphore 4 is a normal handoff,
+not a deadlock.
+
+Engine side, from the decompiled boot function `FUN_0012CAF0`:
+
+```c
+FUN_001179e8(0); FUN_0010b828(0); FUN_00117ec0(2);
+... load SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD via FUN_00110d98 ...
+FUN_00127418(); FUN_00127490(0x3346e0,1);
+do {
+    drain vsync (FUN_00127588(node,0)); wait frameBudget vsyncs;
+    frameCount = FUN_001275d8();
+    FUN_00160ef0(); FUN_00154f10();
+    if (frameCount changed) { FUN_0015afc0(); FUN_0015fde0(); FUN_0015a960(); }
+    FUN_001612c0(); FUN_00137bf0(); FUN_001370c0(...);
+} while (1);
+```
+
+So the guest is running its engine frame loop every vblank (which is why the
+tick log shows thread 1 parked at `0x1275A4`), and the CD reader simply stops
+queueing work after the bulk read `lbn=383 sectors=287 dst=0x588F00`
+(587,776 bytes) plus a sequential pass ending at LBN 868. No GIF packets follow,
+so the render side is being asked to draw an empty scene rather than failing to
+flush.
+
+Open question for the next pass: which of `FUN_00160EF0` / `FUN_00154F10` /
+`FUN_001612C0` decides there is nothing to draw, and what guest state gates it.
+
+### 9.32 Audio and GS are idle, not blocked
+
+Two env-gated probes, both inside `ps2xIOP` (`PS2X_SPU2_TRACE`):
+
+* `[spu2:mix]` prints per-flush RMS/peak of the mixed SPU2 output. In a 15 s run
+  there is exactly one audible burst (`flush=128 rms=2947 peak=8028`, the boot
+  chime) and silence for the remaining ~2,300 flushes.
+* `[spu2:adma]` prints each core's AutoDMA state and keyed-on voice count every
+  64 blocks:
+
+```
+[spu2:adma] core=0 block=64  active=0 admas=0 addr=0x0 remaining=0 voicesOn=0
+[spu2:adma] core=1 block=64  active=0 admas=0 addr=0x0 remaining=0 voicesOn=0
+... unchanged through block 4096 (end of run)
+```
+
+So the guest is **not** waiting on audio: after the boot chime it never enables
+AutoDMA and never keys a voice, even though it keeps pushing XA data at MUSDVD.
+The 473 MB `/XA/XA.PAK` pass is a data preload, not playback.
+
+On the draw side, `sceDmaSend*` is never called at all (the stub logs a capped
+`[sceDmaSend]` line and none appears). **Correction**: `gif=` in `[run:tick]`
+reads `m_memory.gifCopyCount()`, which is only incremented by the Path3
+copy/upload routes (`ps2_memory.cpp:2054/2083/2102/2354/2544/2627`);
+`submitGifPacket` itself (`ps2_memory.cpp:2312`) did not count anything, and
+Path1 (VU1 xgkick, `ps2_vu1_core.cpp:923`) and Path2 (VIF1 direct,
+`ps2_vif1_interpreter.cpp:327/501`) call it without touching that counter. So
+`gif=0` was never evidence that the guest submits no draw work.
+
+The tick log now carries independent per-path submission counters
+(`m_gifPathSubmit[3]`, reset with the others in `PS2Memory::reset`) as
+`p1=`/`p2=`/`p3=`, counted at `submitGifPacket` entry — submitted requests, not
+completed draws.
+
+### 9.33 EE-side gate handed over: `*(0x32B634)` / `*(0x32B638)`
+
+Claude's read-only analysis of `FUN_00157330` (the per-frame stream parser
+called from `FUN_0012CAF0 -> FUN_00154F10`) reports:
+
+```
+lbu v1, -0x7a3c(gp)   ; *0x32B634
+lbu v1, -0x7a38(gp)   ; *0x32B638
+and v1, flagB, flagA
+bnez v1, 0x1573b0     ; parse/advance only when both bytes are non-zero
+                      ; else reset channel (+0xc0 = -1, +0xd4 = 0, +0xdc = 0,
+                      ;               +0xbc = 0, +0x3a/+0x3b = 0) and return
+```
+
+with channels at `0x36C640` (ch0) / `0x36C720` (ch1), `0xE0` bytes each,
+`chan+0x40` a status word whose bit 0 is push-in-flight, `chan+0xD4` the stream
+buffer pointer and `chan+0xDC` the packet position.
+
+Neither address has a Ghidra xref: both are reached only through
+`gp`-relative `lbu` (`gp = 0x333070`), so a static cross-reference search cannot
+name the writer. `PS2X_STREAM_WATCH` (env-gated in `ps2_runtime.cpp`) prints
+both gate bytes plus the channel fields every 60 ticks so the runtime can show
+whether they are ever set.
+
+### 9.34 The stream gate is EE-side state, and it is never enabled
+
+`tools/gp_xref.py` (new) decodes every word of the loaded segment and matches
+gp-relative displacements, which is the only way to find these accesses. For
+`0x32B634` (`-0x7A3C($gp)` = `0x85C4`) and `0x32B638` (`-0x7A38($gp)` = `0x85C8`):
+
+```
+0x0015709C  sb $zero, -0x7a3c($gp)   FUN_00157080  init: g634 = 0, g638 = 1
+0x001570A4  sb $v1,   -0x7a38($gp)   FUN_00157080
+0x00157354  lbu $v1,  -0x7a38($gp)   FUN_00157330  parser gate read
+0x0015735C  lbu $v1,  -0x7a3c($gp)   FUN_00157330
+0x00157690  sb $zero, -0x7a38($gp)   FUN_00157690
+0x001576A4  sb $v1,   -0x7a38($gp)   FUN_001576a0  "set stream flag"
+0x001576C0  sb $zero, -0x7a3c($gp)   FUN_001576c0  "stop stream"
+0x001576D4  sb $v1,   -0x7a3c($gp)   FUN_001576d0  "start stream"
+```
+
+The gate has exactly one enabler, `FUN_001576D0` (stores its argument into
+`0x32B634`), called from `FUN_001505F0` (`0x1508C4`), `FUN_00262770`
+(`0x262870`) and `FUN_002750F0` (`0x275214`). `FUN_00157080` runs the opposite
+way at init (`g634 = 0`, `g638 = 1`) and is called from the boot function
+`FUN_0012CAF0` at `0x12CDEC`.
+
+Measured with `PS2X_STREAM_WATCH` (12 s run):
+
+```
+[stream:gate]  tick=60  g634=0 g638=1 writerPc=0x12e858     <- only change, at init
+[stream:watch] tick=60  ... ch0_status=0x1 ch0_c0=0xffffffff ch0_d4=0x0 ch0_dc=0x0
+[stream:watch] tick=240 ... ch0_status=0x3 ch0_c0=0xffffffff ch0_d4=0x0 ch0_dc=0x0
+[stream:watch] tick=660 ... ch0_status=0x3 ch0_c0=0xffffffff ch0_d4=0x0 ch0_dc=0x0
+```
+
+`g634` is 0 for the whole run and never returns to 1; both channels stay with
+`+0xD4 = 0` (no buffer) and `+0xC0 = -1` (idle). Conclusion: the missing
+IOP-to-EE "stream ready" signal Claude hypothesised does not exist. Nothing on
+the IOP side can open this gate; the guest never calls its own `start stream`.
+The trigger that should reach `FUN_001505F0` / `FUN_00262770` / `FUN_002750F0`
+is where the boot flow stops, and that is guest logic, not emulation.
+
+### 9.35 Branch watch: none of the stream enablers is ever called
+
+`PS2X_BRANCH_WATCH=<comma-separated addresses>` (env-gated in
+`GodGuestBranchDispatch`'s entry, `ps2_runtime.cpp`) logs every guest transfer
+whose target is in the list, with source, `ra` and `a0`. It works on a static
+recomp because every JAL/JALR already routes through `dispatchGuestBranch`, so no
+generated translation unit has to be touched.
+
+12 s run, watching the stream API and its callers:
+
+```
+[branch:watch] JAL -> 0x157080 src=0x12cdec ra=0x12cdf4 a0=0x1c hit=1   ; init only
+```
+
+* `FUN_00157080` (init: `g634=0`) is called exactly once, from the boot function.
+* `FUN_001576D0` (start stream), `FUN_001576C0` (stop stream), `FUN_001505F0`,
+  `FUN_00262770`, `FUN_002750F0`, `FUN_001648A0`: **never called in 12 s**.
+
+Second run watches the engine loop instead (same binary, 12 s, 256-line cap):
+
+```
+0x160ef0 x32  0x154f10 x32  0x15afc0 x32  0x1612c0 x31
+0x15fde0 x31  0x15a960 x31  0x137bf0 x31  0x1370c0 x31
+```
+
+so the loop body runs every frame, including the `frameCount`-changed branch
+(`FUN_0015AFC0` / `FUN_0015FDE0` / `FUN_0015A960`). The guest is healthy and
+busy; it simply never reaches the stream entry points.
+
+Next question is therefore: which test in `FUN_0012CAF0`'s flow (or in the
+scene/mode manager) should lead to `FUN_001505F0`, and what does that test read?
+
+### 9.36 The pad path is the guest's own libpad, not the runtime stubs
+
+`PS2X_PAD_CALLS` (env-gated in `Stubs/Pad.cpp`) logs the first 32 calls to
+`scePadGetState` / `scePadRead`. A 12 s run with `PS2X_PAD_FORCE=0xDFFF` logs
+**zero** calls to either. Yet PADMAN still runs its DualShock 2 detect/config
+sequence (9.30), which only happens after a port open request.
+
+So the game reaches the pad through its own statically linked libpad -> SIF RPC
+-> PADMAN, and the runtime's `scePad*` stubs are not on that path for this title.
+That makes the SIO2/PADMAN fix the load-bearing one for input, and it means a
+"press START" state would not be visible in the stub logs either.
+
+### 9.37 Shared run with Claude's addresses: the stream control block shuts down
+
+`PS2X_MEM_WATCH=<addr[:width],...>` (env-gated in `ps2_runtime.cpp`) samples
+guest memory every 30 ticks on one line with the current PC, so the EE side's
+fields and the runtime's branch watch land on the same timeline.
+
+20 s run, `PS2X_MEM_WATCH=0x32b4ec,0x32b57c,0x32b514,0x32b510,0x32b6d0`,
+`PS2X_BRANCH_WATCH=0x271c10,0x263880,0x2750f0,0x1576d0,0x1576c0,0x1505f0`,
+`PS2X_STREAM_WATCH=1`, `PS2X_PAD_FORCE=0xDFFF`:
+
+```
+tick=30   pc=0x1311c0  seq=0x1  gate=0x360960  skip=0x0 reload=0x0 dlist=0x488f00
+tick=300  pc=0x1313a8  seq=0x1  gate=0x360960  skip=0x0 reload=0x0 dlist=0x488f00
+tick=330  pc=0x1541f8  seq=0x0  gate=0x360988  skip=0x0 reload=0x0 dlist=0x488f00   <- change
+tick=360  pc=0x131218  seq=0x0  gate=0x0       skip=0x0 reload=0x0 dlist=0x488f00
+tick=1140 pc=0x1275a4  seq=0x0  gate=0x0       skip=0x0 reload=0x0 dlist=0x488f00
+```
+
+* `0x32B4EC` (sequence index) is **1** until tick 330, then 0 for the rest of the
+  run; the transition is sampled while the streaming thread (`0x1541F8`, body of
+  `FUN_00154010`) is running.
+* `0x32B57C` (update gate) holds the object pointer `0x360960`, moves to
+  `0x360988` at the same sample, then to 0 by tick 360 and never returns.
+* `0x32B514`/`0x32B510` (skip counter / reload) stay 0 throughout.
+* `0x32B6D0` (display-list head) is `0x488F00` from the first sample to the last:
+  the list is never advanced, which is consistent with no draw submission.
+* Branch watch: **zero** hits for `0x271C10`, `0x263880`, `0x2750F0`, `0x1576D0`,
+  `0x1576C0`, `0x1505F0` in the whole run.
+
+So the stream subsystem does not merely fail to start: it is live for the first
+~5.5 s (seq 1, gate object 0x360960) and then shuts down when the streaming
+thread runs, after which nothing re-opens it.
+
+### 9.38 Known-good tree restored, and the patch files were not applyable
+
+A boot regression appeared after the VU1/VIF1 tracing edits (main thread dying
+on the first SIF-init call with `ra` corrupted to 0 in `FUN_001179e8`). The
+`ps2recomp/` checkout is gitignored, so `tools/patches/0001-runtime-diagnostics.patch`
+is the only record of it — and every copy committed so far was written by
+PowerShell redirection, i.e. **UTF-16LE**. `git apply` rejects that with
+"No valid patches in input", so the patch had never actually been applyable.
+
+Both problems are fixed:
+
+* `ps2recomp/` was restored from the last verified tree (`2332dfd`) by
+  `git checkout -- .` followed by `git apply` of the decoded diff. The WIP tree
+  (including Claude's `[stream:reach]` probe, which is superseded by
+  `PS2X_MEM_WATCH` / `PS2X_BRANCH_WATCH`) was backed up outside the repository
+  and is not carried forward.
+* `tools/patches/0001-runtime-diagnostics.patch` is now written with raw
+  redirection (`cmd /c "git diff > file"`), starts `diff --git a/...`, and
+  `git apply --check` passes against a pristine `ps2recomp` checkout at
+  `d21b8ac`. Reproduce with:
+  `cd ps2recomp && git checkout -- . && git apply ../tools/patches/0001-runtime-diagnostics.patch`
+
+Verification of the restored tree (12 s, `PS2X_IRQ_THREAD_STACK=1
+PS2X_SIF_BOOT_READY=1`): nine `loadfile` lines (SIO2MAN, PADMAN, MCMAN, MCSERV,
+LIBSD, MODMIDI, MODHSYN, MODMSIN, MUSDVD), 844 SIF DMA descriptors, 9 active
+threads, ticks to 600, and `p1=0 p2=3 p3=0` as before. The boot regression is
+gone; anyone still seeing `ra=0` at `FUN_001179e8` is running without the
+invocation-stack override from 9.13.
+
+
+### 9.39 Boot re-verified; screen is black and the main thread parks in WaitSema
+
+Independent re-verification on the restored tree (`PS2X_IRQ_THREAD_STACK=1
+PS2X_SIF_BOOT_READY=1`):
+
+* Boot is deterministic across runs (`[run:tick]` to tick 840+). The earlier
+  "regression" was a dropped env var on Claude's side, not code: runs without
+  `PS2X_IRQ_THREAD_STACK=1` reproduce the `ra=0` death at `FUN_001179e8`; runs
+  with it boot every time.
+* `PS2X_MEM_WATCH=0x32b4ec:4,0x32b57c:4,0x32b634:1,0x32b6d0:4` timeline:
+  `seq`(0x32b4ec)=1 from tick 60 to ~990; update-gate `*0x32b57c`=`0x360960`
+  over the same span; at ~tick 1020 the sequencer clears inside `FUN_00154010`
+  (pc `0x154268` / `0x1541f8`, the SIF-DMA stream loader) -- `seq`->0,
+  `*0x32b57c`->`0x360988`-> null by tick 1110; display-list head
+  `*0x32b6d0`=`0x488F00` throughout; `g634`(0x32b634)=0 for every tick sampled.
+* `PS2X_WRITE_WATCH=0x32b634`: **zero writes** to the stream gate across the
+  whole run -- the enabler `FUN_001576D0` (writes 1) and disabler `FUN_001576C0`
+  (writes 0) never execute. `PS2X_WRITE_WATCH=0x32b57c` likewise logs zero direct
+  stores although the value changes, i.e. `0x32b57c` is written via a native
+  copy/DMA path, not a recompiled store.
+* On-screen (Runtime Debugger, visible run): render area black,
+  `EE executor: scheduler (thread 1: WAIT/SEMA)`, `PC 0x1275a4` -- the
+  main-thread `WaitSema` (`FUN_00127588`). No title or menu; a START/Enter press
+  has nothing to act on.
+
+Conclusion, sharpened: the post-intro scene transition that should spawn the
+stream-start actor never runs, so `g634` is never set and nothing streams or
+renders.
+
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
@@ -1019,11 +1324,15 @@ Tooling: `tools/run_game.ps1` now defaults to `build\game_r5900`
 
 ## 11. Active blocker
 
-PADMAN leaves `DISCONN` and the pad is live (9.30). Both remaining stalls are
-past the EE side: the CDVD/NCMD read path (NCMD fidelity for the boot reads) and
-the MUSDVD stream hand-off that keeps the main thread parked before the title
-screen. Next: complete CDVDFSV NCMD read fidelity, then follow the game's
-hand-off past the MUSDVD stream.
+The EE boots and runs the opening sequencer, but the post-intro scene transition
+never fires. The stream-start gate `0x32b634` is never written (9.39); its
+enabler `FUN_001576D0` and the three actor methods that call it (`FUN_001505F0` /
+`FUN_00262770` / `FUN_002750F0`) never dispatch (9.35); and the main thread parks
+in `WaitSema` at `0x1275a4` with a black screen. Next: find what spawns/dispatches
+the stream-start actor after the sequencer ends -- the object/scene-setup path
+that should run when `seq`@0x32b4ec clears and `*0x32b57c` goes null -- and why
+that hand-off is skipped. The update-gate pointer `0x32b57c` going null at
+~tick 1110 without a replacement is the prime suspect.
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
