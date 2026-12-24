@@ -2822,6 +2822,22 @@ because nothing reads the pad.
 - Retail and any fan-patched ELF are separate targets: a patch changes SHA-256,
   addresses and override sets. Re-baseline section 1 if the ELF changes.
 
+### 12.1 Unattended-run guardrails
+
+These exist so a long autonomous session cannot stack broken workarounds.
+
+- **Hard stop on thrashing.** Any change that regresses the soak baseline
+  (thread count below 10, any thread exit, or `$sp` drift) is reverted
+  immediately. A hypothesis gets at most **three** failed runs; after that the
+  probe is removed rather than layered on, and the negative result is recorded.
+- **Checkpoints over one giant dump.** Each probe appends a short `§9.6x` entry
+  with the exact command, the observed numbers, and whether it was proven or
+  merely timed out. No entry claims a fix without a before/after measurement.
+- **Soak after every edit.** The 120 s soak runs after each probe batch, before
+  the next hypothesis, so a regression is attributed to one change.
+- **Env-gated only.** Every experiment is behind a `PS2X_*` variable and off by
+  default, so a negative probe cannot affect the baseline build.
+
 ## 13. Roadmap to 100% with pass/fail criteria
 
 Each gate is pass/fail on observable evidence, and no gate may regress an

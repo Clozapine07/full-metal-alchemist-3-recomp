@@ -55,6 +55,8 @@ tools/ref/
 *.err
 *.log
 *.png
+# README artwork is documentation, not a run artefact.
+!docs/media/*.png
 logs_*.txt
 run*.out
 run*.err
