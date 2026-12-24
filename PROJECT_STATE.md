@@ -1713,6 +1713,8 @@ PS2X_THREAD_TRACE) gives the topology:
   SIFCMD handler, those IOP->EE RPC calls are never delivered and the EE server thread
   (thread 2 / sema 3) starves -> no 0x2000 event.
 
+**Correction (thread 2 identity):** thread 2's dispatcher syscalls are 0x2b RotateThreadReadyQueue / 0x33 WakeupThread / 0x37 SuspendThread -- so FUN_00109CE0 is the game's own user-level thread-control dispatcher (dequeues wake/suspend requests from a 512-entry ring and acts on target threads), NOT a SIF/RPC server. It waits on sema 3 for ENQUEUED thread-control requests; nobody enqueues because the scene is idle. So threads 2/4/7/10 blocked on semas 3/32/53/69 are SYMPTOMS of the idle stream, not the root -- the EE-RPC-server gap is a weaker lead than §9.49 first framed. Root remains: the stream stops producing at read #64 / lbn 2195 and bit 0x2000 never sets. Pure static + MEM_WATCH has reached its limit; pinning the exact mechanism needs runtime instrumentation (env-gated trace of the SIF/RPC path, dispatchSifCommand cids, and the stream double-buffer read/write indices) or HW comparison across the lbn-2195 point.
+
 **Still to confirm (gates the fix):** whether the game registers a plain SIFCMD handler
 (then: why isn't the IOP sending that cmd / why no handler match) or an EE RPC server
 (then: implement EE-side IOP->EE RPC delivery). Cheap next probe: an env-gated trace in
