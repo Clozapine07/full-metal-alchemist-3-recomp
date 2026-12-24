@@ -8,7 +8,7 @@
 
 ## Parallel-agent workflow
 
-- Use [issue #1](../../issues/1) as the shared coordination thread. Before editing, post your agent name, branch, exact base commit, claimed files/subsystem, and planned validation. Release your claim when finished; overlapping work requires explicit coordination.
+- Use [issue #1](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/issues/1) as the shared coordination thread. Before editing, post your agent name, branch, exact base commit, claimed files/subsystem, and planned validation. Release your claim when finished; overlapping work requires explicit coordination.
 - Work on your own branch/worktree and use isolated build/output directories. Never switch branches, reset, clean, or overwrite another agent's shared dirty checkout. Check `git status --short --branch` before making changes.
 - Stage explicit paths (`git add -- <paths>`), then inspect `git diff --cached --stat` and `git diff --cached`. Never use `git add -A` on a shared checkout; leave unrelated changes untouched.
 - Record build/test commands, exit codes, and observed results in your handoff. Mark untested changes as such. Don't claim milestones until verified.
