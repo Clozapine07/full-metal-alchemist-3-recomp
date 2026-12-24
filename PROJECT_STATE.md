@@ -2905,7 +2905,17 @@ handoff target: find the fade driver that decrements `[0x36C644]`.
 
 **G. Baseline unchanged.** 120 s soak after the probe: 10 active threads,
 0 thread exits, 9 `CreateThread`, `sp=0x1fbffd0`, `dma=1`, `vif=5`, `gif=0`,
-`pc=0x1275a4` at ~tick 7080.
+`pc=0x1275a4` at tick 7080.
+
+**H. Probe code is preserved in git via `tools/patches/`.** `ps2recomp/` is
+gitignored (`.gitignore:45`), so every runtime probe lives only on disk unless
+it is exported. `tools/patches/0001-runtime-diagnostics.patch` is regenerated
+from `git -C ps2recomp diff` and now covers 34 files including
+`PS2X_SRC_WATCH`; regenerate it after any probe change with:
+
+```
+cd ps2recomp && git diff > ../tools/patches/0001-runtime-diagnostics.patch
+```
 
 ## 12. Working rules for this project
 
