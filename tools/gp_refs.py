@@ -5,6 +5,7 @@ proof of reachability. Data embedded in executable segments can match by chance.
 Indirect accesses, register changes, and left/right unaligned operations are omitted.
 """
 import argparse
+import csv
 import json
 import struct
 from pathlib import Path
@@ -72,6 +73,28 @@ def scan(blob, gp, targets, kind='all', exact=False):
                            offset=immediate, nominal_width=width, targets=matched)
 
 
+def map_function_ranges(candidates, stream):
+    reader = csv.DictReader(stream)
+    if not {'Name', 'Start', 'End'}.issubset(reader.fieldnames or []):
+        raise ValueError('Expected CSV columns Name, Start, End (end exclusive)')
+    ranges = []
+    for row in reader:
+        try:
+            start, end = int(row['Start'], 0), int(row['End'], 0)
+            if not 0 <= start < end <= 2**32:
+                raise ValueError('invalid range')
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f'Invalid function interval on CSV line {reader.line_num}') from exc
+        ranges.append(dict(name=row['Name'], start=start, end=end))
+    ranges.sort(key=lambda row: (row['start'], row['end'], row['name']))
+    for candidate in candidates:
+        pc = candidate['pc']
+        owners = [row for row in ranges if row['start'] <= pc < row['end']]
+        candidate['function_ranges'] = owners
+        candidate['function_range_status'] = 'unmapped' if not owners else ('overlapping' if len(owners) > 1 else 'single')
+    return candidates
+
+
 def addr(value):
     try:
         number = int(value, 0)
@@ -89,10 +112,14 @@ def main():
     parser.add_argument('--target', required=True, type=addr, action='append')
     parser.add_argument('--kind', choices=('all', 'load', 'store'), default='all')
     parser.add_argument('--exact', action='store_true', help='Match base effective address only, rather than nominal span')
+    parser.add_argument('--functions', type=Path, help='Optional Ghidra export CSV (Name,Start,End; end exclusive)')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
     try:
         results = list(scan(args.elf.read_bytes(), args.gp, args.target, args.kind, args.exact))
+        if args.functions:
+            with args.functions.open(encoding='utf-8-sig', newline='') as stream:
+                map_function_ranges(results, stream)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if args.json:
@@ -101,6 +128,9 @@ def main():
         print('PC          opcode   access  effective address  signed offset   nominal bytes')
         for row in results:
             print(f"0x{row['pc']:08x}  {row['opcode']:<7}  {row['access']:<6}  0x{row['address']:08x}         {row['offset']:+7}         {row['nominal_width']}")
+            if args.functions:
+                owners = ', '.join(f"{r['name']} [0x{r['start']:x},0x{r['end']:x})" for r in row['function_ranges'])
+                print(f"            ranges: {row['function_range_status']} {owners}")
         print(f'{len(results)} candidates; verify reachability and GP value in disassembly.')
 
 
