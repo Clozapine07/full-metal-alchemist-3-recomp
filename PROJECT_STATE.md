@@ -1970,6 +1970,34 @@ and what condition it blocks on. The IOP RPC server (0x62c80), SIF transport, SP
 0x1b220 mailbox are all now verified working and can be excluded.
 
 
+### 9.56 — the "stream module" is the modhsyn/modmidi SOUND-SEQUENCE driver; EE's last act is a play cmd (2026-12-24)
+
+Resolved the IOP module at 0x62xxx-0x66xxx. Its import tables (magic 0x41e00000) name the libraries:
+`libsd` @0x66560, **`modhsyn` @0x665c4**, `modmidi` @0x66638, `modmsin` @0x66694, intrman, loadcore.
+The stub block 0x665e0-0x66630 is modhsyn; import ordinal is the `addiu zero,zero,<ord>` at stub+4:
+`0x665e8`=modhsyn ord 6, `0x66628`=modhsyn ord 0x1c. So the so-called "stream module" is the game's
+**sound / MIDI-sequence driver** (modhsyn+modmidi+modmsin on libsd), not a generic data streamer.
+
+Re-reading the RPC fnos with that lens (sid 0x1010 server, dispatch 0x62c80):
+- fno 0x0 init, 0x10016 / 0x10010 setup, **fno 0x10000 = load sound data (70x)**, **fno 0x10001
+  (handler 0x657ac) = play/trigger** — calls modhsyn ord 6 with the sequence queue at 0x67a70 and
+  (via 0x64190) clears per-voice/-slot state at 0x67b50. It does NOT enqueue thread 7 (contrast the
+  adjacent 0x65844 = fno 0x10013, which calls 0x63300 to wake thread 7).
+- The open handlers (fno 0x10002-7 -> 0x64ab8, set [0x66940]) are stream-node opens for a DIFFERENT
+  (sample/stream) path the game never uses at boot — so [0x66940] NULL is expected here, not the bug.
+
+**EE timeline (RPC dispatch order):** init -> 0x10016 -> 0x10010 -> 70x load(0x10000) -> 0x10001 play
+(LAST). After the play trigger the EE issues NO further RPC; only the per-frame 0x1b220 heartbeat runs.
+So the EE loads the title BGM/sequence, fires modhsyn play, then waits.
+
+**Open question (next, EE-side):** is the EE boot blocked waiting for that modhsyn playback to
+start/ack, or did it finish sound setup and is waiting on something else? modhsyn drives SPU2 by voice
+key-on (not the IRQ path ruled out in §9.53), so this is "audio" one layer up. Next: instrument the EE
+main thread (recomp runtime) to see what it polls after the 0x10001 play — and whether modhsyn's
+IOP-side play loop actually runs (thread servicing queue 0x67a70) and keys SPU2 voices. Everything in
+the SIF transport, the RPC server, and the 0x1b220 mailbox is verified working and excluded.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
