@@ -1,0 +1,49 @@
+diff --git a/ps2xRecomp/src/lib/elf_parser.cpp b/ps2xRecomp/src/lib/elf_parser.cpp
+index 3c22f2d..c01c9de 100644
+--- a/ps2xRecomp/src/lib/elf_parser.cpp
++++ b/ps2xRecomp/src/lib/elf_parser.cpp
+@@ -657,8 +657,19 @@ namespace
+         return writesRt && rt == reg;
+     }
+ 
++    bool IsCopConditionBranch(uint32_t raw)
++    {
++        return ((OPCODE(raw) == OPCODE_COP1 && RS(raw) == COP1_BC) ||
++                (OPCODE(raw) == OPCODE_COP2 && RS(raw) == COP2_BC)) && RT(raw) <= 3u;
++    }
++
+     bool IsControlTransfer(uint32_t raw)
+     {
++        if (IsCopConditionBranch(raw))
++        {
++            return true;
++        }
++
+         const uint32_t opcode = OPCODE(raw);
+         switch (opcode)
+         {
+@@ -768,6 +779,11 @@ namespace
+ 
+     bool IsConditionalBranch(uint32_t raw)
+     {
++        if (IsCopConditionBranch(raw))
++        {
++            return true;
++        }
++
+         switch (OPCODE(raw))
+         {
+         case OPCODE_BEQ:
+@@ -801,6 +817,11 @@ namespace
+ 
+     bool IsLikelyBranch(uint32_t raw)
+     {
++        if (IsCopConditionBranch(raw))
++        {
++            return (RT(raw) & 2u) != 0u;
++        }
++
+         switch (OPCODE(raw))
+         {
+         case OPCODE_BEQL:
+
