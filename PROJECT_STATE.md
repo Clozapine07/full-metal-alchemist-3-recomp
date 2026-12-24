@@ -1998,6 +1998,64 @@ IOP-side play loop actually runs (thread servicing queue 0x67a70) and keys SPU2 
 the SIF transport, the RPC server, and the 0x1b220 mailbox is verified working and excluded.
 
 
+### 9.57 EE stream stall mapped to event bit 13 (0x2000); IOP->EE RPC-server hypothesis retired
+
+Two fronts closed this session; the blocker is now a precise EE-side stream-event chain.
+
+**(A) IOP->EE SIFCMD / EE-RPC-server path is UNUSED — §9.49 hypothesis (b) retired.**
+New env-gated trace `PS2X_SIFCMD_WATCH` (iop_rpc.cpp send side; SIF.cpp dispatchSifCommand,
+sceSifAddCmdHandler, handleIncomingSifCommand). Live 30s run:
+- `EE register`: 0 — the game never calls sceSifAddCmdHandler (no user SIFCMD handlers).
+- `IOP->EE send`: 0 — the IOP never issues sceSifSendCmd toward the EE.
+- `EE dispatch`: never invoked.
+- incoming(system) cids are only EE->IOP RPC machinery (0x80000002 INIT, 0x80000003,
+  0x80000009 BIND, 0x8000000a CALL) — no 0x8000000c RPC_RDATA.
+So the stream-completion signal is NOT an IOP-initiated notification; implementing an EE-hosted
+RPC server would have been wasted work. The status bit can only come from EE-side pump logic.
+
+**(B) The waiter and the exact bit it needs.** `FUN_001644C0` (intro state, stuck ~15s):
+```
+jal 0x154e10        ; v0 = channel-0 status word  (= [0x36C640 + 0x50] = [0x36C690])
+andi v0,v0,0x2000   ; test event bit 13
+beqz v0 -> stay (jal 0x1334b0(0,0xc81,0x164260))
+  -> jal 0x161240(a0=0x164220)  ; advance: set handler = next state 0x164220
+```
+Advance is gated purely on bit 0x2000 of channel-0 status.
+
+**(C) Status formula (per-frame pump `FUN_00154F10` -> `FUN_00154F90`, writer at 0x156ecc):**
+```
+[ch+0x50] = [ch+0x48] & ~[ch+0x4c]      ; status = newly-set event bits
+[ch+0x58] = [ch+0x50]                    ; (mirror)
+[ch+0x54] = [ch+0x4c] & ~[ch+0x48]       ; newly-cleared
+```
+- [ch+0x48] = active event mask, [ch+0x4c] = acknowledged mask. Channel base 0x36C640,
+  stride 0xE0, 2 channels. So **the waiter needs event bit 13 (0x2000) posted into [ch+0x48]**.
+- Bit 0x2000 is NEVER set by an explicit `ori 0x2000` anywhere in 0x154000-0x165000 (only
+  three `andi ...,0x2000` TEST sites: 0x1644d8 waiter, 0x163e18, 0x164008). Events are posted
+  dynamically via `1<<slot` (cf. the 24-slot auto-repeat loop at 0x156f20). ~21 writers of
+  [ch+0x48] live in 0x155548..0x156ea8 (the event post/ack API).
+
+**(D) Pump part 1 `FUN_00157330(ch)` gates on data presence.** Reads globals [gp-0x7a38]&[gp-0x7a3c];
+if 0 it RESETS the channel each frame (clear [ch+0xd4] node ptr, [ch+0xdc], [ch+0xbc], set
+[ch+0xc0]=-1). Only when the gate is nonzero AND [ch+0xd4] (current data node) is set does it
+process stream data and (presumably) post events. Ties to §9.49: the EE consumer (thread 6,
+sema 41) starved after 7 buffers because the main-loop pump `FUN_0015AFC0` stopped handing off
+data nodes — so [ch+0xd4] stays empty and event 13 is never posted.
+
+**(E) CDVD data producer works.** Reads flow via HLE CDVDFSV N-commands (sid 0x80000595 fno=1,
+synchronous `cdvd.readSectorsBuffer`) into the double-buffer 0x340e80/0x349e80; status polls
+(diskready 0x8000059a->2, scmd 0x80000593) return sane values. No RPC reply carries 0x2000
+(confirming (C): the bit is EE-posted, not reply-delivered). NOTE: the N-command read ignores
+the two trailing EE addresses in the send packet (0x30f040/0x30f100) and the HLE completes
+synchronously (no async "busy->done" window) — a candidate divergence from HW to probe next.
+
+**Fix frontier (next):** find who queues the data node into [ch+0xd4] and posts event slot 13,
+and why the consumer/producer handshake halts after ~7 buffers (deadlock vs the HLE's
+instant-completion breaking the stream library's double-buffer ping-pong). Trace candidates:
+PS2X_BRANCH_WATCH the [ch+0x48] event-poster and FUN_0015AFC0; or read the channel struct
+(0x36C640) at steady state.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
