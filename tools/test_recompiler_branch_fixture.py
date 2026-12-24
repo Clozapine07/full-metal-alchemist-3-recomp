@@ -22,13 +22,14 @@ struct R5900Context {
 };
 class PS2Runtime {
 public:
-    enum class GuestBranchKind { IndirectCall, Return };
+    enum class GuestBranchKind { IndirectCall, IndirectJump, Return };
     uint32_t target=0, callPc=0, continuation=0, observedPc=0;
     unsigned calls=0;
     GuestBranchKind kind{};
     bool accept=true;
     bool dispatchGuestBranch(uint8_t*, R5900Context* c, uint32_t t, uint32_t p, uint32_t next, GuestBranchKind k, const char*) {
         ++calls; target=t; callPc=p; continuation=next; kind=k; observedPc=c->pc;
+        if (k==GuestBranchKind::IndirectJump) return false;
         if (accept) c->pc=next;
         return accept;
     }
@@ -82,6 +83,9 @@ int main() {
     ok &= computed(true);
     ok &= computed(false);
     ok &= resume_computed();
+    R5900Context noLink{}; PS2Runtime jumpRuntime; noLink.pc=0x10004c; noLink.r[5]=0x300000; noLink.r[31]=0x200000;
+    no_link_0x10004c(nullptr,&noLink,&jumpRuntime);
+    ok &= report("JALR to zero register dispatches as jump without synthetic return", jumpRuntime.calls==1 && jumpRuntime.kind==PS2Runtime::GuestBranchKind::IndirectJump && jumpRuntime.continuation==0 && noLink.pc==0x300000 && noLink.r[5]==0x300004 && noLink.r[31]==0x200000 && noLink.r[0]==0 && noLink.r[2]==0 && !noLink.in_delay_slot);
     return ok?0:1;
 }
 '''
@@ -111,6 +115,7 @@ def main():
         ('branch_likely', [iword(0x14,4,0,2),iword(9,4,4,1),iword(9,2,2,10),iword(9,2,2,1),0x03e00008,0]),
         ('return_delay', [0x03e00008,iword(9,31,31,4)]),
         ('computed_call', [(5<<21)|(6<<11)|9,iword(9,5,5,4),iword(9,2,2,1),0x03e00008,0]),
+        ('no_link', [(5<<21)|9,iword(9,5,5,4),iword(9,2,2,1),0x03e00008,0]),
     ]
     with tempfile.TemporaryDirectory(prefix='ps2recomp-branch-') as directory:
         root=Path(directory)
