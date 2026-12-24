@@ -1,0 +1,99 @@
+diff --git a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h b/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
+--- a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
++++ b/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
+@@ -3,6 +3,7 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <utility>
+ #include <vector>
+ 
+ enum class GifPathId : uint8_t
+@@ -40,7 +41,6 @@
+     std::vector<GifArbiterPacket> m_queue;
+ 
+     static bool isImagePacket(const uint8_t *data, uint32_t sizeBytes);
+-    static uint8_t pathPriority(GifPathId id);
+ };
+ 
+ #endif
+diff --git a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+--- a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
++++ b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+@@ -1,5 +1,5 @@
+ #include "runtime/gs/ps2_gif_arbiter.h"
+-#include <algorithm>
++#include <array>
+ #include <cstring>
+ 
+ GifArbiter::GifArbiter(ProcessPacketFn processFn)
+@@ -21,7 +21,8 @@
+ 
+ void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl)
+ {
+-    if (!data || sizeBytes < 16 || !m_processFn)
++    const auto index = static_cast<uint8_t>(pathId);
++    if (!data || sizeBytes < 16 || !m_processFn || index < 1u || index > 3u)
+         return;
+ 
+     GifArbiterPacket pkt;
+@@ -38,32 +39,35 @@
+     if (!m_processFn)
+         return;
+ 
+-    std::stable_sort(m_queue.begin(), m_queue.end(),
+-                     [](const GifArbiterPacket &a, const GifArbiterPacket &b)
+-                     {
+-                         // DIRECTHL cannot preempt PATH3 IMAGE transfers.
+-                         if (a.path2DirectHl != b.path2DirectHl || a.path3Image != b.path3Image)
+-                         {
+-                             if (a.path3Image && b.path2DirectHl)
+-                                 return true;
+-                             if (a.path2DirectHl && b.path3Image)
+-                                 return false;
+-                         }
+-                         return pathPriority(a.pathId) < pathPriority(b.pathId);
+-                     });
++    // DIRECT and DIRECTHL on PATH2 have different relationships to PATH3 IMAGE.
++    // Sorting all packets with a comparator that treats same-path entries as
++    // equivalent violates strict weak ordering. Preserve each path's FIFO and
++    // arbitrate only between the three eligible queue heads instead.
++    std::vector<GifArbiterPacket> batch;
++    batch.swap(m_queue);
++    std::array<std::vector<size_t>, 3> paths;
++    std::array<size_t, 3> next{};
++    for (size_t i = 0; i < batch.size(); ++i)
++        paths[static_cast<size_t>(batch[i].pathId) - 1u].push_back(i);
+ 
+-    for (size_t i = 0; i < m_queue.size(); ++i)
++    const auto has = [&](size_t path) { return next[path] < paths[path].size(); };
++    const auto head = [&](size_t path) -> const GifArbiterPacket & {
++        return batch[paths[path][next[path]]];
++    };
++
++    while (has(0) || has(1) || has(2))
+     {
+-        auto &pkt = m_queue[i];
++        size_t selected;
++        if (has(0))
++            selected = 0; // PATH1 retains highest priority.
++        else if (has(1) && (!has(2) || !head(1).path2DirectHl || !head(2).path3Image))
++            selected = 1;
++        else
++            selected = 2; // DIRECTHL must wait behind an eligible PATH3 IMAGE.
++
++        const auto &pkt = head(selected);
++        ++next[selected];
+         if (!pkt.data.empty())
+-        {
+             m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
+-        }
+     }
+-    m_queue.clear();
+ }
+-
+-uint8_t GifArbiter::pathPriority(GifPathId id)
+-{
+-    return static_cast<uint8_t>(id);
+-}
+
