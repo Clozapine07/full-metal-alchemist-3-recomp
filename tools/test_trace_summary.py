@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from trace_summary import compare, parse_metrics, summarize, evaluate_expectations
+from trace_summary import compare, parse_metrics, summarize, evaluate_expectations, check_logging_budgets
 
 
 class TraceSummaryTests(unittest.TestCase):
@@ -33,6 +33,18 @@ class TraceSummaryTests(unittest.TestCase):
             evaluate_expectations(data, ['absent.count==0'])
         with self.assertRaises(ValueError):
             evaluate_expectations(data, ['frames.unknown==0'])
+
+    def test_logging_budget(self):
+        data = {'metrics': {'frames': {'count': 128, 'max': 127}}}
+        budget = check_logging_budgets(data, ['frames=128'])
+        self.assertTrue(budget['frames']['reached'])
+        checks = evaluate_expectations(data, ['frames.max>=128'], budget)
+        self.assertIsNone(checks[0]['passed'])
+        self.assertEqual(checks[0]['status'], 'inconclusive_logging_budget')
+        self.assertFalse(check_logging_budgets(data, ['frames=200'])['frames']['reached'])
+        for invalid in (['frames=0'], ['unknown=10'], ['frames=128', 'frames=200']):
+            with self.assertRaises(ValueError):
+                check_logging_budgets(data, invalid)
 
     def test_empty_log(self):
         with tempfile.TemporaryDirectory() as folder:
