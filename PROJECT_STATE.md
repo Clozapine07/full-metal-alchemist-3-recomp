@@ -1793,6 +1793,40 @@ IRQ/event-flag its handler waits on (RE the IOP code at 0x13194 / 0x15cxx), then
 the EE->IOP DMA path in the runtime.
 
 
+### 9.52 0x13194 is ALIVE (dead end); real stuck point = IOP thread 7 on sema 8 (never signaled)
+
+Followed the user's steer to RE 0x13194, but first instrumented the IOP kernel to see whether it
+was even the stuck handler. Added env-gated IOP traces (iop_kernel.cpp): PS2X_EF_TRACE
+(CreateEventFlag / SetEventFlag / WakeupThread with caller ra) and rewrote the existing
+PS2X_IOP_SEMA_TRACE to be uncapped and log signal/wait with caller ra. Results overturn the
+0x13194 hypothesis:
+
+* **0x13194 SIF handler threads are fully alive.** Event flags ef4/ef5/ef6 (created by the SIFCMD
+  module at ra 0x1651c/0x169d0) are SET THOUSANDS of times DURING the spin (ef5 3652, ef6 3652,
+  ef4 1827). Threads 8/9/10/16/17 parked at 0x13194 cycle normally; they were just caught
+  mid-WaitEventFlag in the §9.51 dump. 0x13194 is NOT the stall.
+* **WakeupThread is never called in the whole run** (0 times) — so the SleepThread'd threads
+  (id 2/3/6) are idle helpers, not the critical path.
+* **The mailbox IS delivered and handled.** sema 4 is signaled 2505x from IOP ra=0x62de4 and
+  waited 2188x by thread 5 during the spin (1:1 with the EE resend). Thread 5 (the stream-module
+  handler, waits at 0x62bac) wakes on every EE resend, signals sema 6 (ra=0x62dcc), loops. But it
+  sends NOTHING back to the EE (no IOP->EE SIF traffic during the spin, per §9.50), so the EE's
+  gate never clears and it resends.
+* **Real stuck point: IOP thread 7.** pc=0x631e0, prio 39, same stream module (0x62xxx/0x63xxx) as
+  thread 5. It called WaitSema(8) exactly ONCE at startup (ra 0x631e0) and has blocked ever since;
+  **sema 8 is signaled 0 times in the entire run.** Thread 5 (handler) cannot complete because its
+  worker (thread 7) is parked forever on sema 8 that nothing signals -> no EE response -> infinite
+  resend.
+
+Semas ever signaled in the run: 3(1x),4,5(74x),6 only; 7/8/9/10/11 never. So the targeted wake is
+on SEMA 8 / thread 7, not 0x13194. Next: disassemble the IOP stream module (0x62bac handler loop,
+0x631e0 worker, and find the SignalSema(8)/iSignalSema(8) call site + what hardware event or code
+path should trigger it) to learn what to signal and from where (likely a CDVD/SPU2/DMA completion
+the recomp's HLE doesn't route to iSignalSema). Needs IOP RAM dump + R3000 disassembly.
+
+Diagnostics added (env-gated, ps2recomp tree): PS2X_EF_TRACE; PS2X_IOP_SEMA_TRACE rewritten.
+
+
 ## 10. Milestones
 
 | # | Milestone | Progress | Status |
