@@ -1826,6 +1826,55 @@ the recomp's HLE doesn't route to iSignalSema). Needs IOP RAM dump + R3000 disas
 
 Diagnostics added (env-gated, ps2recomp tree): PS2X_EF_TRACE; PS2X_IOP_SEMA_TRACE rewritten.
 
+### §9.53 — IOP stream module fully mapped: audio path ruled out; real gap = stream never "opened" (`[0x66940]` NULL)
+
+Disassembled the IOP stream module (iopram.bin dump @cycle 100M) end-to-end with a raw R3000 disassembler
+(`scratchpad/disa_iop.py`) plus scan helpers (scan_ref/scan_jal/scan_ptr/scan_imm/func_entry) and three
+new runtime traces (PS2X_INTR_TRACE on intrman+queueInterrupt, PS2X_PCWATCH in the IOP step loop,
+PS2X_SPU2_IRQ in iop_spu2). The §9.52 "thread 7 on sema 8" is correct but the *cause* is now pinned, and
+the earlier audio hypothesis is DISPROVEN.
+
+**Thread-5 dispatcher (0x62b80).** Wakes on sema 4 (signaled per-resend by the hard-timer handler 0x62da8,
+registered via timrman ord 20 — irq 0x11 fires ~75/s). It then `PollSema`s two work-semas and routes:
+- semaA = sema 5 (handle var `0x669d0`): signaled ONLY by callback `0x62d4c`. If it has a count →
+  enqueue type-2 → `0x63df8` → `0x63300` (ring push + `SignalSema(8)` → wake thread 7).
+- sema 6 (`0x669d4`): signaled per-resend. If it has a count → `0x65d4c` (the sema-6 work handler, which
+  also contains sema-8 enqueue sites 0x66390/0x66524).
+
+**Audio path is legitimately IDLE during boot (ruled out).** `0x62d4c` is registered via **libsd ord 27 =
+SdSetTransIntrHandler** (`0x4d8b0` stores it at libsd global `0x4ecc0`, arg at `0x4ecc4`). libsd invokes it
+ONLY from its **SPU2 core-IRQ handler `0x4d8f0` (IOP IRQ 9)**, which first reads SPU2 reg `0x1F9007C2`
+(=`m_irqInfo`) and bails unless a core IRQ is pending. Runtime proof: **the game never sets ATTR bit 0x40
+(SPU2 IRQ-enable)** — every CORE_ATTR write has irqEnable=0, irqAddr stays 0 → `checkIrq` can't fire →
+IRQ 9 fires 0× → `0x62d4c` entered 0× → sema 5 signaled 0×. (The SPU DMA-complete interrupt irq 0x24 DOES
+fire 182× → libsd DMA ISR `0x4c1c8`, but that ISR only checks the per-core SdSetTransCallback table at
+`0x4ecd0`, which the game never populated — ord 21 is never called — so it no-ops.) This whole subsystem is
+correctly dormant at boot; it is NOT the stall.
+
+**Real gap: the sema-6 handler `0x65d4c` exits immediately because `[0x66940]` is NULL.** PCWATCH shows
+`0x65d4c` runs ~2505× and EVERY time takes the `struct==0` branch to `0x662a8` (never reaches the flags
+check at 0x65d90, never reaches the thread-7 enqueue). `0x66940` is the head pointer of the stream-state
+list. It is set only by **`0x64ab8`** (list insert: `node->next=[0x66940]; [0x66940]=node`), which is called
+by **6 stream-open handlers** (`0x64cac,0x64d90,0x64e8c,0x64f88,0x65084,0x65198` = entries 2–7 of the
+module's command/RPC dispatch table at **`0x66954`**; the two ISRs from §9.51 are table slots `0x669a0/4`).
+None of those 6 run during the spin → no stream node is ever created → sema-6 handler has nothing to do →
+thread 7 never enqueued → sema 8 never signaled → no EE response → infinite resend.
+
+**EE side (from PS2X_STREAM_RPC_TRACE).** EE→IOP RPC on sid `0x1010`: fno `0x10000` (read chunk) ×70,
+plus one-shots fno `0x0`, `0x10001`, `0x10010`, `0x10016`. **No fno in 0x10002–0x10007** (the range that
+maps to the open handlers), so the open command is not being issued/dispatched to the IOP server. The
+separate forever-resent 6-byte packet (§9.50, raw DMA to IOP `0x1b220`) is the actual stall signal.
+
+**Next:** connect the EE's resent `0x1b220` mailbox packet (and/or fno 0x10010/0x10016) to the IOP
+dispatch table `0x66954` — find the IOP receiver that reads `0x1b220`/the RPC server entry for sid 0x1010,
+decode which command index the stuck packet carries, and determine why it does not reach a handler that
+calls `0x64ab8` (opens the stream / sets `[0x66940]`). That handler running is what lets the sema-6 path
+enqueue thread 7 and send the response the EE is waiting for.
+
+Diagnostics added this session (env-gated, ps2recomp tree): PS2X_INTR_TRACE (intrman RegisterIntrHandler/
+EnableIntr/dispatchInterrupt + IopMemory::queueInterrupt), PS2X_PCWATCH (IOP step-loop address watch),
+PS2X_SPU2_IRQ (SPU2 CORE_ATTR writes + checkIrq fire/miss).
+
 
 ## 10. Milestones
 
