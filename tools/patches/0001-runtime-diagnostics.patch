@@ -2632,6 +2632,47 @@ index cf82473..9792963 100644
      }
  
      void DeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 9281d5f..674f196 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -683,6 +683,36 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+         if (nreg == 0)
+             nreg = 16;
+ 
++        // Env-gated hypothesis probe (off by default): path-2 packets reach this function
++        // (p2=18217 with PS2X_SIF_IOP_STANDIN=1) yet gifCopyCount stays 0 and dispfb1 never
++        // leaves 0x1400. Log each tag with the display state so it is visible whether the
++        // stream carries draw primitives at all, whether DISPFB/PMODE/SMODE2 are ever written,
++        // and whether the backend rasterises any pixels.
++        if (std::getenv("PS2X_GS_WATCH") != nullptr)
++        {
++            static uint32_t s_gsWatchCount = 0;
++            if (s_gsWatchCount < 64u)
++            {
++                const GSTransferSnapshot watchTransfer =
++                    m_backend ? m_backend->GetTransferSnapshot() : GSTransferSnapshot{};
++                RUNTIME_LOG("[gs:watch] idx=" << s_gsWatchCount
++                                              << " size=" << sizeBytes
++                                              << " nloop=" << nloop
++                                              << " flg=" << static_cast<uint32_t>(flg)
++                                              << " nreg=" << nreg
++                                              << " dispfb1=0x" << std::hex << (m_privRegs ? m_privRegs->dispfb1 : 0ull)
++                                              << " dispfb2=0x" << (m_privRegs ? m_privRegs->dispfb2 : 0ull)
++                                              << " pmode=0x" << (m_privRegs ? m_privRegs->pmode : 0ull)
++                                              << " smode2=0x" << (m_privRegs ? m_privRegs->smode2 : 0ull)
++                                              << std::dec
++                                              << " pixels=" << watchTransfer.totalPixels
++                                              << " ctx0fbp=" << m_ctx[0].frame.fbp
++                                              << " ctx1fbp=" << m_ctx[1].frame.fbp
++                                              << std::endl);
++                ++s_gsWatchCount;
++            }
++        }
++
+         recordGifTagDebugEventUnlocked(sizeBytes, nloop, flg, nreg);
+ 
+         bool pre = ((tagLo >> 46) & 1) != 0;
 diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
 index 113b1b2..45d547d 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_host.cpp

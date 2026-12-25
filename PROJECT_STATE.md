@@ -3703,6 +3703,43 @@ swap follows.
 **E. Next session.** Trace `m_gs.processGIFPacket` for the path-2 stream and find
 why `dispfb1` never changes; then re-check the IPU path (`0x101820`).
 
+### 9.84 The backend rasterises, but DISPFB1 is never programmed
+
+**A. Path-2 packets do reach the GS frontend.** With `PS2X_SIF_IOP_STANDIN=1
+PS2X_GS_WATCH=1`, `GS::processGIFPacket` logs 64 tags. The stream is real: packed
+(`flg=0`), reglist (`flg=1`, `nloop=112 nreg=6`) and image (`flg=2`,
+`nloop=512 nreg=16`) tags all appear.
+
+**B. The software backend does rasterise.** `pixels=2048` appears on the image
+tags, so `m_backend->GetTransferSnapshot().totalPixels` advances. The backend is
+not rejecting the packet format.
+
+**C. Drawing targets cycle, so FRAME_1 is programmed.** `ctx0fbp` takes the values
+`0`, `112`, `224` and `336` across the 64 tags, i.e. the guest is switching
+framebuffers through `GS_REG_FRAME_1`.
+
+**D. DISPFB1 and DISPFB2 are never written.** Every one of the 64 tags logs
+`dispfb1=0x1400 dispfb2=0x1400`, and `run:tick` still reports `dispfb1=0x1400` at
+tick 1320. `pmode=0x1` and `smode2=0x1` are likewise constant. The display
+framebuffer register keeps its boot value, so no swap can ever be observed.
+
+**E. No privileged GS writes happen at all.** `gsw=0` throughout, and
+`gsWriteCount` only increments in the privileged-register path
+(`ps2_memory.cpp:1225`). A whole-image scan finds exactly two stores off a
+`lui 0x1200` base — `sw $zero, 0x3000($at)` at `0x132C6C` and `0x132CF0` — and no
+store with displacement `0x59`/`0x5a` anywhere near the GS base. The guest never
+programs DISPFB1 itself.
+
+**F. The IPU is not waiting on a flip.** `0x101820` calls `0x1017D0`, which reads
+IPU_CMD at `0x10003C00` and returns 0 when bits 0-1 are clear (`andi v1, a0, 3`).
+That is a command-status poll, not a VSync or DISPFB dependency, so the IPU path
+is gated on its own command register rather than on the missing swap.
+
+**G. Conclusion for gate 1.** The remaining gap is display programming, not
+rasterisation: the backend draws into fbp 0/112/224/336 while DISPFB1 stays
+`0x1400`, so nothing is ever presented. Next: find what should write DISPFB1
+(the GS driver's display setup) and why it is not reached.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

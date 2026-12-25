@@ -141,6 +141,21 @@ divergence is the IOP stand-in, not EE code. The comparator loads
 packed tags; ps2recomp stubs SIF and never completes that handshake, so
 `0x32CB80` is never set and SIF reg 4 never reaches `0x40000`.
 
+**§9.83 finding:** `PS2X_SIF_IOP_STANDIN=1` replaces every force probe — it raises
+`SIF_STAT_BOOTEND`, publishes the `0x32CB80` completion word and dispatches DMAC
+cause 1 / INTC cause 0. With it alone, `JALR -> 0x164260` fires, `0x36097A` clears,
+`dma=137`, `p2=18217` and `pc=0x12ce98` (main running). `0x164474`/`0x164480` also
+fire, so the earlier "slow loop" was once-per-frame dispatch, not real work.
+
+**§9.84 finding:** the backend rasterises but nothing is presented. `PS2X_GS_WATCH`
+logs 64 path-2 tags (packed, reglist `nloop=112 nreg=6`, image `nloop=512 nreg=16`)
+with `pixels=2048` on the image tags, and `ctx0fbp` cycling `0`/`112`/`224`/`336`,
+so `FRAME_1` is programmed and draws land in framebuffers. But `dispfb1` and
+`dispfb2` stay `0x1400` on every tag and `gsw=0`, and the image contains only two
+stores off a `lui 0x1200` base (both `sw $zero, 0x3000`), so DISPFB1 is never
+programmed. `0x1017D0` polls IPU_CMD at `0x10003C00`, not a flip, so the IPU is
+not waiting on the swap.
+
 **§9.67 finding:** the intro walker at `0x161394` is healthy — it
 dispatches `0x1647e0 → 0x1647b0 → 0x164770 → 0x164710 → 0x1646d0 (×6) →
 0x164670 → 0x164640 → 0x1645d0 (×3) → 0x164530 → 0x1644c0` with a real state
