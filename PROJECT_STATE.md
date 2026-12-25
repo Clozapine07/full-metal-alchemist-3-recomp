@@ -3284,6 +3284,13 @@ The primary consumer of bucket `0xC81` is still unidentified.
 contains no `.pss`/`.mpg`/`.m2v`/`.ipu` filename strings, so the FMV is not a
 missing disc asset served by our CDVD layer.
 
+**G. No SIF RPC traffic at all.** The 120 s soak log contains zero
+`sceSifBindRpc` / `sceSifCallRpc` lines. The game loads `MUSDVD.IRX` (the DVD/MPEG
+playback module) as IOP module id 9, but never binds to or calls it, so the
+movie service is never engaged. That is consistent with the IPU decode entry
+`0x101820` never being dispatched (§9.71 A): the whole movie pipeline is idle
+because nothing initiates it.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
