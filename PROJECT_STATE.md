@@ -4323,6 +4323,48 @@ completion handler that runs on the interrupt path rather than in a guest thread
 `dma=1`, `vif=5`, `gif=0`, `dispfb1=0x1400`, `p2=3`, so the added probes are inert
 when their environment variables are unset and the floor is unchanged.
 
+### 9.98 The 0x2000 bit is a one-cycle edge pulse, and it is a symptom rather than the gate
+
+**A. The clear now wins the race.** `PS2X_FORCE_CHAN_POSTCOPY=1` clears bit `0x2000`
+of the `u16` at `0x36C642` in the per-call hook, so it lands on the return of the
+`memcpy` at `0x11e550` instead of racing a once-per-tick write. The hook logs
+`[chan:postcopy] target=0x11e550 src=0x118f64 0xffff7300 -> 0xdfff7300` eight times
+and `PS2X_CHAN_DUMP` then reports `u16_02=0xdfff w48=0x2000`. The clear is
+effective and survives.
+
+**B. `+0x4C` is a latch, so `+0x50` is an edge detector.** At `0x156F0C` the updater
+executes `sw v1,0x4C(s4)` with `v1 = [ch+0x48]`, i.e. `+0x4C` latches the previous
+`+0x48`. The status is therefore
+`+0x50 = +0x48 & ~+0x4C = current & ~previous`, a one-cycle pulse of bits that
+became ready since the last pass, not a persistent flag. That is why the dump shows
+`w48=0x2000 w4C=0x2000 w50=0x0`: the pulse was produced and then consumed by the
+next pass.
+
+**C. The pulse is real and observable.** A `w50` watch in the same hook records
+`[chan:pulse] w50=0x2000` eight times, including
+`target=0x154f90 src=0x154f60` (the updater itself) and
+`target=0x157330 src=0x154f40`. So bit `0x2000` of `[0x36C690]` genuinely becomes
+set and is readable by any consumer that polls in that window.
+
+**D. It does not move the graphics pipeline.** With the pulse being produced,
+`[run:tick]` still reports `gif=0`, `dispfb1=0x1400`, `vif=5`, `gsw=0`. A control
+run with the probe off gives the same `gif=0` and the same channel words at zero,
+so the probe changes the channel words and nothing else. `dma` and `p2` differ
+between these short runs and the soak only because the soak sets
+`PS2X_SIF_WATCH`/`PS2X_THREAD_TRACE`; the control with `PS2X_SIF_IOP_STANDIN`
+alone reaches `dma=195`, `p2=27294`, `pc=0x12ce98` with `gif=0` either way.
+
+**E. No interrupt handler touches the channel.** All 78 code references to the
+`0x36C640` base (`lui 0x0037` + `addiu 0xC640`) lie inside the channel module
+`0x1547B0..0x157820`. No DMAC or INTC handler references it, so the interrupt path
+is blind to `0x36C642` and cannot be the clearer.
+
+**F. Conclusion for Gate 1.** Producing the `0x2000` bit is necessary but not
+sufficient: the bit pulses, `gif` stays 0, and the movie cluster that would consume
+it is never entered (§9.95E). The bit is a symptom of an earlier state — the stream
+that should keep the channel pending word clear and drive GIF path 2 — rather than
+the sole Gate-1 blocker. Gate 1 remains unpassed.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
