@@ -2977,6 +2977,70 @@ starts at `0x12ee98` and the `0x331E50` table, not at `[0x36C644]` writers.
 `tools/patches/0001-runtime-diagnostics.patch` is unchanged (34 files, 3
 `PS2X_SRC_WATCH` hits) and needs no regeneration.
 
+### 9.69 The volume byte is re-planted every frame from `0x488c40`, and the IPU decode path is never entered
+
+Two new env-gated probes (off by default) close the §9.68 open question and
+re-point gate 1 at the IPU dispatch.
+
+**A. New probes.** `PS2X_DESC_WATCH=<hex callsite>[,...]` logs the channel-struct
+copy at `0x15549c` (descriptor index, `+0x10` gate word, resolved source,
+destination `+4`). `PS2X_COPY_WATCH=<hex callsite>[,...]` logs the raw
+`a0`/`a1`/`a2` triple at a memcpy call site plus the first two source words and
+the destination `+4`. Both live in `dispatchGuestBranch` in
+`ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp`, cap via
+`PS2X_DESC_WATCH_MAX` / `PS2X_COPY_WATCH_MAX` (default 32).
+
+**B. The copy is exact and repeats every frame.** `PS2X_COPY_WATCH=0x118f64`:
+
+```
+[copy:watch] JAL site=0x118f64 dst=0x36c640 src=0x488c40 len=0x20
+             srcw0=0xffff7300 srcw4=0x7f7f7f7f dstw4=0x7f7f7f7f
+```
+
+So the real source struct is **`0x488c40`** (not `0x488d80`, which is the
+descriptor's `+0` slot and stays `0`), the length is `0x20`, and the volume word
+`0x7f7f7f7f` is re-planted into `[0x36C644]` on every frame. A fade that only
+decrements `[0x36C644]` would be overwritten each frame, which is why no
+decrementer exists.
+
+**C. `0x488c44` has exactly three writers.** `PS2X_WORD_WATCH=0x488C44`:
+
+```
+target=0x11e708 src=0x118ca4 addr=0x488c44 before=0x0        after=0xffffffff
+target=0x1093a0 src=0x10b5a4 addr=0x488c44 before=0xffffffff after=0x0
+target=0x109010 src=0x1275fc addr=0x488c44 before=0x0        after=0x7f7f7f7f
+```
+
+`0x11e708` is `memset(s0, 0xFF, 0x20)` from `0x118ca4` (two `0x80`-byte structs).
+`0x1093a0` and `0x109010` are **syscall wrappers** (`addiu v1, zero, -N; syscall`),
+so the `0` and the `0x7f7f7f7f` writes come from the emulated kernel path, not
+from game code: `0x109010` is `v1 = 0xFFBD` (-67) invoked from the VBlank handler
+`0x1275fc` with `a0 = [0x3346C4]`. The per-frame `0x7f` reset is therefore a
+kernel-side default, and the game never fades this byte itself.
+
+**D. The IPU path is initialised but never driven.** `PS2X_BRANCH_WATCH`:
+
+```
+[branch:watch] JAL  -> 0x100380 src=0x12ccc4 ra=0x12cccc a0=0x0 hit=1
+[branch:watch] JALR -> 0x1644c0 src=0x161394 ra=0x16139c a0=0x488f30 hit=1..3
+```
+
+`0x100380` is the GS/DMAC + IPU init (`0x10003C10`, `0x10003C20`, COP2, DMA to
+`0x10005000`) and it runs once from the boot sequence at `0x12ccc4`. The IPU
+transfer/decode entry `0x1019cc` (the other `0x10005000` referrer) is **never
+called and has no static xref at all**, so it is reached only through a computed
+dispatch — the same pattern as `FUN_00271C10`.
+
+**E. Consequence for gate 1.** The `0x2000` channel bit is not the FMV trigger:
+its input is a kernel-reset volume byte, so it cannot advance from game code.
+The FMV must start through the IPU decode entry `0x1019cc`, which is
+initialised-but-undispatched. Next session starts at the indirect dispatch into
+`0x1019cc`, not at `[0x36C644]`, `0x488c40` or the channel pump.
+
+**F. Patch refreshed.** `tools/patches/0001-runtime-diagnostics.patch` is
+regenerated: 34 files, 3 hits each for `PS2X_SRC_WATCH`, `PS2X_DESC_WATCH` and
+`PS2X_COPY_WATCH`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

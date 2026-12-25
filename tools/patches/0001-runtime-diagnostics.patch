@@ -1,4 +1,3 @@
-warning: in the working copy of 'ps2xRuntime/src/lib/Kernel/EeScheduler.cpp', LF will be replaced by CRLF the next time Git touches it
 diff --git a/ps2xIOP/include/ps2x/iop/iop_host.h b/ps2xIOP/include/ps2x/iop/iop_host.h
 index da2bcbf..5331ce1 100644
 --- a/ps2xIOP/include/ps2x/iop/iop_host.h
@@ -2668,7 +2667,7 @@ index eeb72bc..3166d27 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..e4189ec 100644
+index e60e0ba..1ddc1b8 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -2756,7 +2755,7 @@ index e60e0ba..e4189ec 100644
      uint32_t slot = 0u;
      if (generatedFunctionTableSlot(address, slot))
      {
-@@ -1442,12 +1489,138 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1442,12 +1489,259 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
@@ -2854,6 +2853,127 @@ index e60e0ba..e4189ec 100644
 +        }
 +    }
 +
++    // Descriptor watch: PS2X_DESC_WATCH=<hex callsite>[,<hex callsite>...] logs the channel-struct
++    // copy at 0x15549c (jal 0x118f08 -> memcpy 0x11e550). The volume byte at channel +4 has no store
++    // anywhere in the image, so the only way it can change is this copy; logging the descriptor index,
++    // its +0x10 gate word, the resolved source struct and its +0x60 length answers "which descriptor
++    // feeds channel 0, and does channel 1 ever get one?" without touching generated TUs.
++    if (const char *descList = std::getenv("PS2X_DESC_WATCH"))
++    {
++        static const std::vector<uint32_t> sites = [descList]()
++        {
++            std::vector<uint32_t> parsed;
++            const char *cursor = descList;
++            while (cursor && *cursor)
++            {
++                char *end = nullptr;
++                const unsigned long value = std::strtoul(cursor, &end, 0);
++                if (end == cursor)
++                    break;
++                parsed.push_back(static_cast<uint32_t>(value));
++                cursor = (*end == ',') ? end + 1 : nullptr;
++            }
++            return parsed;
++        }();
++        for (const uint32_t site : sites)
++        {
++            if (site != sourcePc)
++                continue;
++            static std::map<uint32_t, uint32_t> s_descHits;
++            static const uint32_t s_descMax = []()
++            {
++                const char *spec = std::getenv("PS2X_DESC_WATCH_MAX");
++                char *end = nullptr;
++                const unsigned long value = spec ? std::strtoul(spec, &end, 0) : 0ul;
++                return (end && end != spec) ? static_cast<uint32_t>(value) : 32u;
++            }();
++            uint32_t &hits = s_descHits[site];
++            ++hits;
++            if (hits <= s_descMax)
++            {
++                auto rd32 = [rdram](uint32_t a) {
++                    uint32_t v = 0;
++                    const uint32_t phys = a & 0x01FFFFFFu;
++                    if (phys + 4u <= 0x02000000u) { std::memcpy(&v, rdram + phys, 4u); }
++                    return v;
++                };
++                const uint32_t idx = getRegU32(ctx, 5);      // a1 = channel index
++                const uint32_t dst = getRegU32(ctx, 6);      // a2 = destination channel struct
++                const uint32_t chan28 = getRegU32(ctx, 4);   // a0 = [channel+0x28]
++                const uint32_t desc = 0x331E50u + 0x70u + idx * 0x1Cu;
++                const uint32_t descGate = rd32(desc + 0x10u);
++                const uint32_t srcPtr = rd32(desc);
++                std::cerr << "[desc:watch] " << debugName << " site=0x" << std::hex << site
++                          << " idx=" << std::dec << idx
++                          << " dst=0x" << std::hex << dst
++                          << " chan28=0x" << chan28
++                          << " desc=0x" << desc
++                          << " gate=0x" << descGate
++                          << " src=0x" << srcPtr
++                          << " srclen=0x" << (srcPtr ? rd32(srcPtr + 0x60u) : 0u)
++                          << " dst4=0x" << rd32(dst + 4u)
++                          << std::dec << " hit=" << hits << std::endl;
++            }
++            break;
++        }
++    }
++
++    // Copy watch: PS2X_COPY_WATCH=<hex memcpy site> logs the raw a0/a1/a2 triple plus the first word
++    // of the source, which is what actually decides the channel volume byte. The descriptor probe
++    // above can only guess the source; the memcpy call site knows it exactly.
++    if (const char *copyList = std::getenv("PS2X_COPY_WATCH"))
++    {
++        static const std::vector<uint32_t> copySites = [copyList]()
++        {
++            std::vector<uint32_t> parsed;
++            const char *cursor = copyList;
++            while (cursor && *cursor)
++            {
++                char *end = nullptr;
++                const unsigned long value = std::strtoul(cursor, &end, 0);
++                if (end == cursor)
++                    break;
++                parsed.push_back(static_cast<uint32_t>(value));
++                cursor = (*end == ',') ? end + 1 : nullptr;
++            }
++            return parsed;
++        }();
++        for (const uint32_t site : copySites)
++        {
++            if (site != sourcePc)
++                continue;
++            static std::map<uint32_t, uint32_t> s_copyHits;
++            static const uint32_t s_copyMax = []()
++            {
++                const char *spec = std::getenv("PS2X_COPY_WATCH_MAX");
++                char *end = nullptr;
++                const unsigned long value = spec ? std::strtoul(spec, &end, 0) : 0ul;
++                return (end && end != spec) ? static_cast<uint32_t>(value) : 32u;
++            }();
++            uint32_t &hits = s_copyHits[site];
++            ++hits;
++            if (hits <= s_copyMax)
++            {
++                auto rd32c = [rdram](uint32_t a) {
++                    uint32_t v = 0;
++                    const uint32_t phys = a & 0x01FFFFFFu;
++                    if (phys + 4u <= 0x02000000u) { std::memcpy(&v, rdram + phys, 4u); }
++                    return v;
++                };
++                const uint32_t cdst = getRegU32(ctx, 4);
++                const uint32_t csrc = getRegU32(ctx, 5);
++                const uint32_t clen = getRegU32(ctx, 6);
++                std::cerr << "[copy:watch] " << debugName << " site=0x" << std::hex << site
++                          << " dst=0x" << cdst << " src=0x" << csrc << " len=0x" << clen
++                          << " srcw0=0x" << rd32c(csrc)
++                          << " srcw4=0x" << rd32c(csrc + 4u)
++                          << " dstw4=0x" << rd32c(cdst + 4u)
++                          << std::dec << " hit=" << hits << std::endl;
++            }
++            break;
++        }
++    }
++
 +    if (std::getenv("PS2X_BRANCH_TRACE") != nullptr &&
 +        ((kind == GuestBranchKind::IndirectCall && targetPc >= 0x10b000u && targetPc < 0x10c000u) ||
 +         (kind == GuestBranchKind::DirectCall && targetPc == 0x10be98u)))
@@ -2897,7 +3017,7 @@ index e60e0ba..e4189ec 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1658,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1779,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -2983,7 +3103,7 @@ index e60e0ba..e4189ec 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2343,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2464,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3016,7 +3136,7 @@ index e60e0ba..e4189ec 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2587,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2708,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3035,7 +3155,7 @@ index e60e0ba..e4189ec 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2789,165 @@ void PS2Runtime::run()
+@@ -2509,12 +2910,165 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3201,7 +3321,7 @@ index e60e0ba..e4189ec 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +2966,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3087,136 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
