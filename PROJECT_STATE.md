@@ -3041,6 +3041,39 @@ initialised-but-undispatched. Next session starts at the indirect dispatch into
 regenerated: 34 files, 3 hits each for `PS2X_SRC_WATCH`, `PS2X_DESC_WATCH` and
 `PS2X_COPY_WATCH`.
 
+### 9.70 Forcing the `0x2000` gate does not advance the intro: the gate is retired
+
+**A. New env-gated probe `PS2X_FORCE_CH2000` (off by default).** Each tick it ORs
+`0x2000` into `[0x36C690]`, the exact bit `0x1644c0` tests via
+`0x154e10(0) & 0x2000`. This is the one minimal, reversible hypothesis that
+decides whether the channel gate is the FMV blocker.
+
+**B. Result: negative, and clean.** With `PS2X_FORCE_CH2000=1`:
+
+```
+[branch:watch] JALR -> 0x1645d0 src=0x161394 a0=0x488f30 hit=1..2
+[branch:watch] JALR -> 0x164530 src=0x161394 a0=0x488f30 hit=1
+[branch:watch] JALR -> 0x1644c0 src=0x161394 a0=0x488f30 hit=1..2
+[run:tick] tick=1440 pc=0x127690 sp=0x334680 activeThreads=10 dma=1 gif=0 vif=5
+```
+
+The state machine still parks at `0x1644c0` and `gif` stays `0`, so the `0x2000`
+bit is not the FMV trigger. Combined with §9.69 C (the volume byte is re-planted
+from `0x488c40` and reset by a kernel syscall each frame), the whole
+`0x154f90`/`0x36C690` channel-gate line is retired as a red herring.
+
+**C. `0x1019cc` was a false negative.** It is the **epilogue** of the IPU
+function that starts at `0x101820` (`addiu sp, sp, -0x90`, then
+`0x10003C40`/`0x10005000` IPU register traffic). `0x1019cc` is not an entry, so
+"never called" said nothing. The real entry `0x101820` is also never entered
+(`PS2X_BRANCH_WATCH=0x101820` gives zero hits), has no static `jal` xref, and no
+pointer word `0x00101820` or `0x80101820` exists anywhere in the image, so it is
+reached only by a purely computed `jalr`.
+
+**D. Consequence.** Gate 1 now has exactly one live lead: the computed dispatch
+into the IPU transfer function `0x101820`. Everything on the channel-gate side is
+proven inert. Next session starts there.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

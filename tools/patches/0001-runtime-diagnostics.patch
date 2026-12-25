@@ -2667,7 +2667,7 @@ index eeb72bc..3166d27 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..1ddc1b8 100644
+index e60e0ba..050b8be 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3155,7 +3155,7 @@ index e60e0ba..1ddc1b8 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2910,165 @@ void PS2Runtime::run()
+@@ -2509,12 +2910,174 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3220,6 +3220,15 @@ index e60e0ba..1ddc1b8 100644
 +            {
 +                m_memory.write8(0x32B634u, 1u);
 +                m_memory.write8(0x32B638u, 1u);
++            }
++            // Env-gated hypothesis probe (off by default): 0x1644c0 gates on
++            // [0x36C690] & 0x2000, and 0x156ecc computes [0x36C690] = [0x36C688] & ~[0x36C68C]
++            // every frame for channels 0 and 1. Forcing the bit answers whether that gate is the
++            // real FMV blocker or a red herring, without touching generated TUs.
++            if (std::getenv("PS2X_FORCE_CH2000") != nullptr)
++            {
++                const uint32_t ch0 = m_memory.read32(0x36C690u);
++                m_memory.write32(0x36C690u, ch0 | 0x2000u);
 +            }
 +            if (std::getenv("PS2X_STREAM_WATCH") != nullptr && (tick % 60u) == 0u)
 +            {
@@ -3321,7 +3330,7 @@ index e60e0ba..1ddc1b8 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3087,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3096,136 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
