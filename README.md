@@ -118,7 +118,15 @@ essentially done; module loading, display and threading are now largely working
 stages are barely started. The one thing that would move it most is the
 stream-scene dispatch that gates the intro FMV.
 
-**§9.67 finding (latest):** the intro walker at `0x161394` is healthy — it
+**§9.68 finding (latest):** `[0x36C644]` has **no store anywhere** in the image —
+a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
+channel `+4`. The volume byte is produced only by the memcpy at `0x11e550`
+(inside `FUN_00118f08`, called from `0x15549c` in the channel pump) from the
+descriptor table at `0x331E50`. Runtime shows `[0x331EC0] = 0x488d80` (writer
+`0x12ee98`), so the fade is driven by re-copying a descriptor, not by
+decrementing a counter. Next control point: `0x12ee98` and the `0x331E50` table.
+
+**§9.67 finding:** the intro walker at `0x161394` is healthy — it
 dispatches `0x1647e0 → 0x1647b0 → 0x164770 → 0x164710 → 0x1646d0 (×6) →
 0x164670 → 0x164640 → 0x1645d0 (×3) → 0x164530 → 0x1644c0` with a real state
 pointer, so `0x1644c0` is a normal wait state. The `0x2000` gate bit is masked at

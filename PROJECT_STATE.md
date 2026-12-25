@@ -2917,6 +2917,66 @@ from `git -C ps2recomp diff` and now covers 34 files including
 cd ps2recomp && git diff > ../tools/patches/0001-runtime-diagnostics.patch
 ```
 
+### 9.68 `[0x36C644]` has no store anywhere: the volume byte is memcpy-only
+
+Checklist item 1 of the §9.67 handoff was "trace every decrementer of
+`[0x36C644]`". The answer is a complete negative, and it re-points the gate.
+
+**A. No store to channel `+4` exists in the image.** A full Capstone sweep of
+all 568,608 decoded instructions for `sw`/`sd`/`sh`/`sb` with `disp == 4` whose
+base register traces to the `0x36C640` table (`lui 0x37` + `addiu -0x39C0` in a
+30-instruction window) returns **0 hits**. The disp histogram of every
+channel-table store is:
+
+```
+0x00:4  0x10:2  0x20:1  0x28:1  0x2c:1  0x30:1  0x3a:3  0x3b:3
+0x40:1  0x44:1  0x48:1  0x4c:1  0x50:2  0x54:1  0x58:1  0x5c:1
+0x60:1  0x70:2  0xbc:3  0xc0:3  0xd0:5  0xd4:3  0xd8:6  0xdc:3
+0xe0:5  0xe8:5  0xf0:5  0xf8:5  0x100:5  0x10c..0x190:1 each
+```
+
+`+4` is absent, and the only stores at `disp 0..0x10` are stack writes inside
+`0x154e10`/`0x154e90`. So `[0x36C644]` is never decremented by a store: the
+fade cannot be a counter in this struct.
+
+**B. The byte is produced only by the memcpy at `0x11e550`.** That memcpy lives
+in `FUN_00118f08` (`0x118f08`), whose only caller is `0x15549c` inside the
+channel pump `0x154f90`. Its source is a descriptor table:
+
+```
+0x118f20  lui   v0, 0x33
+0x118f2c  addiu v0, v0, 0x1e50        ; table base 0x331E50
+0x118f18  mult  a0, a1, 0x1c          ; a1 = channel index
+0x118f34  addu  a0, a0, 0x70          ; + 0x70 header
+0x118f38  addu  v0, v0, a0            ; descriptor
+0x118f3c  lw    v1, 0x10(v0)          ; non-zero => proceed
+0x118f64  jal   0x11e550              ; memcpy(dst=a3, src=s0, len=[s0+0x60])
+```
+
+**C. Runtime confirms the descriptor is a pointer slot.** `PS2X_MEM_WATCH` on
+`0x331EC0:8,0x331EDC:8,0x36C644:1`:
+
+```
+tick=300  0x331ec0=0x488d80  0x331edc=0x0  0x36c644=0x0    (writer pc=0x12ee98)
+tick=390  0x331ec0=0x488d80  0x331edc=0x0  0x36c644=0x7f
+tick=1200 0x331ec0=0x488d80  0x331edc=0x0  0x36c644=0x7f
+```
+
+Channel 0's descriptor holds struct pointer `0x488d80`; channel 1's stays `0`.
+The volume byte therefore arrives by struct copy, and `0x488d84` / `0x488de0`
+(the source's `+4` and `+0x60`) both read `0` for the whole run, so the copy that
+plants `0xffff7300` uses a different source than the steady-state descriptor.
+
+**D. Consequence.** The `0x2000` gate needs `[0x36C644] == 0`, but nothing in the
+image can write that byte except a struct copy. The fade is therefore driven by
+*re-copying a descriptor*, not by decrementing a counter, and the descriptor
+slot `[0x331EC0]` (writer `0x12ee98`) is the real control point. Next session
+starts at `0x12ee98` and the `0x331E50` table, not at `[0x36C644]` writers.
+
+**E. No probe change this checkpoint**, so
+`tools/patches/0001-runtime-diagnostics.patch` is unchanged (34 files, 3
+`PS2X_SRC_WATCH` hits) and needs no regeneration.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
