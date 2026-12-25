@@ -4133,6 +4133,148 @@ step is to find the runtime-visible event that should set it — most plausibly 
 channel-open/stream-start call whose `+0x50` store is missing — rather than
 forcing `g634` or the queue reload, both already negative.
 
+### 9.94 A PC-attributed write watch shows no API write reaches the channel table
+
+**A. New probe.** `PS2X_CHAN_WRITE=1` (off by default) logs every write into
+`0x36C640..0x36C740` with the guest PC that issued it. It is wired into
+`PS2Memory::write8/write16/write32/write64/write128`
+(`ps2_memory.cpp`), and the PC is published by `setChannelWriteWatchPc` from both
+`m_debugPc.store` sites in `ps2_runtime.cpp`.
+
+**B. Zero hits, including 128-bit stores.** With `PS2X_SIF_IOP_STANDIN=1
+PS2X_CHAN_WRITE=1` for 25 s the probe records `hits=0` and an empty offset
+histogram, both before and after `write128` coverage was added. No
+`write8/16/32/64/128` call ever lands in the table.
+
+**C. That is consistent with §9.69, not contradictory.** The copy at `0x11e550`
+writes `0x36C644` through a raw RDRAM pointer (`getMemPtr`), bypassing the
+`PS2Memory` write API entirely, so an API-level watch cannot see it. The probe
+therefore proves "no API-path writer exists", not "nothing writes the table".
+
+**D. `+0x50` is still never written with a non-zero value.** §9.93F found only
+`sw $zero,+80($v1)` at `0x1571D8` (plus the overlapping `+0x4C`/`+0x54` zero
+stores), and this probe adds no runtime writer on top of that. So bit `0x2000` has
+neither a static nor an API-path producer.
+
+**E. Build note.** The first rebuild of this probe produced no new binary and left
+no compiler running while the wrapper still reported "running"; the rebuild was
+re-run with output captured to a log and reached `GAME_BUILD_OK`. Subsequent
+rebuilds were run the same way.
+
+**F. Next session.** Watch the raw-pointer path instead: instrument the guest copy
+at `0x11e550` (already covered by `PS2X_COPY_WATCH`) together with a read of
+`[0x36C690]` at `0x271F5C`, to see whether the bit is expected to arrive through
+that copy at all, or through a DMA/RPC completion that never fires.
+
+### 9.95 Gate 1 is three checkable conditions, and the movie cluster is never entered
+
+**A. The write watch is now free when off.** `PS2X_CHAN_WRITE` resolved its
+`getenv` through a function-local `static`, so every guest store paid a
+thread-safe-init guard. It is now a namespace-scope `const bool g_chanWriteOn`
+(`ps2_memory.cpp`), so the disabled path is one plain load. Rebuild reached
+`GAME_BUILD_OK`.
+
+**B. Soak throughput tracks host load, not this change.** The 120 s soak reached
+`tick=7080` in earlier runs, `6360` with the guarded probe, and `4200`/`4320`
+after the gate fix, including one run with no concurrent scans. No stray
+`ps2EntryRunner.exe` was present; the host had AbacusAI Desktop, SteelSeries,
+Razer, Epic and Discord all consuming CPU. Every run held the structural floor
+unchanged: `activeThreads=10`, `creates=9`, `exits=0`, `sp=0x1fbffd0`, `dma=1`,
+`vif=5`, `gif=0`, `dispfb1=0x1400`, `p2=3`. The tick count is a throughput proxy
+on a loaded host, not a correctness signal; the structural invariants are the gate.
+
+**C. The movie cluster is a closed 18-state cycle.** Every state registers the
+next through `0x161860`, which stores `a0` to `[task+8]` — the field the
+dispatcher at `0x161A90` loads and `jalr`s with `a0 = stateObject+0x50`. Walking
+those registrations gives one cycle and nothing else:
+
+`0x271C10 -> 0x271D00 -> 0x271DA0 -> 0x271FB0 -> 0x271FF0 -> 0x272030 ->
+0x272250 -> 0x2723C0 -> 0x272400 -> 0x272440 -> 0x272470 -> 0x272590 ->
+0x2725F0 -> 0x272630 -> 0x271B00 -> 0x271B40 -> 0x271B70 -> 0x271C10`.
+
+No site outside the cycle registers any of its members, and no data word in the
+ELF points into `0x271B00..0x272700` except the six-entry `jr` table at
+`0x329E60` (see D). All 17 functions are present in `config/fma3.csv`, so they are
+compiled; they are simply never entered.
+
+**D. Correction: the `jr` table is at `0x329E60`, not `0x339E60`.** The
+materialisation is `lui v1,0x0033` + `addiu v1,v1,-24992`; `addiu` sign-extends
+`0x9E60` to `-0x61A0`, giving `0x330000-0x61A0 = 0x329E60`, which is inside the
+`PT_LOAD` and holds the six case targets `0x2722B8, 0x2723A0, 0x272390,
+0x2722A0, 0x2722A0, 0x2723A0`. The earlier "unmapped table" reading was an
+unsigned-extension slip.
+
+**E. Runtime proof the cluster is never entered.** `PS2X_RANGE_WATCH=
+0x271B00:0x272700,0x1644c0:0x164520` for 25 s with `PS2X_SIF_IOP_STANDIN=1`
+produced 64 hits, all `JALR -> 0x1644c0 src=0x161394 ra=0x16139c a0=0x488f30`,
+and **zero** hits in the cluster. The probe is therefore validated in the same
+capture that reports the negative. So `0x271F88` is not merely guarded by the
+`0x2000` bit — its whole cluster is unreachable, and the `0x2000` bit is a
+downstream consumer rather than the cluster's entry condition.
+
+**F. The status word is a mask, not an accumulator.** In the channel updater,
+`0x156EB8-0x156ECC` computes `[ch+0x50] = [ch+0x48] & ~[ch+0x4C]`, and
+`0x155520-0x155548` computes `[ch+0x48] = ~(u16 at ch+2) & 0xFFFF` when
+`[ch+0x44] != 0`, while `0x157020-0x157044` zeroes `+0x48/+0x4C/+0x50/+0x54/+0x58`
+when `[ch+0x44] == 0`. The `or 0x200000` at `0x156D28`/`0x156EA8` sets bit 21 of
+`+0x48`, not bit `0x2000`. No `ori ...,0x2000` exists anywhere in
+`0x154800..0x158000`, so bit `0x2000` of `+0x50` is never produced by an OR.
+
+**G. Gate 1 restated as three checkable conditions.** For channel 0,
+`[0x36C690] & 0x2000` is set iff all of:
+
+1. `[0x36C684] != 0` (the channel is active; otherwise every status word is zeroed),
+2. bit `0x2000` of the `u16` at `0x36C642` is **clear** (it is complemented), and
+3. bit `0x2000` of `[0x36C68C]` is clear (it is masked out).
+
+This replaces "find the writer of `0x2000`" with three values that can be read
+directly, which is what `PS2X_CHAN_DUMP` now does.
+
+**H. New probe.** `PS2X_CHAN_DUMP=1` (off by default) logs, every 600 ticks,
+`u16_02`, `w44`, `w48`, `w4C`, `w50` for channel 0 plus `active`, the count of the
+20 channels whose `+0x44` is non-zero.
+
+### 9.96 The channel's pending word is written once as 0xFFFF and never cleared
+
+**A. Measured values.** `PS2X_CHAN_DUMP=1` with `PS2X_SIF_IOP_STANDIN=1` for 25 s
+reports, at both `tick=600` and `tick=1200`:
+
+`u16_02=0xffff w44=0x1 w48=0x0 w4C=0x0 w50=0x0 active=1`.
+
+So of the three conditions in §9.95G, (1) holds — the channel is active,
+`[0x36C684]=1` — and (3) holds — `[0x36C68C]=0`, nothing masked. Condition (2)
+fails: the `u16` at `0x36C642` is `0xFFFF`, so `[ch+0x48] = ~0xFFFF & 0xFFFF = 0`
+and therefore `[ch+0x50] = 0`. Gate 1 needs bit `0x2000` of that `u16` **cleared**,
+not set.
+
+**B. Exactly one writer, proven at runtime.** `PS2X_WORD_WATCH=0x36C640` for 25 s
+produced a single transition:
+
+`[word:watch] target=0x11e550 src=0x118f64 addr=0x36c640 before=0x0 after=0xffff7300`.
+
+The whole word is written once, by the copy at `0x11e550`, to `0xFFFF7300`. That
+sets `u16[+0]=0x7300` and `u16[+2]=0xFFFF`, and matches the `ch+0xFFFF7300`
+template recorded in §9.70. Nothing else touches the word for the rest of the run.
+
+**C. No static clearer exists.** A scan of every `sh rX,0x2(rY)` in the ELF finds
+94 sites, none of them in `0x154800..0x158000`, and a scan of that region for
+`sh`/`sw`/`sb` with displacement `0x0` or `0x2` finds only stack-relative stores.
+So no instruction in the image writes the channel pending word with an immediate
+displacement.
+
+**D. Consequence for Gate 1.** `[ch+0x50]` is `~pending & ~mask`, so with
+`pending = 0xFFFF` and `mask = 0` the channel reports nothing ready and can never
+report bit `0x2000`. Combined with §9.95E (the movie cluster is never entered) and
+§9.92 (thread 10 blocks on sema 69, which has no signaller), the consistent reading
+is that the stream worker that would clear pending bits never runs, so the channel
+stays fully pending and the intro stall at `0x1644c0` keeps re-testing a bit that
+cannot become set.
+
+**E. What this rules out.** It is not a missing OR into `+0x48` (§9.95F), not an
+API-path write to the table (§9.94B), and not a missing channel activation
+(`[0x36C684]=1` already). The remaining unknown is the pending-bit clearer, which
+is a runtime completion path rather than a static store.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

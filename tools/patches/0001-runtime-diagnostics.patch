@@ -1,3 +1,4 @@
+warning: in the working copy of 'ps2xRuntime/src/lib/Kernel/EeScheduler.cpp', LF will be replaced by CRLF the next time Git touches it
 diff --git a/ps2xIOP/include/ps2x/iop/iop_host.h b/ps2xIOP/include/ps2x/iop/iop_host.h
 index da2bcbf..5331ce1 100644
 --- a/ps2xIOP/include/ps2x/iop/iop_host.h
@@ -1544,7 +1545,7 @@ index cfacd16..2000407 100644
  };
  
 diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
-index 09f3d9c..f926848 100644
+index 09f3d9c..3881063 100644
 --- a/ps2xRuntime/include/runtime/ps2_memory.h
 +++ b/ps2xRuntime/include/runtime/ps2_memory.h
 @@ -290,6 +290,11 @@ public:
@@ -1569,6 +1570,15 @@ index 09f3d9c..f926848 100644
      std::atomic<uint64_t> m_gsWriteCount{0};
      std::atomic<uint64_t> m_vifWriteCount{0};
      std::atomic<uint64_t> m_vu0CodeGeneration{0};
+@@ -479,4 +487,8 @@ public:
+     void queueCompletedDmacCause(uint32_t cause);
+ };
+ 
++// Env-gated channel-write watch (PS2X_CHAN_WRITE): the guest PC is published here so
++// PS2Memory can attribute a channel-table write to the instruction that issued it.
++void setChannelWriteWatchPc(uint32_t pc);
++
+ #endif // PS2_MEMORY_H
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 index bb22474..b3785aa 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
@@ -2750,7 +2760,7 @@ index ebe81e7..b3dcb7a 100644
      bool hasGuestFunction(uint32_t address) const override;
      bool invokeGuestFunction(uint64_t callToken,
 diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
-index eeb72bc..f29b20c 100644
+index eeb72bc..c6084a1 100644
 --- a/ps2xRuntime/src/lib/ps2_memory.cpp
 +++ b/ps2xRuntime/src/lib/ps2_memory.cpp
 @@ -332,6 +332,8 @@ bool PS2Memory::initialize(size_t ramSize)
@@ -2782,7 +2792,89 @@ index eeb72bc..f29b20c 100644
  
          // Allocate GS VRAM (4MB)
          m_gsVRAM = new uint8_t[PS2_GS_VRAM_SIZE];
-@@ -2314,6 +2329,11 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
+@@ -902,8 +917,45 @@ __m128i PS2Memory::read128(uint32_t address)
+     return _mm_setzero_si128();
+ }
+ 
++namespace
++{
++    std::atomic<uint32_t> g_chanWritePc{0u};
++
++    // Resolved once at static-init time so the hot write paths pay a single plain load
++    // instead of a thread-safe function-local static guard on every store.
++    const bool g_chanWriteOn = std::getenv("PS2X_CHAN_WRITE") != nullptr;
++
++    // Env-gated channel-write watch (off by default). The channel table at 0x36C640 is
++    // materialised at 78 sites and its +0x50 status word is only ever written as zero
++    // statically, so this logs every runtime write into the table with the guest PC that
++    // issued it. That distinguishes "no writer exists" from "a writer exists but never runs".
++    void watchChannelWrite(uint32_t address, uint32_t width, uint32_t value)
++    {
++        if (!g_chanWriteOn)
++            return;
++        if (address < 0x36C640u || address >= 0x36C740u)
++            return;
++        static std::atomic<uint32_t> s_hits{0u};
++        const uint32_t hit = s_hits.fetch_add(1, std::memory_order_relaxed);
++        if (hit >= 256u)
++            return;
++        std::cerr << "[chan:write] hit=" << hit
++                  << " pc=0x" << std::hex << g_chanWritePc.load(std::memory_order_relaxed)
++                  << " addr=0x" << address
++                  << " off=0x" << (address - 0x36C640u)
++                  << " w=" << std::dec << width
++                  << " val=0x" << std::hex << value << std::dec << std::endl;
++    }
++}
++
++void setChannelWriteWatchPc(uint32_t pc)
++{
++    g_chanWritePc.store(pc, std::memory_order_relaxed);
++}
++
+ void PS2Memory::write8(uint32_t address, uint8_t value)
+ {
++    watchChannelWrite(address, 1u, value);
+     const bool scratch = isScratchpad(address);
+     uint32_t physAddr = translateAddress(address);
+ 
+@@ -943,6 +995,7 @@ void PS2Memory::write8(uint32_t address, uint8_t value)
+ 
+ void PS2Memory::write16(uint32_t address, uint16_t value)
+ {
++    watchChannelWrite(address, 2u, value);
+     if (address & 1)
+     {
+         throw std::runtime_error("Unaligned 16-bit write at address: 0x" + std::to_string(address));
+@@ -985,6 +1038,7 @@ void PS2Memory::write16(uint32_t address, uint16_t value)
+ 
+ void PS2Memory::write32(uint32_t address, uint32_t value)
+ {
++    watchChannelWrite(address, 4u, value);
+     if (address & 3)
+     {
+         throw std::runtime_error("Unaligned 32-bit write at address: 0x" + std::to_string(address));
+@@ -1045,6 +1099,7 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
+ 
+ void PS2Memory::write64(uint32_t address, uint64_t value)
+ {
++    watchChannelWrite(address, 8u, static_cast<uint32_t>(value));
+     if (address & 7)
+     {
+         throw std::runtime_error("Unaligned 64-bit write at address: 0x" + std::to_string(address));
+@@ -1101,6 +1156,11 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
+ 
+ void PS2Memory::write128(uint32_t address, __m128i value)
+ {
++    {
++        alignas(16) uint32_t lanes[4];
++        _mm_storeu_si128(reinterpret_cast<__m128i *>(lanes), value);
++        watchChannelWrite(address, 16u, lanes[0]);
++    }
+     // EE SQ ignores the low 4 bits of the effective address — same semantics
+     // as read128 above (16-byte alignment is forced, not faulted).
+     address &= ~0xFu;
+@@ -2314,6 +2374,11 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
      if (!data || sizeBytes < 16)
          return;
  
@@ -2795,7 +2887,7 @@ index eeb72bc..f29b20c 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..02197b4 100644
+index e60e0ba..c8205d4 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -2833,7 +2925,15 @@ index e60e0ba..02197b4 100644
  ps2x::iop::RpcResult PS2Runtime::handleIopRpc(uint8_t *rdram, R5900Context *ctx, ps2x::iop::RpcRequest request)
  {
      auto scope = m_iopHost->enterCall(ctx, rdram);
-@@ -1058,6 +1069,14 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -903,6 +914,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+ 
+     m_cpuContext.pc = header.entry;
+     m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
++    setChannelWriteWatchPc(m_cpuContext.pc);
+ 
+     uint32_t maxLoadedRdramEnd = kGuestHeapDefaultBase;
+     uint32_t moduleBase = std::numeric_limits<uint32_t>::max();
+@@ -1058,6 +1070,14 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
          const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
          m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
          m_asyncCallbackStackTop = PS2_RAM_SIZE;
@@ -2848,7 +2948,7 @@ index e60e0ba..02197b4 100644
      }
  
      LoadedModule module;
-@@ -1222,6 +1241,34 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
+@@ -1222,6 +1242,34 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
  {
      pushDispatchPc(address);
  
@@ -2883,7 +2983,7 @@ index e60e0ba..02197b4 100644
      uint32_t slot = 0u;
      if (generatedFunctionTableSlot(address, slot))
      {
-@@ -1442,12 +1489,345 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1442,12 +1490,345 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
@@ -3231,7 +3331,7 @@ index e60e0ba..02197b4 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1865,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1866,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3317,7 +3417,7 @@ index e60e0ba..02197b4 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2550,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2551,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3350,7 +3450,7 @@ index e60e0ba..02197b4 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2794,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2795,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3369,7 +3469,15 @@ index e60e0ba..02197b4 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2996,216 @@ void PS2Runtime::run()
+@@ -2457,6 +2945,7 @@ void PS2Runtime::run()
+     m_cpuContext.r[5] = _mm_setzero_si128();
+     m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
+     m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
++    setChannelWriteWatchPc(m_cpuContext.pc);
+     m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
+     m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
+     m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
+@@ -2509,12 +2998,216 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3586,7 +3694,7 @@ index e60e0ba..02197b4 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3224,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3226,167 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
@@ -3599,6 +3707,37 @@ index e60e0ba..02197b4 100644
 -
              }
          });
++
++        // LOCAL DIAGNOSTIC (env-gated): dump the channel-status derivation for channel 0.
++        // [ch+0x50] = [ch+0x48] & ~[ch+0x4C], and [ch+0x48] = ~(u16 at ch+2) & 0xFFFF when
++        // [ch+0x44] != 0, else every status word is zeroed. Gate 1 needs bit 0x2000 in [ch+0x50].
++        if (std::getenv("PS2X_CHAN_DUMP") != nullptr && (tick % 600) == 0)
++        {
++            const uint8_t *ram = m_memory.getRDRAM();
++            uint32_t w44 = 0u, w48 = 0u, w4C = 0u, w50 = 0u;
++            uint16_t w02 = 0u;
++            std::memcpy(&w02, ram + 0x36C642u, 2u);
++            std::memcpy(&w44, ram + 0x36C684u, 4u);
++            std::memcpy(&w48, ram + 0x36C688u, 4u);
++            std::memcpy(&w4C, ram + 0x36C68Cu, 4u);
++            std::memcpy(&w50, ram + 0x36C690u, 4u);
++            uint32_t active = 0u;
++            for (uint32_t i = 0u; i < 20u; ++i)
++            {
++                uint32_t probe = 0u;
++                std::memcpy(&probe, ram + 0x36C640u + i * 0xE0u + 0x44u, 4u);
++                if (probe != 0u)
++                    ++active;
++            }
++            std::cerr << "[chan:dump] tick=" << tick
++                      << " u16_02=0x" << std::hex << w02
++                      << " w44=0x" << w44
++                      << " w48=0x" << w48
++                      << " w4C=0x" << w4C
++                      << " w50=0x" << w50
++                      << std::dec << " active=" << active
++                      << std::endl;
++        }
 +
 +        // LOCAL DIAGNOSTIC (env-gated): watch the SIF completion queue head
 +        // and the flag word the guest spin loop polls.
