@@ -45,10 +45,17 @@ def scan(elf, targets):
     while pos < len(data):
         decoded = False
         const = {30: GP}  # capstone id for $gp
+        reset_next = False
         for ins in md.disasm(data[pos:], vaddr + pos):
             decoded = True
             mnemonic = ins.mnemonic
             ops = ins.operands
+            # A branch's delay slot still belongs to the block that set up its
+            # registers, so the constant table is cleared only afterwards.
+            if reset_next:
+                reset_next -= 1
+                if reset_next == 0:
+                    const = {30: GP}
             if mnemonic == "lui" and len(ops) == 2 and ops[0].type == capstone.CS_OP_REG:
                 const[ops[0].reg] = (ops[1].imm << 16) & 0xFFFFFFFF
             elif (mnemonic in ("addiu", "daddiu", "addi", "ori") and len(ops) == 3
@@ -72,7 +79,7 @@ def scan(elf, targets):
                   and mnemonic not in KEEP):
                 const.pop(ops[0].reg, None)
             if mnemonic in BRANCHES or mnemonic.startswith("b"):
-                const = {30: GP}
+                reset_next = 2
             pos = ins.address - vaddr + ins.size
         if not decoded:
             pos += 4

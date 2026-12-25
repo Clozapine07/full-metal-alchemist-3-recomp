@@ -4082,6 +4082,57 @@ worker never gets a job, `0x14FD80` never runs, and the FMV never starts. The
 savestate oracle is still the cheapest way to learn the dispatch, and it still
 needs a GUI-driven `.p2s`.
 
+### 9.93 The FMV start is gated on one channel-status bit that nothing sets
+
+**A. The task dispatcher is live.** `0x161A90` loads `[gp-31128]` (`0x32B6D8`),
+then `lw v0,8(v0)` and `jalr ra,v0` with `a0 = task+0x50`. `0x161860` is the
+registrar: `lw v1,-31128(gp)` then `sw a0,8(v1)`, i.e. it installs the step
+function into the current task object.
+
+**B. The movie start is `0x271D00`.** It stores state `0x8A` at `+508` and
+registers `0x271C10` through `0x161860` (`lui a0,0x0027` at `0x271D10`, `addiu
+a0,a0,0x1C10` in the `jal` delay slot at `0x271D18`). `0x271C10` then calls
+`0x14FD80` at `0x271C2C` — the worker's state machine from §9.92D.
+
+**C. `0x271D00` has exactly one reference.** `tools/const_scan.py`-style constant
+tracking finds `addiu $a0,$a0,0x1d00` at `0x271F88` only. That site is guarded by
+two tests: `jal 0x154E10` with `a0=0` followed by `andi v0,0x2000` (`0x271F50`-
+`0x271F5C`), and `[s1+0x1E4]`-indexed word `& 1` (`0x271F64`-`0x271F78`).
+
+**D. `0x154E10(i)` is the channel status getter.** It returns
+`[0x36C640 + i*0xE0 + 0x50]` (`sll v0,v1,3; subu v0,v0,v1; sll v1,v0,5` = `i*0xE0`,
+then `lui v0,0x0037; addiu v0,v0,-0x39c0`). For `i=0` that is `[0x36C690]` — the
+same word `0x1644c0` tests with `& 0x2000` (§13). So the intro stall and the FMV
+start are the *same* missing bit, not two independent gaps.
+
+**E. Address correction.** The displacement is `-0x39C0`, so the table is
+`0x36C640`, **not** `0x37C640`; the "second channel table `0x37C640`" wording in
+§9.86/§9.91 is wrong and is superseded here. `0x36C640` is materialised at 78
+sites (`0x15480C` … `0x157944`), so the table is heavily used; only its `+0x50`
+status word is never written with a non-zero value.
+
+**F. Nothing sets bit `0x2000`.** Scanning 13 instructions after each of the 78
+table-base sites finds exactly two stores to `+0x50`: `0x1571D8`
+(`sw $zero,+80($v1)`), reached from `0x1571B4` and `0x1571D0`. Both write zero.
+`tools/const_scan.py` reports zero direct references to `0x36C690` because every
+access is `base + 0x50` on a dynamically indexed pointer.
+
+**G. `PS2X_MEM_WATCH` cannot confirm this in the current build.**
+`PS2_IF_AGRESSIVE_LOGS` expands to `((void)0)` unless the aggressive-log build
+flag is defined (`ps2_log.h:206`/`223`), so `PS2X_MEM_WATCH` produced zero
+`mem:watch` lines. `PS2X_RANGE_WATCH` is a *code*-range watch (branch targets),
+not a memory watch, and also produced zero lines for `0x36C640:0x36C740`.
+
+**H. Tool fix.** `tools/const_scan.py` cleared its constant table on the branch
+instruction itself, which discarded delay-slot materialisation and made
+`0x271C10` look unreferenced. It now clears two instructions later, so a `lui`
+plus a `jal`-delay-slot `addiu` resolves. This is what exposed §9.93C.
+
+**I. Consequence.** Gate 1 reduces to one word: `[0x36C690] & 0x2000`. The next
+step is to find the runtime-visible event that should set it — most plausibly the
+channel-open/stream-start call whose `+0x50` store is missing — rather than
+forcing `g634` or the queue reload, both already negative.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
