@@ -3468,6 +3468,38 @@ through a different call site. Option (2) can be tested statically by checking
 whether any other site references the `0x337040` RPC packet or the `0x1019` RPC
 id used at `0x12FED4`.
 
+### 9.79 The whole RPC layer is unreachable, not just the bind
+
+**A. Nine sites reference the `0x337040` RPC packet.** `lui 0x33` + `addiu 0x7040`
+resolves at `0x12D26C`, `0x12D41C`, `0x12D5DC`, `0x12D72C`, `0x12DC1C`,
+`0x12DDE4`, `0x12DF2C`, `0x12E0BC` and `0x12FECC`. The first eight are
+`sceSifCallRpc` sites; the last is the bind.
+
+**B. The RPC id `0x1019` is unique to the bind.** `addiu ..., 0x1019` occurs at
+`0x12FED0` (the bind) and at `0x1892F8`, `0x192324`, `0x2D3850`, which are data
+or unrelated immediates, so no second bind site exists.
+
+**C. A representative call site never runs.** `0x12D26C` sets up
+`sceSifCallRpc(packet=0x337040, func=5, a2=0, a3=0x34B100, t0=0x20,
+t1=0x34B0C0, t2=4, t3=0)` and calls `0x10C068` at `0x12D2AC`.
+`PS2X_SRC_WATCH=0x12d2ac` gives zero hits over 25 s.
+
+**D. Its whole call chain is dead.** `0x12D2AC` lives in `0x12D190`, whose only
+referrer is `0x130D84` inside `0x130D80`. `PS2X_BRANCH_WATCH=0x12d190` and
+`=0x130d80` both give zero hits, and `0x130D80` has no static xref and no pointer
+word.
+
+**E. Consequence.** Every RPC entry point — bind and all eight call sites — is
+unreachable, and the reachability chain terminates at `0x130D80`, which nothing
+references. The RPC layer is therefore not "blocked"; it is never entered. That
+is consistent with §9.74 G (zero `sceSifBindRpc`/`sceSifCallRpc` lines) and
+§9.71 A (IPU `0x101820` never dispatched).
+
+**F. Next session.** Work backwards from `0x130D80`: find what should call it
+(it has no xref, no pointer word and no branch target, so it is reached by a
+computed dispatch or it is genuinely dead), and confirm whether the movie path is
+gated behind it. This is now the single highest-value unknown for gate 1.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
