@@ -3616,6 +3616,48 @@ driven.
 or submits, and why `gif`/`dispfb1` still do not move. The IPU path
 (`0x101820`) remains the gate-1 target.
 
+### 9.82 Differential against ps2-native-recomp: the divergence is the IOP stand-in
+
+**A. The comparator completes the handshake ps2recomp cannot.**
+`ps2run.exe --disc games/fma3/disc.iso --game-dir games/fma3 --frames 600
+--frame-every 120` exits 0 and logs
+`[sif] IOP reboot requested with "rom0:UDNL cdrom0:\IOPRP255.IMG;1"`, then
+`[sif] the IOP image ... holds 15 modules`, and
+`[sif] 15 we stand in for: LOADCORE, SIFCMD, SIFMAN, THREADMAN, IOMAN,
+MODLOAD, FILEIO, CDVDMAN, CDVDFSV, LOADFILE, TIMEMANI, ROMDRV, EESYNC,
+SYSCLIB, STDIO`.
+
+**B. It answers the exact command ps2recomp drops.**
+`[sif] EE binds by server id: ... 0x80000003 x1 ...` shows the boot handshake
+command `0x80000003` — the one `0x1110F8` sends and `0x12CB18` retries forever
+in ps2recomp — is bound and answered. `[sif] commands from the EE: 0x80000002
+x2 0x80000008 x1 0x80000009 x13 0x8000000A x505` follows.
+
+**C. The RPC layer is live there, dead here.**
+`[sif] EE calls by server id: 0x00001010 x74 0x80000003 x3 0x80000006 x10
+0x80000100 x6 0x80000400 x7 0x80000592 x2 0x80000593 x163 0x80000595 x158
+0x80000597 x1 0x8000059A x81`, with servers registered at `0x80000100`,
+`0x80000101`, `0x80000400` and `0x00001010`. In ps2recomp every one of those
+call sites is unreachable (§9.79).
+
+**D. The render pipeline is driven there.**
+`[gif] path 2 tags: packed 306991 reglist 100652 image 1841` and
+`[vif1] ... 50:101802 51:3682` show GIF and VIF1 carrying real traffic. In
+ps2recomp `gif=0` and `vif=5` with no packet growth.
+
+**E. Conclusion.** The first divergence is the IOP reboot itself, not any EE
+code path. `PS2X_FORCE_SIFSTAT` and `PS2X_SIF_BOOT_READY` are masking a missing
+IOP/SIF completion callback: ps2recomp stubs SIF and never stands in for the
+IOP image, so `0x32CB80` is never set, SIF reg 4 never reaches `0x40000`, and
+thread 4 never leaves `WaitSema`. The native comparator proves the game needs a
+real IOP stand-in, which is the missing subsystem rather than a bug in the EE
+recompilation.
+
+**F. Next session.** Either port the native IOP stand-in path or make the SIF
+stub answer the boot handshake and signal the registered DMAC/INTC handlers, so
+`PS2X_FORCE_*` probes are no longer required. Gate 1 stays open until `gif` and
+`dispfb1` move without probes.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
