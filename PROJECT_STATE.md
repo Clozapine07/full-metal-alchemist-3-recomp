@@ -3392,6 +3392,55 @@ never completes for the one thread 5 needs.
 the `0x30F988` transaction — that is the last link before `sceSifBindRpc` runs
 and the movie service binds.
 
+### 9.77 Correction: thread 5 does not block; it exits because the state word is never 2
+
+§9.75 F and §9.76 concluded that `0x10C068` never returns and thread 5 blocks.
+**Both are retracted.** The cause was a probe blind spot, not a hang.
+
+**A. `jr ra` returns are invisible to `SRC_WATCH`.** `PS2X_SRC_WATCH` keys on
+`sourcePc` inside `dispatchGuestBranch`, which only sees inter-function
+transfers. A `jr ra` return and the caller's resume address are therefore never
+logged, so "return site never reached" proves nothing. This is the same class of
+blind spot as §9.73 (intra-function branches) and §9.75 C (`CreateThread`
+entries).
+
+**B. The call does return.** Watching a *call* site after the return instead:
+
+```
+[src:watch] JAL src=0x118524 -> 0x109000 ra=0x11852c a0=0x7 s0=0x14 hit=1
+```
+
+`0x118524` is only reachable through `0x1184FC` with `v0 >= 0`, so `0x10C068`
+completes and `0x1184A8` returns `0x14`.
+
+**C. `0x14` sends thread 5 to its exit.** `0x12FE24 beq v0, 0x14, 0x12FE68`, and
+`0x12FE68` sets `s0 = 1` then jumps to `0x12FEB8`. With `s0 = 1` the
+`beq s0, zero, 0x12FDF8` test fails, so control reaches `0x12FEC0
+beq zero, zero, 0x12FF18` and the thread exits normally.
+
+**D. The state word is only ever 0.** `PS2X_BRANCH_WATCH=0x12fc40` logs a single
+call:
+
+```
+[branch:watch] JAL -> 0x12fc40 src=0x15b32c ra=0x15b334 a0=0x0 hit=1
+```
+
+`0x12FC40` has no pointer word (`0x0012FC40` and `0x8012FC40` both absent from
+the image), so it is only ever called directly from `0x15B320` with `a0 = 0`.
+Combined with §9.75 D (no absolute reference to `0x32B104`, one gp-relative
+store), value `2` is never written by EE code.
+
+**E. Corrected root cause.** Thread 5 is a one-shot init thread that exits
+because `[0x32B104] != 2`. The `sceSifBindRpc` path at `0x12FEC8` is gated on
+that value, so it never runs. Either the state is meant to be written by the IOP
+over SIF (EE RAM is reachable by SIF DMA) or a producer is missing entirely;
+distinguishing those two is the next step.
+
+**F. Probe caveat (extends §9.73 E).** `BRANCH_WATCH`, `SRC_WATCH`,
+`RANGE_WATCH` and `IPU_WATCH` all observe only `dispatchGuestBranch`. They are
+blind to intra-function branches, `CreateThread` entries and `jr ra` returns. For
+any of those, watch a `jal`/`jalr` site past the point of interest instead.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
