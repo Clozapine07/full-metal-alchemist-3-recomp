@@ -4400,6 +4400,50 @@ useful Gate-1 signal on its own.
 but it records nothing: that call does not pass through the per-call hook, so the
 case is inferred from the registered state instead.
 
+### 9.100 The intro polls three channel bits and then loops on a state counter
+
+**A. Every channel bit the intro tests.** Scanning `0x163D00..0x164600` for a
+`jal 0x154E10` followed by a mask finds seven sites: `andi 0x2000` at `0x163E18`,
+`0x164008` and `0x1644D8`, and `and` with a constant at `0x163DA0`, `0x163DE0`,
+`0x163F90` and `0x163FD0`. The constants are `0x80080` (`lui 0x0008` + `ori 0x0080`
+at `0x163D98`/`0x163F88`) and `0x20020` (`lui 0x0002` + `ori 0x0020` at
+`0x163DD8`/`0x163FC8`). Because `+0x48 = ~u16 & 0xFFFF`, bits above 15 can never be
+set, so those two masks can only ever match bits `0x80` and `0x20`.
+
+**B. The probe now asserts all three.** `PS2X_FORCE_CHAN_STATUS` defaults to mask
+`0x20A0` (`0x2000 | 0x80 | 0x20`) and accepts a hex override such as
+`PS2X_FORCE_CHAN_STATUS=0x2000`. Rebuild reached `GAME_BUILD_OK`.
+
+**C. The chain still loops.** With all three bits asserted, the registrations via
+`0x161240` are `0x164130` 15 times, `0x163EC0` 14 times and `0x163D80` 14 times,
+plus the one-shot `0x164220`. `0x163D40` and `0x1639E0` are never registered. So the
+intro cycles `0x163EC0 <-> 0x163D80` and does not advance.
+
+**D. Why it loops.** `0x163EC0` sets `[s0+0x2C]=1` and `[s0+0x38]=0`, calls
+`0x15ABE0(7)`, `0x146A60`, `0x1469D0` and `0x145E70`, then registers `0x163D80`.
+`0x163D80` polls `0x80080` and `0x20020`, decrements `[s0+0x2C]` and calls
+`0x15FB30(1)`, then falls into `0x163E10`, which polls `0x2000` and switches on
+`[s0+0x2C]`: `1 -> 0x164130`, `0 -> 0x163D40`, otherwise `0x163E80`. Reaching
+`0x163D40` requires `[s0+0x2C]==0`, which requires the `0x80080` test to have
+matched, which requires bit `0x80` to be set at that instant.
+
+**E. The assert loses the same race as before.** The probe writes the status word on
+call return, but the updater at `0x154F90` recomputes `+0x50 = +0x48 & ~+0x4C`
+inside its own pass, so a poll taken inside a call can still read zero. That is why
+`[s0+0x2C]` stays 1 and the `0x163D40` branch is never taken.
+
+**F. The next gate is `0x1502B0`.** `0x163D40` calls `0x1502B0`, which reads the
+byte at `0x369155` and returns 0 when it is zero (`0x1502F0`-`0x150308`), and
+registers `0x1639E0` only in that case. So the intro's next real state is gated on
+`[0x369155] == 0` as well as on the channel bit.
+
+**G. Rendering unchanged.** Same captures report `gif=0`, `dispfb1=0x1400`,
+`vif=5`, `gsw=0`, `p2=4908`.
+
+**H. Baseline re-verified.** The 120 s soak reached `tick=7440` with
+`activeThreads=10`, `creates=9`, `exits=0`, `sp=0x1fbffd0`, `dma=1`, `vif=5`,
+`gif=0`, `dispfb1=0x1400`, `p2=3`, so the widened probe is inert when unset.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

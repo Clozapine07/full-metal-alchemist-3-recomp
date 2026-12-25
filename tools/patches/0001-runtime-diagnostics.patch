@@ -2887,7 +2887,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..ca86189 100644
+index e60e0ba..2bb93ff 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -2910,7 +2910,7 @@ index e60e0ba..ca86189 100644
  #include <cstring>
  #include <limits>
  #include <chrono>
-@@ -94,6 +97,11 @@ namespace
+@@ -94,6 +97,22 @@ namespace
      constexpr uint32_t kGuestHeapDefaultBase = 0x00100000u;
      constexpr uint32_t kGuestHeapDefaultAlignment = 16u;
      constexpr uint32_t kGuestHeapSafetyPad = 0x1000u;
@@ -2918,11 +2918,22 @@ index e60e0ba..ca86189 100644
 +    // Resolved once so the per-call hook pays a plain load when the probe is off.
 +    const bool g_chanPostCopyClear = std::getenv("PS2X_FORCE_CHAN_POSTCOPY") != nullptr;
 +    const bool g_chanForceStatus = std::getenv("PS2X_FORCE_CHAN_STATUS") != nullptr;
++    // The intro polls three channel bits: 0x2000 at 0x1644DC/0x163E18/0x164008, and the
++    // 0x80080 / 0x20020 masks at 0x163DA0/0x163DE0/0x163F90/0x163FD0, which can only match
++    // bits 0x80 and 0x20 because +0x48 = ~u16 & 0xFFFF. The value may override the mask.
++    uint32_t chanForceStatusMask = 0x20A0u;
++    const bool g_chanForceStatusInit = [] {
++        const char *statusSpec = std::getenv("PS2X_FORCE_CHAN_STATUS");
++        if (statusSpec != nullptr && statusSpec[0] == '0' &&
++            (statusSpec[1] == 'x' || statusSpec[1] == 'X'))
++            chanForceStatusMask = static_cast<uint32_t>(std::strtoul(statusSpec + 2, nullptr, 16));
++        return true;
++    }();
 +    const bool g_introTrace = std::getenv("PS2X_INTRO_TRACE") != nullptr;
      constexpr uint32_t kGuestHeapHardLimit = 0x01F00000u;
  
      constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
-@@ -676,6 +684,14 @@ bool PS2Runtime::canBindIopRpc(uint32_t sid) const noexcept
+@@ -676,6 +695,14 @@ bool PS2Runtime::canBindIopRpc(uint32_t sid) const noexcept
      return m_iopSubsystem->canBindRpc(sid);
  }
  
@@ -2937,7 +2948,7 @@ index e60e0ba..ca86189 100644
  ps2x::iop::RpcResult PS2Runtime::handleIopRpc(uint8_t *rdram, R5900Context *ctx, ps2x::iop::RpcRequest request)
  {
      auto scope = m_iopHost->enterCall(ctx, rdram);
-@@ -903,6 +919,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -903,6 +930,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
  
      m_cpuContext.pc = header.entry;
      m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
@@ -2945,7 +2956,7 @@ index e60e0ba..ca86189 100644
  
      uint32_t maxLoadedRdramEnd = kGuestHeapDefaultBase;
      uint32_t moduleBase = std::numeric_limits<uint32_t>::max();
-@@ -1058,6 +1075,14 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1058,6 +1086,14 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
          const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
          m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
          m_asyncCallbackStackTop = PS2_RAM_SIZE;
@@ -2960,7 +2971,7 @@ index e60e0ba..ca86189 100644
      }
  
      LoadedModule module;
-@@ -1222,6 +1247,34 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
+@@ -1222,6 +1258,34 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
  {
      pushDispatchPc(address);
  
@@ -2995,7 +3006,7 @@ index e60e0ba..ca86189 100644
      uint32_t slot = 0u;
      if (generatedFunctionTableSlot(address, slot))
      {
-@@ -1442,12 +1495,345 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1442,12 +1506,345 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
@@ -3343,7 +3354,7 @@ index e60e0ba..ca86189 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1871,158 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1882,158 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3463,16 +3474,16 @@ index e60e0ba..ca86189 100644
 +    {
 +        uint32_t *statusWord = reinterpret_cast<uint32_t *>(rdram + 0x36C690u);
 +        const uint32_t status = *statusWord;
-+        if ((status & 0x2000u) == 0u)
++        if ((status & chanForceStatusMask) != chanForceStatusMask)
 +        {
-+            *statusWord = status | 0x2000u;
++            *statusWord = status | chanForceStatusMask;
 +            static uint32_t s_asserts = 0u;
 +            if (s_asserts < 8u)
 +            {
 +                ++s_asserts;
 +                std::cerr << "[chan:assert] target=0x" << std::hex << targetPc
 +                          << " src=0x" << sourcePc
-+                          << " 0x" << status << " -> 0x" << (status | 0x2000u)
++                          << " 0x" << status << " -> 0x" << (status | chanForceStatusMask)
 +                          << std::dec << std::endl;
 +            }
 +        }
@@ -3502,7 +3513,7 @@ index e60e0ba..ca86189 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2629,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2640,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3535,7 +3546,7 @@ index e60e0ba..ca86189 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2873,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2884,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3554,7 +3565,7 @@ index e60e0ba..ca86189 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2457,6 +3023,7 @@ void PS2Runtime::run()
+@@ -2457,6 +3034,7 @@ void PS2Runtime::run()
      m_cpuContext.r[5] = _mm_setzero_si128();
      m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
      m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
@@ -3562,7 +3573,7 @@ index e60e0ba..ca86189 100644
      m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
      m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
      m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
-@@ -2509,12 +3076,216 @@ void PS2Runtime::run()
+@@ -2509,12 +3087,216 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3779,7 +3790,7 @@ index e60e0ba..ca86189 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3304,188 @@ void PS2Runtime::run()
+@@ -2533,12 +3315,188 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
