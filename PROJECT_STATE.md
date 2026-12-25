@@ -3948,6 +3948,32 @@ boot sequence, after the memory-card stage that is still not passed.
 70 s the run reaches `tick=4080` with `gif=0`, `dispfb1=0x1400`, `dma=455`,
 `p2=77620` — the display mode changed to 512x448 but nothing further moved.
 
+### 9.90 MCSERV init is correct; the savestate diff is blocked
+
+**A. The MCSERV call is `CMD_INIT`.** `PS2X_STREAM_RPC_TRACE` shows
+`sid=0x80000400 fno=0xfe send=0x332140/48 recv=0x333680/12` with an all-zero send
+buffer. ps2sdk `iop/memorycard/mcserv/src/mcserv.c:142` maps `0xFE` to `CMD_INIT`
+under `BUILDING_XMCSERV`, calling `sceMcInit()`.
+
+**B. The reply layout is `mcRpcStat_t`.** `common/include/libmc-common.h:143-149`
+defines it as `{ s32 result; u32 mcserv_version; u32 mcman_version; }` — 12 bytes,
+matching the observed `recv=0x333680/12`.
+
+**C. The reply is exactly right.** The words are `0x0 0x210 0x222`, i.e.
+`result = 0 = sceMcResSucceed` (`libmc-common.h:157`), `mcserv_version = 0x210`,
+`mcman_version = 0x222`. ps2sdk's own comment at `mcserv.c:13` states the last SDK
+has "MCSERV module version 0x2,0x10", i.e. `0x210`. So the card check passes with
+the correct version handshake and is not the blocker.
+
+**D. The savestate diff is blocked.** `pcsx2-ref/sstates` exists but contains no
+`.p2s`/`.p2s.zst` file, and PCSX2 cannot be driven headlessly here (`-batch` exits
+early on ISO paths, PINE has no `pcsx2.sock`). A RAM diff at tick 4080 therefore
+needs a snapshot that does not exist yet.
+
+**E. Next session.** Either capture a savestate through the PCSX2 GUI, or continue
+on the EE side: find what the guest does with the MCSERV success reply and why the
+scene transition after it never fires.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
