@@ -4318,6 +4318,11 @@ template copy restores `0xFFFF` roughly every 0.4 s. A clearer therefore has to 
 between copies. Thread 10 is ruled out; the remaining candidates are a DMA or INTC
 completion handler that runs on the interrupt path rather than in a guest thread.
 
+**G. Baseline re-verified after the probes.** The 120 s soak on this build reached
+`tick=7320` with `activeThreads=10`, `creates=9`, `exits=0`, `sp=0x1fbffd0`,
+`dma=1`, `vif=5`, `gif=0`, `dispfb1=0x1400`, `p2=3`, so the added probes are inert
+when their environment variables are unset and the floor is unchanged.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
