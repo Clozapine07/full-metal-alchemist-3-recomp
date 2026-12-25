@@ -2119,43 +2119,54 @@ runtime or via the PCSX2 reference (real boot's task-creation order).
 | 2 | Minimal recomp of generated C++ | 100% | **PASS** - 43,481 TUs, zero unhandled instructions |
 | 3 | Host build of generated game target | 100% | **PASS** - `ps2EntryRunner.exe` |
 | 4a | EE boot: CRT init, heap, SIF init (INIT_CMD/SET_SREG/CHANGE_SADDR) | 100% | **PASS** |
-| 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 95% | EE packet protocol routed to ps2xIOP; LOADFILE/IOP-heap/CDVDFSV HLE routes; real IRX servers dispatch |
-| 4c | VBlank IRQ + multi-thread scheduling | 97% | 10 guest threads live (prio-0 dispatcher 0x109ce0 now creates, patch 0002); stream consumer drains 0x336700 |
+| 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 60% | EE packet protocol routed to ps2xIOP, but the boot handshake `0x80000003` is never answered, so SIF reg 4 stalls at `0x20000` and the RPC layer stays unreachable (§9.79, §9.82) |
+| 4c | VBlank IRQ + multi-thread scheduling | 97% | 10 guest threads live (prio-0 dispatcher 0x109ce0 now creates, patch 0002); thread 4 blocks on `WaitSema(0x1f)`/`WaitSema(0x20)` because DMAC cause 1 and INTC cause 0 are never dispatched (§9.81) |
 | 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD) | 85% | all nine disc IRX load/start; real RPC servers registered; PADMAN completes the DS2 detect/config handshake |
-| 4e | Display / GS init | 65% | GsPutIMR, GsSetCrt, GIF DMA active; frame uploads; no drawn frame |
+| 4e | Display / GS init | 65% | GsPutIMR, GsSetCrt, GIF DMA active; frame uploads; no drawn frame (`gif=0`, `dispfb1=0x1400`) |
 | 5 | Disc / file I/O, audio, title/menu, gameplay | 10% | CDVD HLE search/read serving boot files; MUSDVD stream active; title not reached |
 
 **Rough overall: ~42% of boot-to-title bring-up.**
 
 ## 11. Active blocker
 
-PCSX2 reference (9.41) corrected the picture: the recomp is **not** deadlocked --
-its main loop cycles every frame (sema 28 signalled 273x). The real console boots
-and renders the whole opening and has `g634`=1; the recomp runs the logic but
-never advances to a drawing scene (`gif=0` always), because a prio-0 command
-dispatcher thread (`0x109ce0`) was being rejected at create time
-(`KE_ILLEGAL_PRIORITY`). That is **fixed** (patch 0002, verified: 10 threads, the
-dispatcher now runs).
+§9.80-§9.82 supersede §9.41-§9.67. The blocker is no longer an EE code path: it
+is the **missing IOP reboot / SIF completion stand-in**, plus the **DMAC cause 1
+and INTC cause 0 completions** that the stub never delivers.
 
-The remaining blocker (refined in 9.42 by live PCSX2 debug): interrupt delivery is
-**fine** -- vblank/SIF/VIF handlers fire and the vblank -> worker(sema 27) ->
-main(sema 28) frame-sync chain is healthy. The four never-signalled semas
-(3/32/53/69) are command/event semas posted by vtable-dispatched game code that
-never runs because the scene never starts, not by a missing interrupt. Two fronts:
-(a) **the recomp never produces display output** -- `displayFbp` stays 0 and it
-never shows the opening FMV that HW plays, so it diverges before the movie even
-displays (a GS/display-init or IPU/FMV path gap); (b) **g634 gates the 3D scene
-system**, set only at the FMV->3D transition -- its true writer (a computed/indirect
-store, not `FUN_001576D0`) is to be captured via the write BP left armed on
-`0x32b634` in the PCSX2 reference. Front (a) is earlier and likely primary.
+**A. The boot init never completes.** The CRT `0x10012C` calls `0x12CAF0` at
+`0x1001B8` (verified: `JAL -> 0x12caf0 src=0x1001b8 hit=1`), but it stalls inside
+`0x10B828` at the spin `0x10B980`, which polls `read32(0x32CB80)` — a word only
+ever zeroed by `0x10B210` and set by no EE instruction. `main` (`0x112290`) is
+never entered. The next loop waits for SIF reg 4 bit `0x40000` (BOOTEND) while the
+log shows `0x20000`.
 
-**9.43 collapses (a) and (b) into one root:** the display/GS/IPU pipeline is present
-and fine -- it just has nothing to render. The recomp drives the hardware only at
-boot (one 2D sprite pass to FBP 112) then goes idle (DMA/GIF/GS counters frozen),
-and never drives the IPU, so it does not even attempt the FMV. The single blocker is
-that the game never advances past early init to the stage that drives continuous
-rendering. Next tool: the armed g634 write BP on the PCSX2 reference, and/or EE
-execution tracing of the stuck steady-state loop.
+**B. Seeding those two bits unblocks the init.** With `PS2X_FORCE_SIFSTAT=1
+PS2X_SIF_BOOT_READY=1`, `JAL -> 0x132eb0 src=0x12cd54 a0=0x1c hit=1` fires and the
+packet descriptors seed to `0x360960=0x800c0`, `0x360968=0x2000c0`.
+
+**C. Thread 4 then blocks on unsignalled semaphores.** Thread 4
+(`entry=0x132760`) creates semaphores `0x1f`/`0x20` at `0x3609B0`/`0x3609B8`,
+registers `AddDmacHandler(1, 0x132D30)` and `AddIntcHandler(0, 0x132D70)`, then
+blocks at `0x132924` on `WaitSema(0x20)`. Those two handlers are the only
+signallers, and `dispatchIrq` is never called with DMAC cause 1 or INTC cause 0.
+
+**D. Forcing the causes dispatches the callback.** With `PS2X_FORCE_IRQ=1`,
+`dmac=1 cause=1` dispatches 1549 times and `dmac=0 cause=0` 2718 times at
+`mask=0xffffffff enabled=1`; the busy flag `0x36097A` clears `1`→`0` by tick 60
+and `JALR -> 0x164260 src=0x137a18 ra=0x137a20` fires.
+
+**E. The differential proves the missing subsystem.** `ps2-native-recomp` loads
+`IOPRP255.IMG`, stands in for 15 IOP modules, answers `0x80000003`, serves
+`0x80000593 x163` / `0x80000595 x158` / `0x8000059A x81` RPC calls and drives
+`[gif] path 2 tags: packed 306991`. ps2recomp stubs SIF and never does any of it.
+
+**F. Gate 1 is still open.** `gif=0` and `dispfb1=0x1400` are unchanged and
+`PS2X_IPU_WATCH` records zero hits with `0x101820` never dispatched. `dma` rises
+1→246 and `p2` 3→35121, and `0x164260` runs its packet loop
+(`0x16431C`/`0x164408`/`0x164414`) but slowly — 4000 iterations in 25 s — so it
+never reaches `0x164474`. The next work is to make the SIF stub answer the boot
+handshake and deliver the two interrupt completions without probes, then re-check
+the loop pace.
 
 ### 9.59 A much-earlier, uncommitted-work-era boot regression (not yet root-caused)
 
@@ -3658,6 +3669,40 @@ stub answer the boot handshake and signal the registered DMAC/INTC handlers, so
 `PS2X_FORCE_*` probes are no longer required. Gate 1 stays open until `gif` and
 `dispfb1` move without probes.
 
+### 9.83 The SIF IOP stand-in replaces every force probe
+
+**A. One env gate replaces three.** `PS2X_SIF_IOP_STANDIN=1` (off by default) does
+three things the stub never did: it raises `SIF_STAT_BOOTEND` (`0x40000`) when the
+guest writes reg 4 with CMDINIT only, it publishes the DMA completion word at
+`0x32CB80` after a completed transfer, and it dispatches DMAC cause 1 and INTC
+cause 0 so thread 4 leaves `WaitSema`.
+
+**B. It works with no force probes at all.** Running with only
+`PS2X_SIF_IOP_STANDIN=1`: `JALR -> 0x164260 src=0x137a18 ra=0x137a20
+a0=0x201180 hit=1` fires, `0x36097A` reads `0x0` from tick 30, `dma=137`,
+`p2=18217`, `activeThreads=10`, and `pc=0x12ce98` — main is running instead of
+parking at `0x1275a4`. `PS2X_FORCE_SIFSTAT`, `PS2X_SIF_BOOT_READY`,
+`PS2X_FORCE_WATERMARK` and `PS2X_FORCE_IRQ` are all unnecessary.
+
+**C. The packet loop completes, so it was never slow.** With the stand-in,
+`0x164474` and `0x164480` both fire (`JAL src=0x164474 -> 0x146a40`,
+`JAL src=0x164480 -> 0x146bb0`). The earlier 4000-iterations-per-25 s reading was
+the callback being dispatched once per frame under `PS2X_FORCE_IRQ`, not real
+guest work; the loop reaches its tail immediately once dispatch is correct.
+
+**D. Gate 1 still fails, and the gap moved downstream.** `gif=0` and
+`dispfb1=0x1400` are unchanged and `PS2X_IPU_WATCH` still records zero hits with
+`0x101820` never dispatched. Path-2 packets are submitted (`p2=18217`) and
+`ps2_vif1_interpreter.cpp:327/501` pass `drainImmediately=true`, so the arbiter
+does drain into `m_gs.processGIFPacket`; `gsw=0` is not the gate because
+`gsWriteCount` only counts privileged GS register writes
+(`ps2_memory.cpp:1225`), not GIF packet processing. The remaining question is
+what `processGIFPacket` does with those path-2 packets and why no framebuffer
+swap follows.
+
+**E. Next session.** Trace `m_gs.processGIFPacket` for the path-2 stream and find
+why `dispfb1` never changes; then re-check the IPU path (`0x101820`).
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
@@ -3691,7 +3736,7 @@ loaded, PADMAN DS2 config, VBlank IRQ, `dma=1`, `vif=5`) is the floor.
 
 | # | Gate | Pass criteria | Fail signal |
 |---|---|---|---|
-| 1 | Opening FMV starts | `PS2X_STREAM_PROBE` logs `0x271c10` (or `0x1505f0`/`0x1576d0`); `gif` counter > 0; IPU decodes frames | `pc` parked at `0x1275a4`, `gif=0`, intro state parked at `0x1644c0`, no stream probe hit |
+| 1 | Opening FMV starts | `PS2X_STREAM_PROBE` logs `0x271c10` (or `0x1505f0`/`0x1576d0`); `gif` counter > 0; IPU decodes frames | `pc` parked at `0x1275a4`, `gif=0`, `dispfb1=0x1400`, `0x101820` never dispatched, SIF reg 4 stuck at `0x20000` |
 | 2 | FMV renders | Non-black frames reach DISPFB; `dispfb1` changes from the boot value `0x1400` | `dispfb1` frozen at `0x1400` |
 | 3 | Attract / title | Title screen reached; `0x32b634` set; scene task list head `0x32B6D0` non-empty | task list head stays 0 |
 | 4 | Menus and 3D scenes | Menu navigation responds to pad input; 3D scene draws with VU1 microprograms | pad input ignored, no VU1 program run |
@@ -3705,38 +3750,37 @@ standing instruction not to ship a one-off FMV hack.
 
 ### Open blocker for gate 1
 
-§9.67 supersedes the "missing writer of `[0x36C688]`" lead: there is no missing
-writer. The `0x2000` bit in `[0x36C690]` is a fade/ramp completion flag, and it
-is masked out at the source because `[ch+2]` is `0xFFFF` from the memcpy template
-at `0x11e550` (caller `0x118f64`), so `~[ch+2] & 0xFFFF == 0` at `0x155548`.
+§9.80-§9.82 supersede §9.67. The gate is not an EE code path: it is the missing
+IOP reboot / SIF completion stand-in plus the DMAC cause 1 and INTC cause 0
+completions.
 
-The stream-scene task `FUN_00271C10` is still never dispatched. §9.65 traces the
-whole intro state machine and pins the stall to one instruction:
+The CRT `0x10012C` calls `0x12CAF0` at `0x1001B8` (`JAL -> 0x12caf0
+src=0x1001b8 hit=1`), but it stalls inside `0x10B828` at the spin `0x10B980`,
+polling `read32(0x32CB80)` — a word only ever zeroed by `0x10B210` and set by no
+EE instruction. `main` (`0x112290`) is never entered, and the next loop waits for
+SIF reg 4 bit `0x40000` (BOOTEND) while the log shows `0x20000`.
 
-```
-0x164710 -> 0x1646d0 -> 0x164670 -> 0x164640 -> 0x1645d0 (x3) -> 0x164530 -> 0x1644c0  (parks)
-0x1644c0: 0x154e10(0) & 0x2000   ==   [0x36C690] & 0x2000   ==   0
-```
+Seeding both bits (`PS2X_FORCE_SIFSTAT=1 PS2X_SIF_BOOT_READY=1`) makes
+`JAL -> 0x132eb0 src=0x12cd54 a0=0x1c hit=1` fire and seeds the descriptors to
+`0x360960=0x800c0`, `0x360968=0x2000c0`. Thread 4 (`entry=0x132760`) then blocks
+at `0x132924` on `WaitSema(0x20)` after `WaitSema(0x1f)`; those semaphores are
+signalled only by `0x132D30` (`AddDmacHandler(1, …)`) and `0x132D70`
+(`AddIntcHandler(0, …)`), and `dispatchIrq` is never called with DMAC cause 1 or
+INTC cause 0. Forcing them (`PS2X_FORCE_IRQ=1`) dispatches 1549 and 2718 times,
+clears the busy flag `0x36097A` `1`→`0` by tick 60, and fires
+`JALR -> 0x164260 src=0x137a18 ra=0x137a20`.
 
-`0x36C690` is `[0x36C688] & ~[0x36C68C]`, computed at `0x156ecc` inside
-`0x154f90`, which runs every frame for channels 0 and 1. It stays 0 because
-`0x157330` resets the channel every frame while `(0x32B634 & 0x32B638) == 0`,
-and `g634` is set only by `0x1576d0`, whose callers `0x1508b8` / `0x262860` /
-`0x275208` are never dispatched. The intro state and the channel gate therefore
-wait on each other.
+The differential against `ps2-native-recomp` confirms the missing subsystem: it
+loads `IOPRP255.IMG`, stands in for 15 IOP modules, answers `0x80000003`, serves
+`0x80000593 x163` / `0x80000595 x158` / `0x8000059A x81` RPC calls and drives
+`[gif] path 2 tags: packed 306991`, none of which ps2recomp does.
 
-Two env-gated probes were run and both are negative: `PS2X_FORCE_G634=1` holds
-`0x32B634=1` but leaves `0x36C690` at 0 and the state parked, and
-`PS2X_FORCE_QUEUE_RELOAD=0x1000` holds the `0x1370c0` countdown non-zero but the
-dispatch path `0x137970` is still not reached. So the missing trigger is upstream
-of the intro state machine, not inside it.
-
-The callback `0x164260` that `0x1644c0` registers into slot `0xC81` of the
-`(block, slot)` table at `0x360A20` is appended and then discarded every frame by
-the `0x1370c0` teardown at `0x137b48`, because the reload `[0x32B510]` is only
-ever stored as 0. That queue is a red herring: its dispatch path `0x137970` is
-dead code (no branch target, reachable only past the always-taken
-`0x137964 beq zero,zero`), so `0x164260` is not called on hardware either.
+Gate 1 still fails: `gif=0`, `dispfb1=0x1400` unchanged, `PS2X_IPU_WATCH` zero
+hits, `0x101820` never dispatched. `dma` rises 1→246 and `p2` 3→35121, and
+`0x164260` runs its packet loop (`0x16431C`/`0x164408`/`0x164414`) at 4000
+iterations per 25 s, never reaching `0x164474`. Next: make the SIF stub answer the
+boot handshake and deliver both interrupt completions without probes, then
+re-measure the loop pace.
 
 The forward chain to the gate is proven: `FUN_00271C10 -> 0x1505f0` (only jal
 `0x271c78`) `-> 0x1508a8/0x1508b8 -> 0x1576d0 -> g634 = 1`. `0x1505f0` is never

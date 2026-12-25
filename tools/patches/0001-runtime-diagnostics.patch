@@ -1915,7 +1915,7 @@ index cca90fa..7233963 100644
 +    uint16_t hostPadButtons();
  }
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
-index 21b7659..f0b2fcc 100644
+index 21b7659..1ea1779 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 @@ -6,8 +6,10 @@
@@ -2320,7 +2320,7 @@ index 21b7659..f0b2fcc 100644
                  }
                  if (runtime)
                  {
-@@ -758,7 +1069,50 @@ namespace ps2_stubs
+@@ -758,7 +1069,68 @@ namespace ps2_stubs
              return;
          }
  
@@ -2369,10 +2369,28 @@ index 21b7659..f0b2fcc 100644
 +        }
 +        if (outgoing.empty())
 +            ps2_syscalls::dispatchDmacHandlersForCause(rdram, runtime, 5u);
++
++        // Env-gated IOP stand-in (off by default): the guest's boot init FUN_0010b828 spins at
++        // 0x10B980 on FUN_0010b110(0), which only reads the SIF command-completion word at
++        // 0x32CB80. That word is zeroed by FUN_0010b158 and set by no EE instruction, so the spin
++        // is infinite and main (0x112290) is never entered. A completed DMA is exactly what the
++        // real IOP writes there, so publish it here. Thread 4 (0x132760) additionally blocks on
++        // WaitSema(0x1f)/WaitSema(0x20), whose only signallers are AddDmacHandler(1, 0x132D30) and
++        // AddIntcHandler(0, 0x132D70); deliver both completions so it leaves WaitSema.
++        if (std::getenv("PS2X_SIF_IOP_STANDIN") != nullptr)
++        {
++            if (uint8_t *completion = getMemPtr(rdram, 0x32CB80u))
++            {
++                const uint32_t done = 1u;
++                std::memcpy(completion, &done, sizeof(done));
++            }
++            ps2_syscalls::dispatchDmacHandlersForCause(rdram, runtime, 1u);
++            runtime->eeScheduler().dispatchIrq(false, 0u);
++        }
  
          setReturnS32(ctx, static_cast<int32_t>(allocateSifDmaTransferId()));
      }
-@@ -782,6 +1136,13 @@ namespace ps2_stubs
+@@ -782,6 +1154,22 @@ namespace ps2_stubs
                  prev = it->second;
              }
              g_sifRegs[reg] = value;
@@ -2382,6 +2400,15 @@ index 21b7659..f0b2fcc 100644
 +            if (reg == kSifRegBootStatus && std::getenv("PS2X_SIF_BOOT_READY") != nullptr)
 +            {
 +                g_sifRegs[reg] = value | 0x00040000u;
++            }
++            // Env-gated IOP stand-in (off by default): the guest writes reg 4 with CMDINIT only
++            // (0x20000), and the real IOP raises BOOTEND (0x40000) once the boot handshake
++            // command 0x80000003 completes. Nothing in the stub did that, so the boot wait at
++            // 0x12CB38 -> 0x111260 looped forever. Raise it here so the handshake completes
++            // without PS2X_SIF_BOOT_READY.
++            if (reg == kSifRegBootStatus && std::getenv("PS2X_SIF_IOP_STANDIN") != nullptr)
++            {
++                g_sifRegs[reg] = value | kSifStatBootEnd;
 +            }
              shouldLog = shouldTraceSifReg(reg) && g_sifSetRegLogCount < 128u;
              if (shouldLog)
