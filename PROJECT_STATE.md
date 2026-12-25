@@ -4516,6 +4516,13 @@ prove the producer never runs; the `0x14F5D0` call count is the decisive evidenc
 **F. Rendering unchanged.** `gif=0`, `dispfb1=0x1400`, `vif=5`, `gsw=0`,
 `p2=27294`.
 
+**G. Why case 0 and not case 6.** The first `0x369154` transition is
+`0x0 -> 0x106` from `0x109030` at `0x11a790`, so the byte is `0` at startup and
+becomes `6` only afterwards. Thread 10's single dispatch therefore happened while
+the byte was still `0`, which selects case 0 (`0x14FA90`) and explains the one
+`0x14BD90` call from `0x14FAAC`. After that the worker blocks on sema 69 and never
+dispatches again, so case 6 is never reached even though the byte is `6` by then.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
