@@ -2667,7 +2667,7 @@ index eeb72bc..3166d27 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..f06eda3 100644
+index e60e0ba..722c60b 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3241,7 +3241,7 @@ index e60e0ba..f06eda3 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2996,183 @@ void PS2Runtime::run()
+@@ -2509,12 +2996,204 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3324,6 +3324,27 @@ index e60e0ba..f06eda3 100644
 +            if (std::getenv("PS2X_FORCE_BUDGET") != nullptr)
 +            {
 +                m_memory.write32(0x32B58Cu, 0xFFFFFFFFu);
++            }
++            // Env-gated hypothesis probe (off by default): 0x137958 recomputes [gp-31460] from
++            // [gp-31588] (0x32B50C) minus the packet write pointer at the top of every drain, so the
++            // budget write above is always overwritten before the guard at 0x137A08 reads it.
++            // 0x32B50C is only ever seeded from descriptor[+8] at 0x137174, and that reload is gated
++            // on [0x32B118], which no instruction in the image ever sets. Seeding the watermark
++            // itself answers whether the unseeded allocator is what starves the drain and drops
++            // 0x164260.
++            if (std::getenv("PS2X_FORCE_WATERMARK") != nullptr)
++            {
++                m_memory.write32(0x32B50Cu, 0xFFFFFFFFu);
++            }
++            // Env-gated hypothesis probe (off by default): the boot init FUN_0012caf0 never reaches
++            // its packet-buffer setup FUN_00132eb0 because FUN_0010b828 spins at 0x10B980 on
++            // FUN_0010b110(0), which only reads the SIF command-completion word at 0x32CB80. That word
++            // is zeroed by FUN_0010b158 and never set by any EE instruction, so the spin is infinite
++            // and the descriptor stays unseeded. Seeding the completion word answers whether that
++            // spin is what blocks the whole movie pipeline.
++            if (std::getenv("PS2X_FORCE_SIFSTAT") != nullptr)
++            {
++                m_memory.write32(0x32CB80u, 1u);
 +            }
 +            if (std::getenv("PS2X_STREAM_WATCH") != nullptr && (tick % 60u) == 0u)
 +            {
@@ -3425,7 +3446,7 @@ index e60e0ba..f06eda3 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3191,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3212,136 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif

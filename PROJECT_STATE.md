@@ -3500,6 +3500,71 @@ is consistent with §9.74 G (zero `sceSifBindRpc`/`sceSifCallRpc` lines) and
 computed dispatch or it is genuinely dead), and confirm whether the movie path is
 gated behind it. This is now the single highest-value unknown for gate 1.
 
+### 9.80 The boot init never completes: two SIF handshake bits gate the whole pipeline
+
+**A. The drain's budget is recomputed every frame, so `PS2X_FORCE_BUDGET` was inert.**
+`0x137958` loads `[gp-31588]` (`0x32B50C`), subtracts the packet write pointer `s2`
+and stores the result to `[gp-31460]` (`0x32B58C`) *before* the slot loop starts.
+The guard at `0x137A08` (`sltu` against `0x80001`) therefore never sees a forced
+value, and `0x137A2C` rewrites it again after each dispatch.
+
+**B. The drain has an early-exit wipe, which is what WORD_WATCH saw.**
+`0x137110` branches to `0x137B48` when the descriptor pointer `[gp-31476]`
+(`0x32B57C`) is zero. `0x137B48` zeroes all 3232 slots of every group
+(`0x137B78`–`0x137B8C`) without dispatching. The normal path falls through
+`0x137B44` into the same wipe, so the wipe is unconditional at end of frame; the
+"write then clear" on `0x366E28` is this wipe, not a drain.
+
+**C. The watermark is never seeded.** `0x32B50C` is written only by `0x133490`
+(subtracts an aligned size, i.e. a downward allocator) and by `0x137174`
+(`watermark = descriptor[+8]`). The `0x137174` reload is gated on
+`[gp-32600]` = `0x32B118` being non-zero at `0x137170`. `0x32B118` is read only
+at `0x137164` and cleared at `0x13718C`; no instruction in the image ever sets
+it. `0x32B50C` lies past the file-backed segment end (`0x32B480`), so it is
+BSS-zero. `PS2X_MEM_WATCH=0x32B50C` reads `0x0` for a whole run.
+
+**D. The descriptor is never initialised.** `0x132EB0` seeds both descriptors
+(`[0]=base`, `[+8]=base+0x180000` via `0x160EC0(0x180000)`). At runtime
+`0x360960`, `0x360968` and `0x32B58C` all read `0x0`, so `0x132EB0` never ran.
+
+**E. `0x12CAF0` is reachable and is called once.** `0x12CC80` and `0x130D80` are
+mid-function labels, not entries (`0x12CC40`/`0x12CC60` are identical
+semaphore-init blocks in the same function; `0x130D80` is a loop-back target from
+`0x130DC4`), which retires the §9.79 D dead-end. The real entry is `0x12CAF0`,
+called from `0x1001B8` in the CRT `0x10012C` with `a0=[0x33B980]`.
+`PS2X_BRANCH_WATCH=0x12CAF0` gives `JAL -> 0x12caf0 src=0x1001b8 a0=0x0 hit=1`.
+
+**F. It stalls inside `0x10B828` at `0x10B980`.** `PS2X_SRC_WATCH` bisection:
+`0x12CAFC` fires, `0x12CB04` never does, so `0x1179E8` never returns; inside it
+`0x117A18` and `0x117A2C` fire but `0x117A34` does not, so `0x10B828` never
+returns; inside that `0x10B838`, `0x10B870`, `0x10B878` fire and then
+`0x10B980` spins (`hit=1..6` on `jal 0x10b110`). `0x10B110(i)` is just
+`read32(0x32CB80 + i*4)`, and `0x32CB80` is only ever zeroed (`0x10B210`);
+nothing in the EE code sets it. `main` (`0x112290`) is never entered.
+
+**G. The SIF boot handshake is what it waits on.** `0x1110F8` sends cmd
+`0x80000003`, sets `SMFLAG |= 0x40000` and calls `sceSifSetDma`; when that
+returns 0 it returns 0 at `0x11121C`, and `0x12CB18` retries forever. The next
+loop, `0x12CB38` → `0x111260`, waits for SIF reg 4 bit `0x40000` (BOOTEND);
+`PS2X_SIF_WATCH` shows reg 4 = `0x20000`.
+
+**H. Raising both bits unblocks the init.** With
+`PS2X_FORCE_SIFSTAT=1 PS2X_SIF_BOOT_READY=1` the run gives
+`JAL -> 0x132eb0 src=0x12cd54 a0=0x1c hit=1` and the descriptor is seeded:
+`0x360960=0x800c0`, `0x360968=0x2000c0`. With `PS2X_FORCE_WATERMARK=1` added the
+budget reads `0x17eef0` then `0xffdfee7f`, both passing the `0x80001` guard.
+
+**I. Remaining blocker: the descriptor busy flag never clears.** `0x36097A`
+(`descriptor[+0x1A]`) reads `0x1` for the whole run, so `0x132E10` always returns
+0, `0x1370C0` always takes the `0x137B48` wipe path, the `jalr` at `0x137A10`
+never fires and `0x164260` is still never dispatched. The release store is
+`sh zero, 0x1a(v0)` at `0x132A5C` inside `0x132A30` (part of `0x132988`), which
+runs only after the submitted packet is consumed.
+
+**J. Next session.** Find what consumes the queue pushed by `0x132E70`
+(`0x125C88(0x360930, &arg, 1)`) and clears `0x36097A`; that is now the only
+thing between the seeded descriptor and a live `0xC81` dispatch.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
