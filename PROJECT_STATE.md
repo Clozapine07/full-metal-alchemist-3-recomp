@@ -3363,6 +3363,35 @@ transaction whose IOP-side responder never answers) and why the IOP never
 replies, rather than adding a stub. `0x10C068` is the only call that needs to
 complete for the movie service to bind.
 
+### 9.76 The block is inside the RPC wait chain, not in a loop of `0x10C068`
+
+**A. `0x10C068` has no internal loop.** A 120-instruction dump shows only
+forward branches (`0x10C0C4`, `0x10C104`, `0x10C10C`, `0x10C150`, `0x10C158`,
+`0x10C194`, `0x10C1F0`) and no backward edge, so it cannot spin. The block is in
+a callee.
+
+**B. The lock acquire returns.** `0x10C0B8 jal 0x10B9F0` with `a0 = 0x32E400`
+(the RPC lock). `PS2X_SRC_WATCH=0x10c0c0,0x10c0b8` shows the return site reached
+repeatedly with varying `s1`/`s3`, so `0x10B9F0` completes.
+
+**C. The semaphore wait returns for other callers.** `0x10C18C jal 0x10B5D0`
+with `a0 = 0x8000000A` (a kernel semaphore id) is hit eight times in 25 s with
+`s1 = 0x30F110`, so that path returns and is re-entered.
+
+**D. The wait chain.** `0x10B5D0` forwards to `0x10B498` (`jal 0x10B498` at
+`0x10B5F8`), which is the semaphore syscall wrapper. So the RPC transaction waits
+on semaphore `0x8000000A`.
+
+**E. The block is specific to the `0x1184A8` transaction.** The `0x10C068`
+invocations observed above carry `s1 = 0x30F110`, whereas the one issued from
+`0x1184F4` carries `a0 = 0x30F988`, `s0 = 0x30F140`, and its return site
+`0x1184FC` is never reached. So `0x10C068` works for other transactions and
+never completes for the one thread 5 needs.
+
+**F. Next session.** Determine why semaphore `0x8000000A` is never signalled for
+the `0x30F988` transaction — that is the last link before `sceSifBindRpc` runs
+and the movie service binds.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
