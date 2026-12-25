@@ -3817,6 +3817,48 @@ it.
 **G. Gate 1 still fails.** `gif=0`, `dispfb1=0x1400`, no IPU dispatch. No code
 changed in this checkpoint, so the §9.85 soak result still describes the tree.
 
+### 9.86 The RPC layer is live and completes, but delivers no payload
+
+**A. The SIDs match ps2sdk `cdvdfsv` exactly.** `common/include/sifcmd-common.h`
+defines `SIF_CMD_RPC_END 0x80000008`, `RPC_BIND 0x80000009`, `RPC_CALL 0x8000000A`,
+`RPC_RDATA 0x8000000C`, and the header as `psize:8 / dsize:24 / dest / cid / opt`
+(min 1x16, max 7x16). `iop/cdvd/cdvdfsv/src/cdvdfsv.c:3320-3343` registers
+`0x80000592` cdinit, `0x8000059A` diskready, `0x80000593` cdvdscmds, `0x8000059C`
+diskready, `0x80000597` fscall and `0x80000595` cdvdncmds. The native comparator
+serves exactly those (`0x80000593 x163`, `0x80000595 x158`, `0x80000597 x1`,
+`0x8000059A x81`), confirming the title uses stock `cdvdfsv`.
+
+**B. `SifRpcClientData_t` layout matches the guest.** ps2sdk
+`common/include/sifrpc-common.h:130-143` gives `hdr` (16 bytes) then `command`
+`+0x10`, `buf +0x14`, `cbuf +0x18`, `end_function +0x1C`, `end_param +0x20`,
+`server +0x24`. The guest bind `0x10BE98` zeroes `cd+0x10` and `cd+0x24`, stores the
+allocated slot at `cd+0x00`, and writes `server+0x20 = sid`, `server+0x14 = self`,
+`server+0x1C = cd` — the same contract, so the FMA3 `+0x24` offsets are stock.
+
+**C. Bind is a local pool allocation, not an IOP lookup.** `0x10BE98` calls
+`0x10B9F0(0x32E400)`, which walks a free list at `pool+4` for `pool+8` entries and
+takes the first whose `+0x10` bit 0 is clear, stamping `(index<<16)|5`. So a
+non-null bind proves only that a slot was free, not that the IOP has the server.
+
+**D. The call path reaches `sceSifSetDma` and completes.** `0x10C068` →
+`0x10B5D0` → `0x10B498` (which validates `size-16 < 97`, i.e. 1..7 qwords, matching
+the ps2sdk header limit) → `0x1093A0` (syscall `0x77`, `sceSifSetDma`). Live:
+`JAL src=0x10b5a4 -> 0x1093a0` with `s1=0x14`, `0x10` and `0x40` qwords. It then
+waits at `0x10C210` (`WaitSema(cd+0x08)`) and deletes the semaphore at `0x10C218`.
+
+**E. Every wait is signalled.** `PS2X_SRC_WATCH=0x10C210,0x10C218` gives wait=10 and
+del=10, perfectly paired, with sema ids `0x5`, `0xa`, `0xc`, `0xe`. No `WaitSema`
+stays blocked on any SID, so the calls return 0 (success).
+
+**F. But no reply payload is delivered.** `PS2X_MEM_WATCH=0x30F99C:4,0x33153C:4`
+(the `cd+0x14` buffers for `cd=0x30F988` and `cd=0x331528`) reads `0x0` at every
+sample from tick 30 to tick 1440. The completion semaphore is raised without the
+IOP writing a reply buffer, so the guest sees success with empty data.
+
+**G. Next session.** Make the SIF stand-in write the reply payload for the
+`cdvdfsv` SIDs (`0x80000592`/`0x93`/`0x95`/`0x97`/`0x9A`) before signalling the
+completion semaphore, then re-check whether the memory-card stage advances.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

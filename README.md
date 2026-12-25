@@ -156,6 +156,17 @@ stores off a `lui 0x1200` base (both `sw $zero, 0x3000`), so DISPFB1 is never
 programmed. `0x1017D0` polls IPU_CMD at `0x10003C00`, not a flip, so the IPU is
 not waiting on the swap.
 
+**§9.86 finding:** the RPC layer is live and completes but delivers no payload. The
+SIDs match ps2sdk `cdvdfsv` exactly (`0x80000592` cdinit, `0x80000593` cdvdscmds,
+`0x80000595` cdvdncmds, `0x80000597` fscall, `0x8000059A` diskready), and the guest
+`SifRpcClientData_t` uses the stock layout (`server` at `+0x24`). Bind `0x10BE98` is
+a local pool allocation via `0x10B9F0(0x32E400)`, so a non-null bind only proves a
+free slot. The call `0x10C068` reaches `sceSifSetDma` (syscall `0x77`) with 0x14/0x10/
+0x40-qword packets, then waits at `0x10C210` and deletes at `0x10C218` — wait=10 and
+del=10, perfectly paired, so every call returns 0. But the reply buffers
+(`0x30F99C`, `0x33153C`) read `0x0` at every sample from tick 30 to 1440: the
+completion semaphore is raised without the IOP writing a reply.
+
 **§9.67 finding:** the intro walker at `0x161394` is healthy — it
 dispatches `0x1647e0 → 0x1647b0 → 0x164770 → 0x164710 → 0x1646d0 (×6) →
 0x164670 → 0x164640 → 0x1645d0 (×3) → 0x164530 → 0x1644c0` with a real state
