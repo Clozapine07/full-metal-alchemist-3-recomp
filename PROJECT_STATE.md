@@ -3441,6 +3441,33 @@ distinguishing those two is the next step.
 blind to intra-function branches, `CreateThread` entries and `jr ra` returns. For
 any of those, watch a `jal`/`jalr` site past the point of interest instead.
 
+### 9.78 No producer writes state `2`: neither EE code nor SIF DMA
+
+**A. `0x15B320` sets the state exactly once.** Its body calls `0x12FC40` at
+`0x15B32C` with `a0 = 0` and never again; the rest of the function is buffer
+setup (`0x131100`, `0x131020`, `0x1310F0`, `0x160E10(0x7000)`,
+`0x160EC0(0x0A00)`, `0x130F70`). So the only EE writer of `[0x32B104]` stores
+`0`.
+
+**B. No SIF DMA targets it.** The 120 s log contains zero occurrences of
+`32b104`, so no SIF transfer writes the state word either.
+
+**C. `0x117878` is a status poll, not a producer.** It reads `[0x31DF6C]` and
+calls `0x109030` (syscall `0x45`), returning a status value; it never writes
+`0x32B104`.
+
+**D. Consequence.** State `2` has no producer anywhere: not EE code (one store,
+value `0`), not a pointer-table indirect call (`0x12FC40` absent from all
+pointer words), not SIF DMA. The `sceSifBindRpc` path at `0x12FEC8` is therefore
+unreachable in this runtime, and thread 5 exits at `0x12FF18` on every schedule.
+
+**E. Next session.** Decide between two falsifiable options: (1) the state word is
+meant to be advanced by a producer that our runtime never runs, or (2) the
+`0x12FEC8` path is genuinely dead in the retail image and the movie service binds
+through a different call site. Option (2) can be tested statically by checking
+whether any other site references the `0x337040` RPC packet or the `0x1019` RPC
+id used at `0x12FED4`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
