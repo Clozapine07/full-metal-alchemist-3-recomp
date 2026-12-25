@@ -4275,6 +4275,49 @@ API-path write to the table (§9.94B), and not a missing channel activation
 (`[0x36C684]=1` already). The remaining unknown is the pending-bit clearer, which
 is a runtime completion path rather than a static store.
 
+### 9.97 The pending word is re-copied 64 times in 25 s, and thread 10 is not the clearer
+
+**A. The accessor is confirmed.** `0x154E10(i)` computes `i*8 - i`, shifts left 5
+(`i*0xE0`), adds `0x36C640` and loads `+0x50`, so it really does return
+`[0x36C640 + i*0xE0 + 0x50]`. The §9.93 reduction stands.
+
+**B. The template is re-copied continuously.** `PS2X_RANGE_WATCH=0x11e550:0x11e560`
+for 25 s records 64 calls, every one
+`JAL -> 0x11e550 src=0x118f64 ra=0x118f6c a0=0x36c640`. The `memcpy` at `0x11e550`
+is `memcpy(dst, src, [src+0x60])` called from `0x118f64`, and it re-writes
+`0xFFFF7300` over the channel header about 2.5 times per second. Any bit cleared
+between calls is restored.
+
+**C. A forced clear is visibly undone.** `PS2X_FORCE_CHAN_READY=1` clears bit
+`0x2000` of the `u16` at `0x36C642` once at `tick=600`
+(`[force:chan] pending 0xffff -> 0xdfff`). `PS2X_WORD_WATCH=0x36C640` then shows
+the full sequence:
+
+`0x0 -> 0xffff7300` (copy), `0xffff7300 -> 0xdfff7300` (the probe),
+`0xdfff7300 -> 0xffff7300` (copy again).
+
+So the clear lands and is immediately overwritten by the next copy.
+
+**D. Thread 10 is falsified as the clearer.** `PS2X_FORCE_SEMA69=1` signals
+semaphore 69 once at `tick=600` (`[force:sema69] result=69`). With
+`PS2X_SEMA_TRACE=1` the worker does wake — `[WaitSema] enter id=69` appears at
+line 646 and again at line 8276, so the first wait returned and the loop came back
+— but `PS2X_CHAN_DUMP` still reports `u16_02=0xffff w50=0x0` at `tick=1200`. The
+stream worker runs and does not clear the pending word.
+
+**E. Semaphore 69 has no signaller, measured.** `PS2X_SEMA_TRACE=1` records 3687
+`SignalSema` calls across the run and **zero** with `id=69`. `CreateSema` reports
+`id=69 init=0 max=4`, so the semaphore starts empty and must be signalled. Every
+gp-relative access to its id slot `0x32B5F4` is a load inside thread 10's own code
+(`0x14FA48, 0x14FE40, 0x14FF1C, 0x150010, 0x1500F8, 0x1501B0, 0x150280`) plus the
+single store of the `CreateSema` result at `0x151698`; no other function reads it.
+
+**F. Where Gate 1 now stands.** Bit `0x2000` of `[0x36C690]` requires the `u16` at
+`0x36C642` to have that bit clear at the moment `0x154E10(0)` is read, and the
+template copy restores `0xFFFF` roughly every 0.4 s. A clearer therefore has to run
+between copies. Thread 10 is ruled out; the remaining candidates are a DMA or INTC
+completion handler that runs on the interrupt path rather than in a guest thread.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

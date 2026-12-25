@@ -2887,7 +2887,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..c8205d4 100644
+index e60e0ba..c37328b 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3694,7 +3694,7 @@ index e60e0ba..c8205d4 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3226,167 @@ void PS2Runtime::run()
+@@ -2533,12 +3226,188 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
@@ -3737,6 +3737,27 @@ index e60e0ba..c8205d4 100644
 +                      << " w50=0x" << w50
 +                      << std::dec << " active=" << active
 +                      << std::endl;
++        }
++
++        // LOCAL DIAGNOSTIC (env-gated): signal semaphore 69 once, to test whether the stream
++        // worker (thread 10, entry 0x14FA10) is what clears the channel pending word.
++        if (std::getenv("PS2X_FORCE_SEMA69") != nullptr && tick == 600)
++        {
++            const int sig = m_eeScheduler->signalSemaphore(69, false);
++            std::cerr << "[force:sema69] tick=" << tick << " result=" << sig << std::endl;
++        }
++
++        // LOCAL DIAGNOSTIC (env-gated): clear bit 0x2000 of the channel pending word once, to test
++        // whether that single bit is what gates the opening movie. This is a probe, not a fix.
++        if (std::getenv("PS2X_FORCE_CHAN_READY") != nullptr && tick == 600)
++        {
++            uint8_t *ram = m_memory.getRDRAM();
++            uint16_t pending = 0u;
++            std::memcpy(&pending, ram + 0x36C642u, 2u);
++            const uint16_t cleared = static_cast<uint16_t>(pending & ~0x2000u);
++            std::memcpy(ram + 0x36C642u, &cleared, 2u);
++            std::cerr << "[force:chan] tick=" << tick << " pending 0x" << std::hex << pending
++                      << " -> 0x" << cleared << std::dec << std::endl;
 +        }
 +
 +        // LOCAL DIAGNOSTIC (env-gated): watch the SIF completion queue head
