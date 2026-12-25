@@ -4009,6 +4009,79 @@ is never entered.
 that would consume it is unreachable, so the memory-card stage cannot complete on
 this path. The next step is to find what should reach `0x14BC08` and why it does not.
 
+### 9.92 The blocked threads are idle workers, not a deadlock
+
+Command: `cd game && PS2X_SIF_IOP_STANDIN=1 PS2X_SEMA_TRACE=1 PS2X_THREAD_TRACE=1
+timeout 25 ../build/game_r5900/ps2x_build/ps2xRuntime/ps2EntryRunner.exe
+SLPM_660.73`, then the 120 s soak. Soak baseline held: `tick=7080 pc=0x1275a4
+sp=0x1fbffd0 gp=0x333070 dispfb1=0x1400 activeThreads=10 dma=1 gif=0 vif=5`,
+`creates=9`, `exits=0`.
+
+**A. Full semaphore map.** `PS2X_SEMA_TRACE` records 461 `CreateSema` (ids 1-461),
+3834 `SignalSema` and 491 `WaitSema` returns in 25 s. Nine ids are never
+signalled: `2 3 8 30 42 53 54 58 69`. Final block per thread:
+
+| thread | sema | pc |
+|---|---|---|
+| 1 | 28 | `0x1275a4` |
+| 2 | 3 | `0x109d28` |
+| 3 | 27 | `0x127690` |
+| 4 | 32 | `0x13292c` |
+| 5 | 35 | `0x12ff20` |
+| 6 | 41 | `0x1314c0` |
+| 7 | 53 | `0x1323f8` |
+| 8 | 57 | `0x154068` |
+| 10 | 69 | `0x14fa54` |
+
+**B. The main loop is alive, not deadlocked.** Sema 28 is signalled 351 times,
+all from `pc=0x1276d8` inside `FUN_00127620` (thread 3), and thread 1 blocks on it
+350 times at `0x1275a4`. Sema 27 is signalled 381 times, all from `pc=0x127604` in
+`0x1275E8`, which thread 3 registers with `AddIntcHandler(2, 0x1275E8, -1)`
+(`jal 0x108CC0` = syscall `0x10`) at `0x127660` and enables via `0x109B28(2)`.
+INTC cause 2 is `VBON`, dispatched from `EeScheduler::processEvent`
+(`EeScheduler.cpp:2055`). So the handshake runs at ~15 vblanks/s and both threads
+are simply parked between vblanks. The earlier "deadlock" reading is retracted.
+
+**C. Sema 69 has no signaller anywhere in the ELF.** It is created at `0x151698`
+(`init=0 max=4`) and stored to `[gp-31356]` = `0x32B5F4`. `tools/const_scan.py`
+finds exactly eight references to that address: the store at `0x151698` and seven
+`lw $a0,-0x7a7c($gp)` loads at `0x14FA48`, `0x14FE40`, `0x14FF1C`, `0x150010`,
+`0x1500F8`, `0x1501B0`, `0x150280` — every one of them a `WaitSema`. There is no
+`iSignalSema` that bypasses the `0x109010` wrapper either: the only inline
+`syscall` with a `v1` immediate in the signal/poll/wait range is `0x109290`
+(`v1=-0x68`). `EeScheduler::waitSemaphore` returns `KE_UNKNOWN_SEMID` for an
+unknown id instead of blocking, so the block proves sema 69 exists with count 0.
+
+**D. Thread 10 is a worker whose producer is the FMV state machine.** Its creator
+`FUN_00151670` has one caller, `jal from=0x12CE04` in `entry_0012CC80` — the
+per-frame intro loop — and runs once. The job-state bytes `0x369154`/`0x369155`
+are touched only inside thread 10 (`0x14FA58`-`0x1502F4`) plus the init
+`sb $zero,-0x6eab($at)` at `0x15167C`; nothing outside the worker writes them.
+The worker's state machine `0x14FD80` has one caller, `jal from=0x271C2C` in
+`FUN_00271C10`, which stores state `0x8A` (138) at `+508` of its object. So sema
+69 is posted by the movie-player step that is itself never entered.
+
+**E. `FUN_00271C10` still has no entry point.** The word `0x00271C10` does not
+occur in the file segment in either byte order, so it is not a static jump-table
+entry; it registers itself through `0x161860` at `0x271D18` and can only be
+reached by a computed dispatch.
+
+**F. Tooling correction (affects earlier scans).** `CS_MODE_BIG_ENDIAN` is
+`0x80000000`, but this ELF stores code words byte-swapped, so
+`CS_MODE_LITTLE_ENDIAN` — the mode `xref_scan.py` already used — is the correct
+one. Separately, `md.disasm()` stops at the first undecodable word, which on this
+ELF is instruction 2 of 568608, so any whole-segment sweep written as a plain
+`for ins in md.disasm(...)` sees two instructions. `tools/const_scan.py` adds the
+skip-and-resume loop plus a per-register constant table (so `lui at` + `sb
+-28331(at)` and gp-relative forms both resolve) and matches bases by name because
+capstone's MIPS register ids are offset by two (`$gp` is 30).
+
+**G. Consequence for gate 1.** The blocker is unchanged and is now located
+precisely: the movie-player step `FUN_00271C10` is never dispatched, so the
+worker never gets a job, `0x14FD80` never runs, and the FMV never starts. The
+savestate oracle is still the cheapest way to learn the dispatch, and it still
+needs a GUI-driven `.p2s`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

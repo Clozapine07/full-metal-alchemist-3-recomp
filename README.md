@@ -318,7 +318,12 @@ the recomp now runs all 10 guest threads and the dispatcher executes.
 The remaining blocker (refined by live PCSX2 debug): interrupt delivery is **fine**
 — vblank/SIF/VIF handlers fire and the vblank → worker → main frame-sync chain is
 healthy, so the never-signalled semas (3/32/53/69) are command/event semas posted
-by vtable-dispatched game code that never runs, not a missing interrupt. The intro
+by vtable-dispatched game code that never runs, not a missing interrupt. A full
+`PS2X_SEMA_TRACE` map (§9.92) confirms it: 461 semaphores created, 3834 signals,
+and sema 69 — the worker thread 10 waits on — has exactly one store (`0x151698`)
+and seven `WaitSema` loads in the whole ELF, with no `iSignalSema` anywhere that
+could post it. Thread 10's job producer is the movie-player step
+`FUN_00271C10`, which is never dispatched. The intro
 state machine is now traced end to end (`0x164710 → 0x1646d0 → 0x164670 →
 0x164640 → 0x1645d0 ×3 → 0x164530 → 0x1644c0`, where it parks) and the stall is
 one instruction: `0x1644c0` tests `[0x36C690] & 0x2000`, and `0x36C690` is
