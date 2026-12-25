@@ -4365,6 +4365,41 @@ it is never entered (§9.95E). The bit is a symptom of an earlier state — the 
 that should keep the channel pending word clear and drive GIF path 2 — rather than
 the sole Gate-1 blocker. Gate 1 remains unpassed.
 
+### 9.99 Holding the status bit unblocks the intro state machine, but not rendering
+
+**A. The poll is genuinely gated by the bit.** `PS2X_FORCE_CHAN_STATUS=1` re-asserts
+bit `0x2000` of `[0x36C690]` after every guest call, so the poll at `0x1644c0` can
+observe it. `PS2X_RANGE_WATCH=0x161240:0x161250,0x15fb30:0x15fb40` then records
+`JAL -> 0x161240 src=0x1644e4 a0=0x164220` exactly once — the branch at
+`0x1644DC` is taken, which never happens without the probe. `0x15fb30` is called 22
+times in the same capture. So the `0x2000` bit really is the condition that
+`0x1644c0` waits on.
+
+**B. The intro then advances through a state chain.** Watching
+`0x161240` registrations with the probe on gives, in order:
+`0x164220` (once, from `0x1644e4`), then `0x164130` 18 times, `0x163EC0` 18 times
+and `0x163D80` 18 times, with `0x164130` itself polled 43 times. The chain is
+`0x1644c0 -> 0x164220 -> 0x164130 -> 0x163EC0 -> 0x163D80`.
+
+**C. `0x164130` switches on a state query.** It calls `0x150120()` and branches on
+the result: `8 -> 0x1641D8`, `7 -> 0x1641B8`, `9 -> 0x1641A0`, `2 -> 0x164188`
+(which registers `0x163EC0`), `5`/`1 -> 0x164208`, default `-> 0x1641F8`. The
+observed registration of `0x163EC0` means the query returned `2`.
+
+**D. Rendering still does not move.** In the same captures `[run:tick]` reports
+`gif=0`, `dispfb1=0x1400`, `vif=5`, `gsw=0`, `p2=7916`. So unblocking the intro
+advances the state machine but does not start the movie or the GIF path.
+
+**E. `gif=0` is expected, not a fault.** `gifCopyCount` only counts DMA channel 2
+(GIF) transfers, and a scan for code referencing the GIF channel base `0x1000A000`
+finds **zero** sites. The game drives graphics through VIF1 path 2 instead, which is
+why `p2` is non-zero while `gif` stays 0. The `gif` counter is therefore not a
+useful Gate-1 signal on its own.
+
+**F. Probe note.** `PS2X_INTRO_TRACE` was added to log the `0x150120` return value,
+but it records nothing: that call does not pass through the per-call hook, so the
+case is inferred from the registered state instead.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
