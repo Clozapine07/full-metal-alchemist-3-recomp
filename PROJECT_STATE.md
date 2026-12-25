@@ -3127,6 +3127,51 @@ only) and at `0x137980`, and asks which type should be `0xC81`.
 **F. Patch refreshed.** `tools/patches/0001-runtime-diagnostics.patch` now also
 carries `PS2X_FORCE_CH2000` and `PS2X_IPU_WATCH` (34 files).
 
+### 9.72 Root cause: the queue drainer `0x137980` is never called
+
+**A. `0x137980` is the drainer, and it is the only one.** It is the sole
+remaining `0x6500`-stride bucket walker (the other two sites are the enqueue at
+`0x1334f4` and the clear at `0x137b54`). Its body:
+
+```
+0x137980  addiu v0, zero, 0x6500
+0x137984  mult  a0, s1, v0            ; group stride
+0x13798c  addiu v1, v1, 0x0A20        ; bucket base 0x360A20
+0x137990  sll   v0, s0, 3             ; type stride
+0x137998  addu  v0, v0, v1
+0x1379a0  lw    s3, 0(v0)             ; list head
+0x137a10  lw    a1, 8(s3)             ; callback arg
+0x137a14  lw    v0, 4(s3)             ; callback
+0x137a18  jalr  ra, v0                ; dispatch
+0x137a1c  daddu a0, s2, zero
+```
+
+So it walks the bucket and calls `[node+4]` with `a0 = [node+8]` — exactly the
+node layout `0x1334b0` builds.
+
+**B. It is never entered.** `PS2X_BRANCH_WATCH=0x137980,0x137dc0,0x137970` over
+30 s yields only `0x137dc0` (the initializer, once, from `0x132f68`). `0x137980`
+gets zero hits, has **no static `jal` xref**, and no pointer word `0x00137980` or
+`0x80137980` exists in the image, so it is reachable only by a computed `jalr`
+that never happens.
+
+**C. Nothing else can drain.** `0x1370c0` (the per-frame scheduler, called with
+`a0 = 0x12/0x14/0x32`) contains no `jalr` at all, and none of its twelve `jal`
+callees (`0x132E10`, `0x133440`, `0x133480`, `0x13B160`, `0x13B3B0`, `0x148820`,
+`0x1488A0`, `0x14B5F0`, `0x14B6E0`, `0x14B6F0`, `0x14B700`, `0x14B7C0`) contains
+one either. Its tail at `0x137b48` simply zeroes every bucket and resets
+`[gp-31600]`, discarding the node `0x1644c0` just enqueued.
+
+**D. Root cause.** `0x1644c0` enqueues `0x164260` under type `0xC81` into bucket
+`0x366E28` every frame; the only drainer for that bucket, `0x137980`, is never
+called; `0x1370c0` then wipes the bucket. The callback is therefore dropped
+every frame and the FMV never starts. This is the single blocker for gate 1.
+
+**E. Next session.** Find the computed dispatch that should enter `0x137980`
+(its `s0`/`s1`/`s2` triple means a per-type, per-group walk), or prove that
+`0x1370c0` is supposed to call it before the `0x137b48` clear. Do not add a
+workaround stub until that dispatch is proven from the ELF.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
