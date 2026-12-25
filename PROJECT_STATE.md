@@ -3887,6 +3887,41 @@ does not advance to the FMV.
 (native 163/2), `0x80000006` 9 (native 10), `0x80000400` 1 (native 7). The RPC
 layer is therefore no longer a divergence point against `ps2-native-recomp`.
 
+### 9.88 Pad input reaches the guest only when forced from tick 0
+
+**A. The disk-ready reply is correct.** `0x8000059A` (cdvdfsv `cbrpc_rpc2_diskready`,
+`cdvdfsv.c:1803`) returns `0x2`, which is `SCECdComplete` in
+`libcdvd-common.h:144-157` (`CdlNoIntr 0`, `CdlDataReady 1`, `SCECdComplete 2`, …,
+`SCECdNotReady 6`). So the drive reports ready, not busy.
+
+**B. PADMAN is live.** `0x80000100` is `PAD_BIND_RPC_ID1`
+(`iop/input/padman/src/rpcserver.c:20`). Six calls, matching native. `fno=0x1`
+returns port `0x12`, then `0x10`, then `0x1` with pad buffer `0x488c40`.
+
+**C. `PS2X_PAD_PRESS` does not reach the buffer.** With
+`PS2X_PAD_PRESS=300:0x4000:60`, `0x488c40` reads `0xffff7300` at ticks 300, 330,
+360 and 390 — unchanged. The override is honoured by `hostPadButtons()`
+(`Pad.cpp:1059-1071`), which the IOP emulator calls at
+`iop_emulator.cpp:655/1077`, so the mechanism is wired; the buffer simply is not
+refreshed after init.
+
+**D. `PS2X_PAD_FORCE` does reach it.** With `PS2X_PAD_FORCE=0x4000` the buffer takes
+the values `0x40007300`, `0x40004100` and `0x0`, proving `0x488c40` is pad data and
+that a value present from tick 0 lands.
+
+**E. A press held from tick 0 changes the display mode.** With
+`PS2X_PAD_FORCE=0x4000`, `[gs:present]` switches from `w=640 h=448` to
+`w=512 h=448` (`nonZero=229376` = `512*448`), so the game does react to pad input
+and advances past the memory-card prompt into a different display mode.
+
+**F. Gate 1 still fails.** `gif=0`, `dispfb1=0x1400`, `pc=0x12ce98`, and the frame
+is still one non-zero byte per pixel (alpha only). The pad path is now usable for
+driving the game, but the FMV is not reached.
+
+**G. Next session.** Drive the game with `PS2X_PAD_FORCE` sequences and watch for
+the first `gif`/`dispfb1` change, and fix the pad refresh so `PS2X_PAD_PRESS`
+works without forcing from tick 0.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

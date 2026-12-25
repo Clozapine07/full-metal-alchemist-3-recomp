@@ -175,6 +175,15 @@ completion semaphore is raised without the IOP writing a reply.
 carries `cdrom0:\SIO2MAN.IRX;1` and `cdrom0:\PADMAN.IRX;1`, so module loading runs
 through RPC. The RPC layer is not the blocker.
 
+**§9.88 finding:** pad input reaches the guest only when forced from tick 0.
+`0x8000059A` returns `0x2` = `SCECdComplete`, so the drive reports ready. PADMAN
+(`0x80000100`) is live and returns pad buffer `0x488c40`. `PS2X_PAD_PRESS=300:0x4000:60`
+leaves that buffer at `0xffff7300` for ticks 300-390, but `PS2X_PAD_FORCE=0x4000`
+produces `0x40007300`/`0x40004100`, so the buffer is pad data that is never
+refreshed after init. With the force held from tick 0 the display mode changes from
+`w=640 h=448` to `w=512 h=448`, so the game does react to pad input and advances
+past the memory-card prompt. `gif=0` and `dispfb1=0x1400` still do not move.
+
 **§9.67 finding:** the intro walker at `0x161394` is healthy — it
 dispatches `0x1647e0 → 0x1647b0 → 0x164770 → 0x164710 → 0x1646d0 (×6) →
 0x164670 → 0x164640 → 0x1645d0 (×3) → 0x164530 → 0x1644c0` with a real state
