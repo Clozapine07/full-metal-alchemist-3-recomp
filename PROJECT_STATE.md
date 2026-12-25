@@ -4523,6 +4523,33 @@ the byte was still `0`, which selects case 0 (`0x14FA90`) and explains the one
 `0x14BD90` call from `0x14FAAC`. After that the worker blocks on sema 69 and never
 dispatches again, so case 6 is never reached even though the byte is `6` by then.
 
+### 9.103 Thread 10 is made ready but never scheduled
+
+**A. The signaller does reach the scheduler.** `EeScheduler::signalSemaphore`
+(`EeScheduler.cpp:957`) pops the front waiter and calls `makeReady`. With
+`PS2X_SEMA_TRACE=1` and `PS2X_FORCE_SEMA69=1` the trace records
+`[sema] ready thread=10 result=69 pc=0x14fa54 ra=0x14fa54`, so thread 10 is woken at
+the instruction after its `WaitSema` and its return value is set to 69.
+
+**B. `makeReady` can decline to enqueue.** At `EeScheduler.cpp:1846` it returns
+early with `status = Suspended` when `item.suspendCount != 0`, without calling
+`enqueueReady`. Otherwise it enqueues and calls `requestPreemptionIfHigher`.
+
+**C. Preemption requires strictly higher priority.**
+`requestPreemptionIfHigher` (`EeScheduler.cpp:1855`) returns immediately unless
+`readyThread.currentPriority < running->currentPriority`. A woken thread of equal or
+lower priority therefore waits in the ready queue until the running thread yields.
+
+**D. The worker still never runs case 6.** Despite the `ready thread=10 result=69`
+record, `PS2X_RANGE_WATCH` shows zero calls to `0x14F5D0`, and the `0x14BD90` count
+stays at 1 rather than rising, so thread 10 does not re-execute its dispatch either.
+The worker is enqueued but does not get CPU time, which is consistent with C.
+
+**E. Consequence.** The circular dependency in §9.101E is therefore not only about
+the missing signal: even when the semaphore is signalled and the thread is marked
+ready, the scheduler does not run it. Gate 1 needs thread 10 to actually execute
+case 6 so that `0x14F5D0` produces the intro state.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
