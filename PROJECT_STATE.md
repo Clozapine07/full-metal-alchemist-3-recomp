@@ -3974,6 +3974,41 @@ needs a snapshot that does not exist yet.
 on the EE side: find what the guest does with the MCSERV success reply and why the
 scene transition after it never fires.
 
+### 9.91 The guest never makes its second MCSERV call
+
+**A. The savestate oracle is still blocked.** `SaveStateOnShutdown` was flipped to
+`true` in `pcsx2-ref/inis/PCSX2.ini` and PCSX2 launched with the ISO, but the run
+exited after 64 s with `sstates/` still empty and no `SLPM`/`ELF`/`CDVD` line in
+`logs/emulog.txt` — the game never booted in that instance, and the log ends with
+`PINE: New client with FD -1 connected` then `Releasing host memory`. The config was
+restored from backup afterwards. A GUI-driven savestate is still required.
+
+**B. `0x333680` has exactly two readers.** `xref_scan` reports
+`const from=0x119DD8 (lui 0x119DD0) func=FUN_00119dd0` and
+`const from=0x11A848 (lui 0x11A834) func=entry_0011a80c`.
+
+**C. `0x119DD0` is a getter over the same buffer.** It stores `0x333680` into
+`*a0` and `0x31FA08` into `*a1`, then copies `[0x31FA0C]` into `0x333680+0x3C`.
+`0x31FA0C` itself has no xrefs.
+
+**D. `0x11A85C` is a second MCSERV call with a 4-byte reply.** It calls
+`0x10C068` with `a0=0x3320C0` (client data), `a1=1` (rpc number), `a2=1` (mode),
+`a3=0x332140` (send), `t0=0x30` (48 bytes), `t1=0x333680` (recv), `t2=4` (4 bytes).
+That is a different function number and a different reply size from the `fno=0xFE`
+init call, so the guest does expect a second MCSERV round trip.
+
+**E. That call never happens.** `PS2X_SRC_WATCH=0x11A85C` records zero hits.
+`0x11A80C` has no xrefs and no pointer word; it is entered from `0x11A7FC` inside
+`entry_0011A7F0`, which uses `s5`/`s1` without setting them, so the CSV boundary is
+wrong — the real prologue is `0x11A738` (`addiu $sp, $sp, -0xa0`). `0x11A738` has
+exactly one caller, `jal from=0x14BC1C func=entry_0014bc08`. Watching both
+`0x14BC1C` and `0x11A85C` for 30 s (to tick 480) gives `count=0`, so the whole chain
+is never entered.
+
+**F. Consequence.** The MCSERV init reply is correct (§9.90), but the follow-up call
+that would consume it is unreachable, so the memory-card stage cannot complete on
+this path. The next step is to find what should reach `0x14BC08` and why it does not.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
