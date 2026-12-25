@@ -2667,7 +2667,7 @@ index eeb72bc..3166d27 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..6e22ede 100644
+index e60e0ba..5ff7a1b 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -2755,7 +2755,7 @@ index e60e0ba..6e22ede 100644
      uint32_t slot = 0u;
      if (generatedFunctionTableSlot(address, slot))
      {
-@@ -1442,12 +1489,285 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1442,12 +1489,341 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
@@ -2974,6 +2974,62 @@ index e60e0ba..6e22ede 100644
 +        }
 +    }
 +
++    // Range watch: PS2X_RANGE_WATCH=<lo>:<hi>[,<lo>:<hi>...] logs every guest transfer (direct or
++    // indirect) that lands inside a code range, with its kind and source. A single-address watch can
++    // only confirm one function; a range catches the sibling entries of a dispatch table, which is what
++    // distinguishes "this one entry is missing" from "the whole table is never walked".
++    if (const char *rangeList = std::getenv("PS2X_RANGE_WATCH"))
++    {
++        struct Range { uint32_t lo; uint32_t hi; };
++        static const std::vector<Range> ranges = [rangeList]()
++        {
++            std::vector<Range> parsed;
++            const char *cursor = rangeList;
++            while (cursor && *cursor)
++            {
++                char *end = nullptr;
++                const unsigned long lo = std::strtoul(cursor, &end, 0);
++                if (end == cursor || *end != ':')
++                    break;
++                const char *hiStart = end + 1;
++                const unsigned long hi = std::strtoul(hiStart, &end, 0);
++                if (end == hiStart)
++                    break;
++                parsed.push_back(Range{static_cast<uint32_t>(lo), static_cast<uint32_t>(hi)});
++                cursor = (*end == ',') ? end + 1 : nullptr;
++            }
++            return parsed;
++        }();
++        for (const Range &range : ranges)
++        {
++            if (targetPc < range.lo || targetPc >= range.hi)
++                continue;
++            static std::map<uint32_t, uint32_t> s_rangeHits;
++            static const uint32_t s_rangeMax = []()
++            {
++                const char *spec = std::getenv("PS2X_RANGE_WATCH_MAX");
++                char *end = nullptr;
++                const unsigned long value = spec ? std::strtoul(spec, &end, 0) : 0ul;
++                return (end && end != spec) ? static_cast<uint32_t>(value) : 64u;
++            }();
++            uint32_t &hits = s_rangeHits[targetPc];
++            ++hits;
++            if (hits <= s_rangeMax)
++            {
++                std::cerr << "[range:watch] " << debugName << " kind="
++                          << (kind == GuestBranchKind::IndirectCall ? "jalr"
++                              : kind == GuestBranchKind::DirectCall ? "jal"
++                              : kind == GuestBranchKind::IndirectJump ? "jr"
++                              : kind == GuestBranchKind::Return ? "ret" : "j")
++                          << " -> 0x" << std::hex << targetPc
++                          << " src=0x" << sourcePc << " ra=0x" << getRegU32(ctx, 31)
++                          << " a0=0x" << getRegU32(ctx, 4) << std::dec
++                          << " hit=" << hits << std::endl;
++            }
++            break;
++        }
++    }
++
 +    // IPU dispatch watch: PS2X_IPU_WATCH=1 logs every indirect call that lands in the EE IPU code
 +    // region [0x101000, 0x102000). The IPU transfer function 0x101820 has no static xref, no branch
 +    // target and no pointer word anywhere in the image, so a computed jalr is the only way in; this
@@ -3043,7 +3099,7 @@ index e60e0ba..6e22ede 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1805,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1861,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3129,7 +3185,7 @@ index e60e0ba..6e22ede 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2490,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2546,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3162,7 +3218,7 @@ index e60e0ba..6e22ede 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2734,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2790,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3181,7 +3237,7 @@ index e60e0ba..6e22ede 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2936,174 @@ void PS2Runtime::run()
+@@ -2509,12 +2992,174 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3356,7 +3412,7 @@ index e60e0ba..6e22ede 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3122,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3178,136 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif

@@ -3172,6 +3172,68 @@ every frame and the FMV never starts. This is the single blocker for gate 1.
 `0x1370c0` is supposed to call it before the `0x137b48` clear. Do not add a
 workaround stub until that dispatch is proven from the ELF.
 
+### 9.73 Correction: `0x137980` is reachable and does run; the queue is drained but empty
+
+§9.72 concluded that `0x137980` is never called. **That conclusion was wrong** and
+is retracted here. Two independent checks overturn it.
+
+**A. `0x137980` is an intra-function block, not a function.** It has no prologue;
+the nearest enclosing prologue is `0x1370c0` (`addiu sp, sp, -0x50`). It is
+entered by the loop-back branch inside that same function:
+
+```
+0x137974  beq zero, zero, 0x137A48    ; enter at the loop test
+0x137978  daddu s0, zero, zero        ; delay slot: s0 = 0
+0x137980  ... drainer body ...
+0x137A40  addiu s0, s0, 1
+0x137A48  slti  v0, s0, 0x0CA0
+0x137A4C  bne   v0, zero, 0x137980    ; <-- the real entry edge
+0x137A54  addiu s1, s1, 1
+0x137A58  blez  s1, 0x137970
+```
+
+Because this is an intra-function branch, it is compiled to native control flow
+and never passes through `dispatchGuestBranch`. `PS2X_BRANCH_WATCH`,
+`PS2X_SRC_WATCH` and `PS2X_RANGE_WATCH` are therefore all blind to it, which is
+why the earlier "zero hits" reading was a probe artefact rather than evidence.
+
+**B. The drainer executes and dispatches.** `PS2X_SRC_WATCH=0x137a18` (the
+`jalr ra, v0` inside the drainer):
+
+```
+[src:watch] JALR src=0x137a18 -> 0x136e50 ra=0x137a20 a0=0x81170  hit=1
+[src:watch] JALR src=0x137a18 -> 0x136e50 ra=0x137a20 a0=0x201120 hit=2
+```
+
+So the walk runs and calls `[node+4]` with `a0 = [node+8]`. It dispatches
+`0x136e50` (the callback enqueued into bucket 0 at `0x1375a4`), never
+`0x164260`.
+
+**C. The queue is transient, so 30-tick sampling cannot see it.** Both bucket
+heads read `0` at every sample:
+
+```
+0x360a20=0x0  0x366e28=0x0     (all samples, 25 s)
+```
+
+That is expected: `0x1370c0` drains and then zeroes every bucket at `0x137b48`
+and resets the counter `[gp-31600]`, so a node lives only inside one scheduler
+call. The pool base `[gp-31596]` is valid (`0x380140`, set at tick 300 from
+`0x1317c0`), so allocation is not the fault.
+
+**D. Corrected root cause.** The drainer works; bucket `0xC81` is simply empty
+whenever the walk reaches it. `0x1644c0` enqueues `0x164260` under type `0xC81`
+every frame, but the scheduler's clear at `0x137b48` wipes the bucket before the
+next drain, so the callback is dropped by ordering rather than by a missing
+dispatch. The open question is now the frame ordering between the `0x1644c0`
+enqueue and the four `0x1370c0` scheduler calls (`a0 = 0x12/0x14/0x32/0x34`).
+
+**E. Probe caveat for future sessions.** `dispatchGuestBranch`-based probes
+(`BRANCH_WATCH`, `SRC_WATCH`, `RANGE_WATCH`, `IPU_WATCH`) observe only
+inter-function transfers. Any intra-function branch target is invisible to them,
+so a zero-hit result on such a target proves nothing. Use `SRC_WATCH` on the
+`jalr`/`jal` site itself instead.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
