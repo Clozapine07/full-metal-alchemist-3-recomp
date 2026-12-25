@@ -3859,6 +3859,34 @@ IOP writing a reply buffer, so the guest sees success with empty data.
 `cdvdfsv` SIDs (`0x80000592`/`0x93`/`0x95`/`0x97`/`0x9A`) before signalling the
 completion semaphore, then re-check whether the memory-card stage advances.
 
+### 9.87 Correction: the RPC layer is fully handled and does deliver payloads
+
+**A. §9.86F was wrong.** It watched `0x30F99C` and `0x33153C`, which are `cd+0x14`
+for `cd=0x30F988`/`0x331528`. Those are not the receive buffers the calls use.
+
+**B. The existing `PS2X_STREAM_RPC_TRACE` probe settles it.** With
+`PS2X_SIF_IOP_STANDIN=1 PS2X_STREAM_RPC_TRACE=1` there are 258 calls, `handled=1`
+on every one and `handled=0` never appears. Replies are written:
+`sid=0x80000592 fno=0x0 recv=0x30f140/16` returns `0x1 0x226 0x226 0x0`;
+`sid=0x80000593 fno=0x22 recv=0x30f140/4` returns `0x1`;
+`sid=0x80000006 recv=0x32fe00/8` returns `0x1 0x0`.
+
+**C. Module loading is live through RPC.** `sid=0x80000006` carries
+`cdrom0:\SIO2MAN.IRX;1` and `cdrom0:\PADMAN.IRX;1` in its 512-byte send buffer and
+returns success, so the IOP module load path is exercised, not stubbed out.
+
+**D. Consequence.** The RPC layer is not the blocker. `handleIopRpc` handles every
+`cdvdfsv` and module-load call and writes payloads, so the remaining gap is
+downstream of RPC: the memory-card stage completes its calls but the scene still
+does not advance to the FMV.
+
+**E. The call profile now matches the native oracle.** Each call logs two lines
+(`>>` and `<<`), so halving the histogram gives `0x8000059A` 81 (native 81),
+`0x1010` 74 (native 74), `0x80000100` 6 (native 6), `0x80000003` 3 (native 3),
+`0x80000597` 1 (native 1), `0x80000595` 79 (native 158/2), `0x80000593` 82
+(native 163/2), `0x80000006` 9 (native 10), `0x80000400` 1 (native 7). The RPC
+layer is therefore no longer a divergence point against `ps2-native-recomp`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

@@ -167,6 +167,14 @@ del=10, perfectly paired, so every call returns 0. But the reply buffers
 (`0x30F99C`, `0x33153C`) read `0x0` at every sample from tick 30 to 1440: the
 completion semaphore is raised without the IOP writing a reply.
 
+**§9.87 correction:** §9.86F was wrong — it watched `0x30F99C`/`0x33153C`, which are
+`cd+0x14` for `cd=0x30F988`/`0x331528`, not the receive buffers in use. The existing
+`PS2X_STREAM_RPC_TRACE` probe shows 258 calls with `handled=1` on every one and
+`handled=0` never occurring: `sid=0x80000592` returns `0x1 0x226 0x226 0x0`,
+`0x80000593` returns `0x1`, `0x80000006` returns `0x1 0x0`. `sid=0x80000006` also
+carries `cdrom0:\SIO2MAN.IRX;1` and `cdrom0:\PADMAN.IRX;1`, so module loading runs
+through RPC. The RPC layer is not the blocker.
+
 **§9.67 finding:** the intro walker at `0x161394` is healthy — it
 dispatches `0x1647e0 → 0x1647b0 → 0x164770 → 0x164710 → 0x1646d0 (×6) →
 0x164670 → 0x164640 → 0x1645d0 (×3) → 0x164530 → 0x1644c0` with a real state
