@@ -2667,7 +2667,7 @@ index eeb72bc..3166d27 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..722c60b 100644
+index e60e0ba..02197b4 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3241,7 +3241,7 @@ index e60e0ba..722c60b 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2996,204 @@ void PS2Runtime::run()
+@@ -2509,12 +2996,216 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3346,6 +3346,18 @@ index e60e0ba..722c60b 100644
 +            {
 +                m_memory.write32(0x32CB80u, 1u);
 +            }
++            // Env-gated hypothesis probe (off by default): thread 4 (entry 0x132760) registers
++            // AddDmacHandler(1, 0x132D30) and AddIntcHandler(0, 0x132D70), then blocks on
++            // WaitSema(0x1f) and WaitSema(0x20). Those two handlers are the only signallers of those
++            // semaphores, and dispatchIrq is never called with dmac cause 1 or intc cause 0, so the
++            // thread never resumes, the descriptor busy flag at 0x36097A is never cleared, and the
++            // 0xC81 callback is never dispatched. Raising both causes answers whether that missing
++            // interrupt delivery is what stalls the movie pipeline.
++            if (std::getenv("PS2X_FORCE_IRQ") != nullptr)
++            {
++                eeScheduler().dispatchIrq(true, 1u);
++                eeScheduler().dispatchIrq(false, 0u);
++            }
 +            if (std::getenv("PS2X_STREAM_WATCH") != nullptr && (tick % 60u) == 0u)
 +            {
 +                // Stream gate reported from the EE side: FUN_00157330 proceeds only when both bytes are
@@ -3446,7 +3458,7 @@ index e60e0ba..722c60b 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3212,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3224,136 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif

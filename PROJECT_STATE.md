@@ -3565,6 +3565,57 @@ runs only after the submitted packet is consumed.
 (`0x125C88(0x360930, &arg, 1)`) and clears `0x36097A`; that is now the only
 thing between the seeded descriptor and a live `0xC81` dispatch.
 
+### 9.81 The missing interrupt delivery: thread 4 blocks on semaphores nobody signals
+
+**A. The consumer loop is entered by fall-through, not by a branch.**
+`0x132838` has no xref, no pointer word and no branch target, which is why
+`PS2X_BRANCH_WATCH=0x132838` reads zero. Thread 4 (`CreateThread id=4
+entry=0x132760 stack=0x35c930 size=0x4000 prio=20`) falls straight through
+`0x132834` into `0x132838`. Branch probes cannot see fall-through, so the
+consumer was never actually dead.
+
+**B. The consumer loop is a closed cycle.**
+`0x132838` → `0x132988` (`bnez` at `0x132948`) → `0x132A30` (`beqz` at
+`0x132990`) → `0x132A60` → `0x132A80` → back to `0x132838` (`b` at `0x132AC0`).
+`0x132A5C` (`sh zero, 0x1a(v0)`) is the descriptor busy-flag release.
+
+**C. Thread 4 blocks on `WaitSema`, not on a spin.**
+`PS2X_SRC_WATCH` shows `0x132844` (dequeue `0x125D70`), `0x132870`
+(`0x100498`), `0x1328B4`, `0x13290C` (`0x100DB8`), `0x132918` and `0x132924`
+all firing once, and nothing after. `0x109020` is `WaitSema` (syscall `0x44`),
+so thread 4 blocks at `0x132924` on `WaitSema(0x20)` after passing
+`WaitSema(0x1f)` at `0x132918`.
+
+**D. Those semaphores are signalled only by interrupt handlers.**
+Thread 4 creates them at `0x132788`/`0x1327A4` (`CreateSema`, ids stored at
+`0x3609B0` and `0x3609B8` = `0x1f` and `0x20`), then registers
+`AddDmacHandler(1, 0x132D30)` at `0x1327E4` and `AddIntcHandler(0, 0x132D70)`
+at `0x1327C4`. `0x132D30` signals `[0x3609B0]` and `0x132D70` signals
+`[0x3609B8]`. `PS2X_IRQ_TRACE=1` confirms both registrations.
+
+**E. The runtime never dispatches those causes.**
+`dispatchIrq` is called only with `dmac=1 cause=5` (`EeScheduler.cpp:178`),
+`dmac=0 cause=2` (`:2055`), `dmac=0 cause=3` (`:2061`) and
+`dmac=0 cause=9+timer` (`:1899`). Nothing ever raises DMAC cause 1 or INTC
+cause 0, so both handlers stay dormant and thread 4 never resumes.
+
+**F. Forcing the two causes unblocks the whole chain.**
+With `PS2X_FORCE_IRQ=1` added to the §9.80 probes, `PS2X_IRQ_TRACE` counts
+`dmac=1 cause=1` 1549 times and `dmac=0 cause=0` 2718 times at
+`mask=0xffffffff enabled=1`. The busy flag `0x36097A` goes `1` → `0` by
+tick 60, and the callback finally dispatches:
+`JALR -> 0x164260 src=0x137a18 ra=0x137a20 a0=0x201180 hit=1`.
+
+**G. Gate 1 is still not passed.** `dma` rises from 1 to 246 and `p2` from 3 to
+35121, so real DMA traffic now flows, but `gif=0`, `dispfb1=0x1400` is
+unchanged and `PS2X_IPU_WATCH` still records zero hits with `0x101820` never
+dispatched. The movie pipeline is unblocked at the callback layer but not yet
+driven.
+
+**H. Next session.** Follow `0x164260` now that it runs: find what it enqueues
+or submits, and why `gif`/`dispfb1` still do not move. The IPU path
+(`0x101820`) remains the gate-1 target.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
