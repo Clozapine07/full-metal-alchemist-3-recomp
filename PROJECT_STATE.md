@@ -3922,6 +3922,32 @@ driving the game, but the FMV is not reached.
 the first `gif`/`dispfb1` change, and fix the pad refresh so `PS2X_PAD_PRESS`
 works without forcing from tick 0.
 
+### 9.89 DISPFB1 has no writer by any addressing mechanism
+
+**A. Not by displacement.** A scan for stores at displacement `0x2C8`/`0x2D0`
+(DISPFB1/DISPLAY1 at 8 bytes per privileged register) finds 76 hits, all
+stack-relative (`0x2d0($sp)`, `0x2b8($sp)`, `0x2c8($sp)`) or struct-relative
+(`0x2c8($s0)`, `0x2c0($a0)`). None targets the GS window.
+
+**B. Not through a cached base pointer.** `0x12000000` appears exactly once as a
+data word, at `0x30CD9C`, and `xref_scan` reports no references to `0x30CD9C`.
+`0x120002C8` appears zero times as a data word.
+
+**C. Not through a derived base.** A scan that follows `lui 0x1200` into
+`addu`/`daddu`/`addiu`/`daddiu`/`ori` and then looks for stores through any derived
+register finds only the same two `sw $zero, 0x3000($at)` at `0x132C6C` and
+`0x132CF0`.
+
+**D. Consequence.** DISPFB1 is never programmed by the EE under any of the three
+addressing mechanisms, so the display keeps its seed value and reads FBP 0 (or the
+seeded FBP 10) while the 48 sprite kicks land in FBP 112/224/336. On hardware the
+same register state would apply, so the visible composite must happen later in the
+boot sequence, after the memory-card stage that is still not passed.
+
+**E. A held press does not advance the scene.** With `PS2X_PAD_FORCE=0x4000` for
+70 s the run reaches `tick=4080` with `gif=0`, `dispfb1=0x1400`, `dma=455`,
+`p2=77620` — the display mode changed to 512x448 but nothing further moved.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
