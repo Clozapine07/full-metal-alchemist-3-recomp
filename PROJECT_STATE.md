@@ -4444,6 +4444,47 @@ registers `0x1639E0` only in that case. So the intro's next real state is gated 
 `activeThreads=10`, `creates=9`, `exits=0`, `sp=0x1fbffd0`, `dma=1`, `vif=5`,
 `gif=0`, `dispfb1=0x1400`, `p2=3`, so the widened probe is inert when unset.
 
+### 9.101 The intro state is produced only by thread 10, which is blocked on sema 69
+
+**A. `0x150120` is a three-way state query.** It loads the signed byte at
+`0x369155` and branches: `1 -> 0x1501C0` (return 1), `0 -> 0x150198`,
+`2 -> 0x150160`, anything else `-> 0x1501C0` (return 1). Case 2 at `0x150160`
+clears `[0x369155]`, then reads `[0x369154]`; if that is `6` it returns
+`[0x369150]` (`0x150184`-`0x150190`), otherwise it falls into `0x150198`.
+
+**B. `0x150198` is the only signaller of semaphore 69.** It sets `[0x369154]=6`
+and `[0x369155]=1`, loads `a0` from `[gp-0x7A7C]` — which is `0x32B5F4`, the sema id
+slot written by `0x151698` — and executes `jal 0x109000` at `0x1501B4`, then
+returns 1. So the signaller exists in the image; it is simply not reached.
+
+**C. The state word cycles and never shows 0 to the query.**
+`PS2X_WORD_WATCH=0x369154` records the repeating sequence
+`0x106 -> 0x206 -> 0x6 -> 0x106`, i.e. `[0x369155]` goes `1 -> 2 -> 0 -> 1` while
+`[0x369154]` stays `6`. The `0x206 -> 0x6` step is `0x150120` itself taking case 2
+and clearing the byte; the `0x6 -> 0x106` step is attributed to `0x111c68`
+(a CP0 status read, so the hook's attribution is approximate). The query therefore
+always observes `2`, never `0`, so `0x150198` never runs and sema 69 is never
+signalled — consistent with §9.97E's 3687 `SignalSema` calls and zero for id 69.
+
+**D. `[0x369150]` is 2 and is written only by thread 10.**
+`PS2X_WORD_WATCH=0x369150` records a single transition
+`[word:watch] target=0x109010 src=0x1275fc addr=0x369150 before=0x0 after=0x2`.
+A scan for references to `0x369150` finds 14 sites: eight `sw` inside
+`0x14FA10` (thread 10's entry), five `lw` inside thread 10's helpers
+`0x14FD80`, `0x14FE70`, `0x14FF40`, `0x150040`, `0x1501E0`, and one `lw` at
+`0x150184` inside `0x150120`. So the intro's state value is produced exclusively by
+thread 10.
+
+**E. The dependency is circular.** The intro's switch at `0x164130` reads
+`0x150120()`, which returns `[0x369150] = 2`, so it always takes case 2 and
+registers `0x163EC0` — matching the observed loop. Advancing that value requires
+thread 10 to run its body, thread 10 blocks at `WaitSema(69)` (`0x14FA4C`), and the
+only signaller of sema 69 is `0x150198`, which is skipped because the query never
+observes `[0x369155] == 0`.
+
+**F. Rendering unchanged.** Same captures report `gif=0`, `dispfb1=0x1400`,
+`vif=5`, `gsw=0`, `p2=8280`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
