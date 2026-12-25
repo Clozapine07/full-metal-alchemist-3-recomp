@@ -2667,7 +2667,7 @@ index eeb72bc..3166d27 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..050b8be 100644
+index e60e0ba..6e22ede 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -2755,7 +2755,7 @@ index e60e0ba..050b8be 100644
      uint32_t slot = 0u;
      if (generatedFunctionTableSlot(address, slot))
      {
-@@ -1442,12 +1489,259 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1442,12 +1489,285 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
@@ -2974,6 +2974,32 @@ index e60e0ba..050b8be 100644
 +        }
 +    }
 +
++    // IPU dispatch watch: PS2X_IPU_WATCH=1 logs every indirect call that lands in the EE IPU code
++    // region [0x101000, 0x102000). The IPU transfer function 0x101820 has no static xref, no branch
++    // target and no pointer word anywhere in the image, so a computed jalr is the only way in; this
++    // answers whether that dispatch ever happens at all.
++    if (std::getenv("PS2X_IPU_WATCH") != nullptr &&
++        kind == GuestBranchKind::IndirectCall &&
++        targetPc >= 0x101000u && targetPc < 0x102000u)
++    {
++        static uint32_t s_ipuHits = 0;
++        static const uint32_t s_ipuMax = []()
++        {
++            const char *spec = std::getenv("PS2X_IPU_WATCH_MAX");
++            char *end = nullptr;
++            const unsigned long value = spec ? std::strtoul(spec, &end, 0) : 0ul;
++            return (end && end != spec) ? static_cast<uint32_t>(value) : 32u;
++        }();
++        ++s_ipuHits;
++        if (s_ipuHits <= s_ipuMax)
++        {
++            std::cerr << "[ipu:watch] " << debugName << " -> 0x" << std::hex << targetPc
++                      << " src=0x" << sourcePc << " ra=0x" << getRegU32(ctx, 31)
++                      << " a0=0x" << getRegU32(ctx, 4) << std::dec
++                      << " hit=" << s_ipuHits << std::endl;
++        }
++    }
++
 +    if (std::getenv("PS2X_BRANCH_TRACE") != nullptr &&
 +        ((kind == GuestBranchKind::IndirectCall && targetPc >= 0x10b000u && targetPc < 0x10c000u) ||
 +         (kind == GuestBranchKind::DirectCall && targetPc == 0x10be98u)))
@@ -3017,7 +3043,7 @@ index e60e0ba..050b8be 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1779,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1805,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3103,7 +3129,7 @@ index e60e0ba..050b8be 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2464,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2490,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3136,7 +3162,7 @@ index e60e0ba..050b8be 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2708,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2734,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3155,7 +3181,7 @@ index e60e0ba..050b8be 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2910,174 @@ void PS2Runtime::run()
+@@ -2509,12 +2936,174 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3330,7 +3356,7 @@ index e60e0ba..050b8be 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3096,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3122,136 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif

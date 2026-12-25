@@ -3074,6 +3074,59 @@ reached only by a purely computed `jalr`.
 into the IPU transfer function `0x101820`. Everything on the channel-gate side is
 proven inert. Next session starts there.
 
+### 9.71 The real blocker: `0x164260` is enqueued every frame and never dispatched
+
+**A. New env-gated probe `PS2X_IPU_WATCH` (off by default).** Logs every indirect
+call landing in the EE IPU region `[0x101000, 0x102000)`, cap
+`PS2X_IPU_WATCH_MAX` (default 32). Result over 30 s: **zero hits**, so the IPU
+transfer function `0x101820` is never dispatched by any computed `jalr` either.
+The IPU line is closed for this session.
+
+**B. `0x1644c0` always enqueues, never dispatches.** Its body is:
+
+```
+0x1644d0  jal 0x154e10 (a0=0)
+0x1644d8  andi v0, v0, 0x2000
+0x1644dc  beq v0, zero, 0x1644f8      ; gate retired in 9.70
+0x1644e4  jal 0x161240 (a0=0x164220)
+0x1644ec  jal 0x15fb30 (a0=3)
+0x1644f8  ...
+0x164504  addiu a1, zero, 0xC81
+0x164508  jal 0x1334b0 (a0=0, a1=0xC81, a2=0x164260, a3=s0)
+```
+
+So every frame it registers callback `0x164260` under type `0xC81`.
+
+**C. The enqueue works; the drain never happens.** `PS2X_BRANCH_WATCH`:
+
+```
+[branch:watch] JAL -> 0x1334b0 src=0x164508 a0=0x0 hit=1..3     (enqueue, repeats)
+[branch:watch] JAL -> 0x1370c0 src=0x12cf0c a0=0x12 hit=1
+[branch:watch] JAL -> 0x1370c0 src=0x12cf0c a0=0x14 hit=2
+[branch:watch] JAL -> 0x1370c0 src=0x12cf0c a0=0x32 hit=3
+```
+
+`0x164260` itself is **never called**. `0x1334b0` builds a 12-byte linked-list
+node (`+0` next, `+4` callback, `+8` arg) in a `0x6000`-byte pool at
+`[gp-31596]`, then links it into the bucket
+`0x360A20 + a0*0x6500 + a1*8`. With `a0=0, a1=0xC81` that bucket is
+`0x366E28`, which has **no static xref at all**.
+
+**D. The two `0x360A20` referrers are not drainers.** `0x137dc0` (called once
+from `0x132f68` with `a0=2`) is the queue **initializer**: it allocates `0x6000`
+bytes via `0x160ec0`, stores the pool to `[gp-31596]`, saves and zeroes the
+counter `[gp-31600]`, and zeroes the whole bucket array from `0x360A20+0x64F8`
+downward in 64-byte steps. `0x137980` is never called. So nothing ever walks
+bucket `0x366E28`, and the callback is dropped.
+
+**E. Consequence.** Gate 1 is blocked by a missing queue drain, not by the
+channel gate and not by the IPU dispatch. The next session starts at the bucket
+walk for `0x366E28` inside `0x1370c0` (which runs with types `0x12/0x14/0x32`
+only) and at `0x137980`, and asks which type should be `0xC81`.
+
+**F. Patch refreshed.** `tools/patches/0001-runtime-diagnostics.patch` now also
+carries `PS2X_FORCE_CH2000` and `PS2X_IPU_WATCH` (34 files).
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
