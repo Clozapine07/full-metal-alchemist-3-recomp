@@ -4485,6 +4485,37 @@ observes `[0x369155] == 0`.
 **F. Rendering unchanged.** Same captures report `gif=0`, `dispfb1=0x1400`,
 `vif=5`, `gsw=0`, `p2=8280`.
 
+### 9.102 Thread 10 dispatches case 0, and case 6 is never entered
+
+**A. Waking sema 69 does not advance the intro state.**
+`PS2X_FORCE_SEMA69=1` with `PS2X_WORD_WATCH=0x369150` still records exactly one
+transition, `before=0x0 after=0x2` from `0x109010`. So signalling the semaphore lets
+the worker run but does not change the value the intro reads.
+
+**B. Thread 10 dispatches on `[0x369154]` through a jump table.** After
+`WaitSema` at `0x14FA4C`, `0x14FA54` loads the byte at `0x369154`, `0x14FA64` does
+`sltiu at,v0,7` and bails to `0x14FD60` when it is 7 or more, then `0x14FA84`
+executes `jr v0` through the table at `0x326AE0`. The entries are
+`[0]=0x14FA90, [1]=0x14FAD0, [2]=0x14FC60, [3]=0x14FC90, [4]=0x14FCC8,
+[5]=0x14FD30, [6]=0x14FC48, [7]=0`.
+
+**C. Case 6 is the one that would write the intro state.** `0x14FC48` executes
+`jal 0x14F5D0` and `0x14FC50` stores the return value into `0x369150`. So case 6 is
+the producer of the value the intro's switch reads.
+
+**D. Case 6 never runs.** `PS2X_RANGE_WATCH=0x14BD90:0x14BDA0,0x14F5D0:0x14F5E0`
+records **zero** calls to `0x14F5D0` and exactly one call to `0x14BD90`, from
+`src=0x14FAAC` — which is inside case 0 (`0x14FA90`). So thread 10 dispatches case 0,
+not case 6, and the intro state is never produced by the intended path.
+
+**E. Probe limitation worth recording.** `PS2X_WORD_WATCH` only logs a transition
+when the value changes, so a producer that repeatedly writes the same value is
+invisible to it. The single `0x0 -> 0x2` transition therefore does not by itself
+prove the producer never runs; the `0x14F5D0` call count is the decisive evidence.
+
+**F. Rendering unchanged.** `gif=0`, `dispfb1=0x1400`, `vif=5`, `gsw=0`,
+`p2=27294`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
