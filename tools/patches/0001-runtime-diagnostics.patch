@@ -1580,7 +1580,7 @@ index 09f3d9c..3881063 100644
 +
  #endif // PS2_MEMORY_H
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index bb22474..b3785aa 100644
+index bb22474..1327142 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -167,6 +167,18 @@ void EeScheduler::run()
@@ -1833,16 +1833,22 @@ index bb22474..b3785aa 100644
          GuestInvocation invocation{};
          invocation.kind = GuestInvocationKind::Interrupt;
          invocation.context.pc = handler.handler;
-@@ -1724,6 +1832,13 @@ void EeScheduler::blockCurrent(EeWaitState wait)
+@@ -1724,6 +1832,19 @@ void EeScheduler::blockCurrent(EeWaitState wait)
  
  void EeScheduler::makeReady(GuestThread &item, int result, bool interruptSafe)
  {
 +    if (std::getenv("PS2X_SEMA_TRACE") != nullptr)
 +    {
 +        const R5900Context &c = item.activeContext();
++        const GuestThread *running = currentThread();
 +        std::cerr << "[sema] ready thread=" << item.id << " result=" << result
 +                  << " pc=0x" << std::hex << c.pc
-+                  << " ra=0x" << (uint32_t)_mm_extract_epi32(c.r[31], 0) << std::dec << std::endl;
++                  << " ra=0x" << (uint32_t)_mm_extract_epi32(c.r[31], 0) << std::dec
++                  << " suspend=" << item.suspendCount
++                  << " prio=" << item.currentPriority
++                  << " running=" << (running ? running->id : 0)
++                  << " runPrio=" << (running ? running->currentPriority : -1)
++                  << std::endl;
 +    }
      auto completion = std::move(item.wait.completion);
      item.wait = {};

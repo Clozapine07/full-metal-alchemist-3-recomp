@@ -4550,6 +4550,40 @@ the missing signal: even when the semaphore is signalled and the thread is marke
 ready, the scheduler does not run it. Gate 1 needs thread 10 to actually execute
 case 6 so that `0x14F5D0` produces the intro state.
 
+### 9.104 Neither makeReady guard blocks thread 10, yet case 6 still never runs
+
+**A. Measured wake-up state.** The `makeReady` trace now also prints
+`suspendCount`, the woken thread's priority, and the running thread's id and
+priority. With `PS2X_FORCE_SEMA69=1` and `PS2X_SEMA_TRACE=1` the record is:
+
+`[sema] ready thread=10 result=69 pc=0x14fa54 ra=0x14fa54 suspend=0 prio=49 running=1 runPrio=50`
+
+**B. Both guards pass.** `suspendCount` is `0`, so the early return at
+`EeScheduler.cpp:1846` is not taken and `enqueueReady` runs. The woken priority `49`
+is strictly lower than the running priority `50`, so
+`requestPreemptionIfHigher` (`EeScheduler.cpp:1855`) does set
+`m_rescheduleRequested`. Neither guard blocks the worker.
+
+**C. The reschedule request is consumed.** The main loop at
+`EeScheduler.cpp:369` checks `m_rescheduleRequested && m_currentThreadId != 0`,
+enqueues the preempted thread and clears the flag, so the request is not dropped
+there either.
+
+**D. Case 6 still never executes.** `PS2X_RANGE_WATCH` on
+`0x14FC48:0x14FC58,0x14F5D0:0x14F5E0,0x14FA90:0x14FAA0` with the forced signal
+records zero hits for all three ranges. `0x14F5D0` is entered by a real
+`jal 0x14F5D0` at `0x14FC48`, so its zero count is meaningful: the case-6 body never
+runs.
+
+**E. Probe limitation.** `PS2X_RANGE_WATCH` only logs `jal`/`jalr` call sites, so the
+`jr v0` dispatch targets (`0x14FA90`, `0x14FC48`) show zero regardless of whether
+they execute. Only the `jal`-reached callee count is decisive, and that is zero.
+
+**F. What remains.** Thread 10 is enqueued, made ready, and its preemption is
+requested and consumed, but its body still does not execute. The remaining
+candidates are the ready-queue ordering and the point at which the main loop
+actually switches threads, not the two `makeReady` guards.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
