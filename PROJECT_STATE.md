@@ -3291,6 +3291,78 @@ movie service is never engaged. That is consistent with the IPU decode entry
 `0x101820` never being dispatched (§9.71 A): the whole movie pipeline is idle
 because nothing initiates it.
 
+### 9.75 Full causal chain: thread 5 blocks in a SIF RPC call, so `sceSifBindRpc` never runs
+
+This closes the chain from boot to "no FMV" with a single blocking call at the
+end. Every link below is a runtime observation, not an inference.
+
+**A. The game does call `sceSifBindRpc`.** The ELF contains the string
+`error: sceSifBindRpc` at `0x326100`, referenced once at `0x12FEEC`. The call
+itself is `0x12FED4 jal 0x10BE98` with `a0 = 0x337040`, `a1 = 0x1019`,
+`a2 = 0`.
+
+**B. It is never reached.** `PS2X_SRC_WATCH=0x12fed4` gives zero hits over 25 s.
+
+**C. The caller is thread 5, which does run.** `CreateThread` log:
+
+```
+[CreateThread] id=5 entry=0x12fd70 stack=0x3346f0 size=0x2000 prio=40 gp=0x333070
+```
+
+`0x12FD70` is entered as a thread entry, which does not pass through
+`dispatchGuestBranch`, so `PS2X_BRANCH_WATCH=0x12fd70` reports zero hits — the
+same blind spot as §9.73. `PS2X_SRC_WATCH=0x12fd94` confirms it executes
+(`JAL -> 0x127490 ra=0x12fd9c a0=0x3366f0`).
+
+**D. The state word never reaches 2.** At `0x12FD9C`:
+
+```
+0x12FD9C  lw   v1, -32620(gp)      ; [0x32B104]
+0x12FDA4  beq  v1, 2, 0x12FEC8     ; bind-RPC path
+0x12FDAC  beq  v1, 0, 0x12FDC0
+0x12FDB4  beq  zero, zero, 0x12FF18 ; exit
+```
+
+`PS2X_MEM_WATCH=0x32B104` reads `0x1` then `0x0` (from tick 270) and never `2`.
+`PS2X_WORD_WATCH=0x32B104` finds exactly one writer, `0x108fe0` from `0x12fcdc`,
+writing `0`. Statically the only store is `0x12FC58 sw a0, -0x7f6c(gp)` inside
+`0x12FC40(a0, a1)`, whose only caller is `0x15B320` passing `a0 = 0`. There are
+zero absolute references to `0x32B104`. So value `2` is never written anywhere in
+the image.
+
+**E. With state 0 it takes the wait loop, which passes.** `0x12FDC0 -> 0x12FEB8
+-> 0x12FDF8` calls `0x117CC8(1)` until it returns `2`. `PS2X_SRC_WATCH=0x12fe0c`
+confirms the success edge is taken (`JAL -> 0x1184a8 ra=0x12fe14 a0=0x7`), so
+`0x117CC8(1)` does return `2` and the status words it reads are stable
+(`[0x31DF6C] = 0x45D0000`, `[0x31DF50] = 0x4570000`).
+
+**F. The blocking call.** `0x1184A8` calls `0x117878(1)` then `0x10C068`:
+
+```
+0x1184F4  jal 0x10C068   ; a0 = 0x30F988, s0 = 0x30F140
+0x1184FC  (return site)
+```
+
+`PS2X_SRC_WATCH=0x1184fc,0x1184f4` logs only the call:
+
+```
+[src:watch] JAL src=0x1184f4 -> 0x10c068 ra=0x1184fc a0=0x30f988 s0=0x30f140 hit=1
+```
+
+`0x1184FC` is never reached, so `0x10C068` never returns and thread 5 blocks
+there permanently. `PS2X_SRC_WATCH=0x12fea0,0x12fe68,0x12fe30` confirms none of
+the post-call branches is ever taken.
+
+**G. The chain.** thread 5 (`0x12FD70`) -> `0x1184A8` -> `0x10C068` blocks ->
+`sceSifBindRpc` (`0x12FED4`) never runs -> `MUSDVD.IRX` never bound ->
+IPU `0x101820` never dispatched -> `gif = 0`, no FMV. The single blocking call at
+`0x10C068` is the gate-1 blocker.
+
+**H. Next session.** Identify what `0x10C068` waits on (it is a SIF RPC
+transaction whose IOP-side responder never answers) and why the IOP never
+replies, rather than adding a stub. `0x10C068` is the only call that needs to
+complete for the movie service to bind.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
