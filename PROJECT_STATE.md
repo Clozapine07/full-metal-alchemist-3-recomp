@@ -3234,6 +3234,56 @@ inter-function transfers. Any intra-function branch target is invisible to them,
 so a zero-hit result on such a target proves nothing. Use `SRC_WATCH` on the
 `jalr`/`jal` site itself instead.
 
+### 9.74 The drainer is an overflow fallback: its guard compares a packet-buffer watermark
+
+**A. The drainer only ever dispatches bucket 0.** `PS2X_SRC_WATCH=0x137a18` now
+logs `s0`-`s3` as well:
+
+```
+[src:watch] JALR src=0x137a18 -> 0x136e50 ra=0x137a20 a0=0x81170
+            s0=0x0 s1=0x0 s2=0x81170 s3=0x380140 hit=1
+[src:watch] JALR src=0x137a18 -> 0x136e50 ra=0x137a20 a0=0x201120
+            s0=0x0 s1=0x0 s2=0x201120 s3=0x380140 hit=2
+```
+
+`s0` is the type index and `s1` the group index, so the walk only ever dispatches
+type `0`, group `0` (bucket `0x360A20`). It never dispatches type `0xC81`.
+
+**B. The node does exist at drain time.** `PS2X_WORD_WATCH=0x366E28` catches the
+write rather than sampling it:
+
+```
+target=0x1334b0 src=0x164508 addr=0x366e28 before=0x0      after=0x380140
+target=0x1370c0 src=0x12cf0c addr=0x366e28 before=0x380140 after=0x0
+```
+
+So `0x1644c0` enqueues node `0x380140` into bucket `0x366E28` and `0x1370c0`
+clears it in the same frame. The node is present; the dispatch is skipped.
+
+**C. The skip is the `0x137A08` guard, and its operand is a packet watermark.**
+`[gp-31460]` (`0x32B58C`) is computed at `0x137A2C` as `[gp-31588] - s2`, and
+`[gp-31588]` (`0x32B50C`) is written by the DMA packet allocator `0x133480`
+(`sw a0, -31604(gp)` then `return ptr + 16`), observed growing
+`0x0 -> 0x2000C0 -> 0x380100`. `s2` is the current packet pointer, bumped at
+`0x1371B0` (`addiu s2, s2, 0x10`) and refreshed from each builder's return. So
+the guard compares *remaining packet-buffer space*, and dispatches only when that
+subtraction wraps past `0x80000001`, i.e. on buffer exhaustion.
+
+**D. Forcing it per tick is not enough.** `PS2X_FORCE_BUDGET` writes
+`0xFFFFFFFF` to `0x32B58C` each tick, but `0x137A2C` rewrites the word right
+after the first dispatch, so the type-0 callback resets it to a small positive
+value and every later type (including `0xC81`) is skipped again. Confirmed: with
+the force on, `0x164260` still never runs and `gif` stays `0`.
+
+**E. Corrected reading.** The drainer at `0x137980` is an **overflow fallback**,
+not the primary drain. Dropping `0x164260` there is therefore not necessarily the
+FMV blocker, and §9.72/§9.73's framing of it as "the" root cause is too strong.
+The primary consumer of bucket `0xC81` is still unidentified.
+
+**F. Ruled out this pass.** No CDVD/file errors in the soak log, and the ELF
+contains no `.pss`/`.mpg`/`.m2v`/`.ipu` filename strings, so the FMV is not a
+missing disc asset served by our CDVD layer.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

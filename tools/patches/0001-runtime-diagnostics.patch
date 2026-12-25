@@ -2667,7 +2667,7 @@ index eeb72bc..3166d27 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..5ff7a1b 100644
+index e60e0ba..f06eda3 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -2755,7 +2755,7 @@ index e60e0ba..5ff7a1b 100644
      uint32_t slot = 0u;
      if (generatedFunctionTableSlot(address, slot))
      {
-@@ -1442,12 +1489,341 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1442,12 +1489,345 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
@@ -2846,7 +2846,11 @@ index e60e0ba..5ff7a1b 100644
 +            {
 +                std::cerr << "[src:watch] " << debugName << " src=0x" << std::hex << sourcePc
 +                          << " -> 0x" << targetPc << " ra=0x" << getRegU32(ctx, 31)
-+                          << " a0=0x" << getRegU32(ctx, 4) << std::dec
++                          << " a0=0x" << getRegU32(ctx, 4)
++                          << " s0=0x" << getRegU32(ctx, 16)
++                          << " s1=0x" << getRegU32(ctx, 17)
++                          << " s2=0x" << getRegU32(ctx, 18)
++                          << " s3=0x" << getRegU32(ctx, 19) << std::dec
 +                          << " hit=" << hits << std::endl;
 +            }
 +            break;
@@ -3099,7 +3103,7 @@ index e60e0ba..5ff7a1b 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1861,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1865,85 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3185,7 +3189,7 @@ index e60e0ba..5ff7a1b 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2546,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2550,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3218,7 +3222,7 @@ index e60e0ba..5ff7a1b 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2790,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2794,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3237,7 +3241,7 @@ index e60e0ba..5ff7a1b 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2509,12 +2992,174 @@ void PS2Runtime::run()
+@@ -2509,12 +2996,183 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3311,6 +3315,15 @@ index e60e0ba..5ff7a1b 100644
 +            {
 +                const uint32_t ch0 = m_memory.read32(0x36C690u);
 +                m_memory.write32(0x36C690u, ch0 | 0x2000u);
++            }
++            // Env-gated hypothesis probe (off by default): the queue drainer 0x137980 dispatches a
++            // node only when [gp-31460] (0x32B58C) compares >= 0x80000001 at 0x137A08. That word is
++            // [gp-31588] (0x32B50C) minus the accumulated cost, so a small positive value skips every
++            // dispatch and 0x1370c0 then clears the bucket. Forcing it negative answers whether that
++            // budget guard is what drops 0x164260.
++            if (std::getenv("PS2X_FORCE_BUDGET") != nullptr)
++            {
++                m_memory.write32(0x32B58Cu, 0xFFFFFFFFu);
 +            }
 +            if (std::getenv("PS2X_STREAM_WATCH") != nullptr && (tick % 60u) == 0u)
 +            {
@@ -3412,7 +3425,7 @@ index e60e0ba..5ff7a1b 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3178,136 @@ void PS2Runtime::run()
+@@ -2533,12 +3191,136 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
