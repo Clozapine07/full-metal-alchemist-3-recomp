@@ -126,6 +126,21 @@ descriptor table at `0x331E50`. Runtime shows `[0x331EC0] = 0x488d80` (writer
 `0x12ee98`), so the fade is driven by re-copying a descriptor, not by
 decrementing a counter. Next control point: `0x12ee98` and the `0x331E50` table.
 
+**§9.81 finding:** the `0xC81` callback `0x164260` is now proven reachable. Thread 4
+(`entry=0x132760`) registers `AddDmacHandler(1, 0x132D30)` and
+`AddIntcHandler(0, 0x132D70)`, then blocks on `WaitSema(0x1f)`/`WaitSema(0x20)`;
+those two handlers are the only signallers, and `dispatchIrq` is never called with
+DMAC cause 1 or INTC cause 0. With `PS2X_FORCE_IRQ=1` the causes dispatch
+(1549 and 2718 times), the descriptor busy flag `0x36097A` clears `1`→`0`, and
+`JALR -> 0x164260` fires. `gif` and `dispfb1` still do not move.
+
+**§9.82 finding:** the differential against `ps2-native-recomp` shows the
+divergence is the IOP stand-in, not EE code. The comparator loads
+`IOPRP255.IMG`, stands in for 15 IOP modules, answers the boot handshake
+`0x80000003`, serves 163+158+81 RPC calls and drives GIF path 2 with 306991
+packed tags; ps2recomp stubs SIF and never completes that handshake, so
+`0x32CB80` is never set and SIF reg 4 never reaches `0x40000`.
+
 **§9.67 finding:** the intro walker at `0x161394` is healthy — it
 dispatches `0x1647e0 → 0x1647b0 → 0x164770 → 0x164710 → 0x1646d0 (×6) →
 0x164670 → 0x164640 → 0x1645d0 (×3) → 0x164530 → 0x1644c0` with a real state
