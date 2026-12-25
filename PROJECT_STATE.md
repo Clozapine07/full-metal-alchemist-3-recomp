@@ -3740,6 +3740,43 @@ rasterisation: the backend draws into fbp 0/112/224/336 while DISPFB1 stays
 `0x1400`, so nothing is ever presented. Next: find what should write DISPFB1
 (the GS driver's display setup) and why it is not reached.
 
+### 9.85 DISPFB1 is unreachable by construction; the presented frame is black
+
+**A. GIF cannot carry DISPFB1 at all.** Packed and reglist tags encode register
+descriptors as 4-bit nibbles, so only `0x0`-`0xF` can appear. `0x59` is therefore
+impossible in a GIF tag, and `PS2X_GS_WATCH` confirms the stream only ever carries
+`0xe` (A+D), `0x53d310` (PRIM/RGBAQ/UV/XYZ3/XYZ2), `0x5d10` (PRIM/RGBAQ/XYZ3/XYZ2),
+`0x0` (PRIM) and `0xeeee` (16x A+D). DISPFB1 is privileged-write only.
+
+**B. That privileged write never happens.** A whole-image scan with every store
+mnemonic (`sw/sd/sh/sb/sq/swl/swr/sdl/sdr/swc1/sdc1`) finds exactly two stores off
+a `lui 0x1200` base — `sw $zero, 0x3000($at)` at `0x132C6C` and `0x132CF0`. The
+address `0x1200059` is never formed by any `lui`+`ori`/`addiu` pair, and no store
+uses displacement `0x59`, `0x5a`, `0x2C8` or `0x2D0`. Runtime agrees: `gsw=0`
+throughout, and `gsWriteCount` only increments in the privileged path
+(`ps2_memory.cpp:1225`).
+
+**C. The runtime fabricates the value it then reports.** `ps2_memory.cpp:378`
+seeds `dispfb1 = 10 << 9 = 0x1400`, i.e. FBP 10, while the GS hardware reset value
+for DISPFB1/DISPFB2 is 0 (FBP 0). The game draws into FBP 0 (`ctx0fbp=0` in the
+§9.84 log), so the seeded FBP 10 points the display at a buffer nothing draws into.
+
+**D. Correcting the seed changes the register but not the picture.**
+`PS2X_GS_RESET_DISPFB=1` zeroes `dispfb1`/`dispfb2` and `run:tick` then reports
+`dispfb1=0x0`. A new `[gs:present]` probe shows `hasFrame=1 displayFbp=0
+sourceFbp=0 w=640 h=448 bytes=1310720 nonZero=286720`. The control run without the
+probe reports the identical `displayFbp=0 nonZero=286720`, so the seed is not the
+presentation blocker.
+
+**E. The frame is black.** `nonZero=286720` equals `640 * 448` exactly, i.e. one
+non-zero byte per pixel out of four — the alpha channel at `0xFF` with RGB zero.
+So a correctly sized 640x448 frame is presented every time and every pixel is
+black.
+
+**F. Gate 1 still fails.** `gif=0`, `PS2X_IPU_WATCH` zero hits, `0x101820` never
+dispatched. The next question is why the drawn content never reaches the presented
+buffer, and what should feed the IPU.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

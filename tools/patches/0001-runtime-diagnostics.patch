@@ -2633,10 +2633,46 @@ index cf82473..9792963 100644
  
      void DeleteThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index 9281d5f..674f196 100644
+index 9281d5f..91c1b0a 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-@@ -683,6 +683,36 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -557,6 +557,35 @@ void GS::latchHostPresentationFrame()
+     const uint32_t width = frame.width;
+     const uint32_t height = frame.height;
+     const bool usedPreferred = frame.usedPreferred;
++    // Env-gated hypothesis probe (off by default): report whether a frame is produced at all and
++    // whether it carries any non-black pixel, so the DISPFB seed question can be answered without
++    // a window. Logged for the first 24 presentations only.
++    if (std::getenv("PS2X_GS_WATCH") != nullptr)
++    {
++        static uint32_t s_presentWatchCount = 0;
++        if (s_presentWatchCount < 24u)
++        {
++            size_t nonZero = 0u;
++            for (uint8_t px : frame.pixels)
++            {
++                if (px != 0u)
++                {
++                    ++nonZero;
++                }
++            }
++            RUNTIME_LOG("[gs:present] idx=" << s_presentWatchCount
++                                            << " hasFrame=" << (hasFrame ? 1 : 0)
++                                            << " displayFbp=" << displayFbp
++                                            << " sourceFbp=" << sourceFbp
++                                            << " w=" << width
++                                            << " h=" << height
++                                            << " preferred=" << (usedPreferred ? 1 : 0)
++                                            << " bytes=" << frame.pixels.size()
++                                            << " nonZero=" << nonZero
++                                            << std::endl);
++            ++s_presentWatchCount;
++        }
++    }
+     {
+         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+         m_hostPresentationFrame = std::move(frame.pixels);
+@@ -683,6 +712,40 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
          if (nreg == 0)
              nreg = 16;
  
@@ -2652,12 +2688,16 @@ index 9281d5f..674f196 100644
 +            {
 +                const GSTransferSnapshot watchTransfer =
 +                    m_backend ? m_backend->GetTransferSnapshot() : GSTransferSnapshot{};
++                uint32_t watchRegs = 0u;
++                for (uint32_t i = 0; i < nreg && i < 8u; ++i)
++                    watchRegs |= (static_cast<uint32_t>((tagHi >> (i * 4)) & 0xF) << (i * 4));
 +                RUNTIME_LOG("[gs:watch] idx=" << s_gsWatchCount
 +                                              << " size=" << sizeBytes
 +                                              << " nloop=" << nloop
 +                                              << " flg=" << static_cast<uint32_t>(flg)
 +                                              << " nreg=" << nreg
-+                                              << " dispfb1=0x" << std::hex << (m_privRegs ? m_privRegs->dispfb1 : 0ull)
++                                              << " regs=0x" << std::hex << watchRegs
++                                              << " dispfb1=0x" << (m_privRegs ? m_privRegs->dispfb1 : 0ull)
 +                                              << " dispfb2=0x" << (m_privRegs ? m_privRegs->dispfb2 : 0ull)
 +                                              << " pmode=0x" << (m_privRegs ? m_privRegs->pmode : 0ull)
 +                                              << " smode2=0x" << (m_privRegs ? m_privRegs->smode2 : 0ull)
@@ -2710,7 +2750,7 @@ index ebe81e7..b3dcb7a 100644
      bool hasGuestFunction(uint32_t address) const override;
      bool invokeGuestFunction(uint64_t callToken,
 diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
-index eeb72bc..3166d27 100644
+index eeb72bc..f29b20c 100644
 --- a/ps2xRuntime/src/lib/ps2_memory.cpp
 +++ b/ps2xRuntime/src/lib/ps2_memory.cpp
 @@ -332,6 +332,8 @@ bool PS2Memory::initialize(size_t ramSize)
@@ -2722,7 +2762,27 @@ index eeb72bc..3166d27 100644
      m_gsWriteCount.store(0, std::memory_order_relaxed);
      m_vifWriteCount.store(0, std::memory_order_relaxed);
      {
-@@ -2314,6 +2316,11 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
+@@ -377,6 +379,19 @@ bool PS2Memory::initialize(size_t ramSize)
+         gs_regs.display1 = (0ULL << 0) | (0ULL << 12) | (0ULL << 23) | (0ULL << 27) | (639ULL << 32) | (447ULL << 44);
+         gs_regs.dispfb2 = gs_regs.dispfb1;
+         gs_regs.display2 = gs_regs.display1;
++        // Env-gated hypothesis probe (off by default): the seed above fabricates DISPFB1 with
++        // FBP=10 (0x1400), but the GS hardware reset value for DISPFB1/DISPFB2 is 0, i.e. FBP=0.
++        // A whole-image scan finds no store to the GS privileged window at all (only two
++        // `sw $zero, 0x3000` off a `lui 0x1200` base) and GIF register descriptors are 4-bit, so
++        // 0x59 can never travel in a packed/reglist tag: the game never programs DISPFB1. It does
++        // draw into FBP 0 (PS2X_GS_WATCH logs ctx0fbp=0), so seeding FBP=10 points the display at
++        // a buffer nothing ever draws into. Using the true reset value answers whether that seed
++        // is why no frame is ever presented.
++        if (std::getenv("PS2X_GS_RESET_DISPFB") != nullptr)
++        {
++            gs_regs.dispfb1 = 0ULL;
++            gs_regs.dispfb2 = 0ULL;
++        }
+ 
+         // Allocate GS VRAM (4MB)
+         m_gsVRAM = new uint8_t[PS2_GS_VRAM_SIZE];
+@@ -2314,6 +2329,11 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
      if (!data || sizeBytes < 16)
          return;
  
