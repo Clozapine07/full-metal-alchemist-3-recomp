@@ -3777,6 +3777,46 @@ black.
 dispatched. The next question is why the drawn content never reaches the presented
 buffer, and what should feed the IPU.
 
+### 9.86 The IPU path is unreachable and the boot init now runs a frame loop
+
+**A. Every IPU entry point is dead.** `IPU_CMD` (`0x10002000`) is written only by
+`0x1049F0`, `IPU_CTRL` (`0x10002010`) only by `0x103808`, `IPU_BP` (`0x10002020`)
+only by `0x1038D8`. With `PS2X_SIF_IOP_STANDIN=1`,
+`PS2X_BRANCH_WATCH=0x1049F0,0x103808,0x101820` records **zero** hits and
+`PS2X_IPU_WATCH=1` records zero indirect calls. The whole decoder path is
+unreachable, not merely idle.
+
+**B. The boot init now runs a per-frame loop.** `0x12CAF0` reaches `0x12CE98`
+(`blez s0, 0x12CEA8`) and continues to `0x12CECC` (`jal 0x154F10`). The earlier
+"loop never exits" reading was a probe artefact: `0x12CEA8` is reached by a
+conditional branch, which `dispatchGuestBranch` cannot observe. `0x12CE88` is a
+signal-then-wait handshake on semaphore `0x1c` (28) through `0x127588`
+(`a1=0` → `SignalSema`, `a1=1` → `WaitSema`), and `[0x3346E8]=0x1c` with
+`[0x32B110]=0` so the bounded retry exits immediately.
+
+**C. `main` is still never entered.** `PS2X_BRANCH_WATCH=0x112290` records zero
+hits, so `0x12CAF0` is the live frame loop and `0x112290` is not on this path.
+
+**D. The g634 gate is still closed and forcing it is inert.** `0x32B634=0x0`,
+`0x32B638=0x1`, so `(0x32B634 & 0x32B638) == 0`. With `PS2X_FORCE_G634=1` the
+channel words `0x36C688` and `0x36C690` stay `0x0` for the whole run and
+`0x271C10`/`0x1576D0` are never dispatched, so the channel is not initialised by
+that flag alone.
+
+**E. No SIF RPC happens at all.** `PS2X_SIF_WATCH=1` logs zero RPC/bind/server
+lines, consistent with §9.79. A `PS2X_PAD_PRESS=600:0x4000:40` Cross injection
+changes nothing (`gif=0`, `dispfb1=0x1400`, no IPU), so the stall is not a pad
+gate.
+
+**F. The reference agrees the FMV is not early.** The PCSX2 log
+(`pcsx2-ref/logs/emulog.txt`) contains zero IPU lines and ends at the DS2 pad
+config plus a pause, and `ps2-native-recomp` stops at the memory-card prompt.
+The opening FMV therefore sits behind the memory-card/RPC stage, not in front of
+it.
+
+**G. Gate 1 still fails.** `gif=0`, `dispfb1=0x1400`, no IPU dispatch. No code
+changed in this checkpoint, so the §9.85 soak result still describes the tree.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
