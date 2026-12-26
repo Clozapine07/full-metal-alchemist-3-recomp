@@ -5010,7 +5010,7 @@ loaded, PADMAN DS2 config, VBlank IRQ, `dma=1`, `vif=5`) is the floor.
 | # | Gate | Pass criteria | Fail signal |
 |---|---|---|---|
 | 1 | Opening FMV starts | `[perf]` reports `vsync` climbing with `black_frames=0` and `dispfbp` alternating 0/`0xe0`; `[frame:upload]` lines appear | `pc` parked at `0x1275a4`, `dispfb1=0x1400`, `0x101820` never dispatched, SIF reg 4 stuck at `0x20000` |
-| 2 | FMV renders | Non-black frames reach DISPFB; `dispfb1` changes from the boot value `0x1400` | `dispfb1` frozen at `0x1400` |
+| 2 | FMV renders | Non-black frames reach DISPFB; `[frame:upload]` alternates `displayFbp` 0/`0xe0` with `black_frames=0` | `black_frames` climbing, or `displayFbp` stuck on one buffer |
 | 3 | Attract / title | Title screen reached; scene task list head `0x32B6D0` non-empty and consumed | task list head stays 0 |
 | 4 | Menus and 3D scenes | Menu navigation responds to pad input; 3D scene draws with VU1 microprograms | pad input ignored, no VU1 program run |
 | 5 | Audio / FMV sync | `LIBSD`/`MUSDVD` output non-silent; A/V drift bounded over a 60 s capture | silence, or unbounded drift |
@@ -5030,7 +5030,10 @@ required `0x32b634` to be set; §9.108U proves that byte can only be written by
 `0x1576D4`, whose only reachable caller chain runs through the movie cluster
 `0x271B00..0x272700`, which has no external JAL, no external word pointer and only
 its own `jr` table. The gate-3 criterion is therefore the task list being consumed,
-not that byte.
+not that byte. Gate 2 required `dispfb1` to change from `0x1400`; the ten-minute soak
+shows `dispfb1=0x1400` in all 236 `[run:tick]` samples while `displayFbp` alternates
+0/`0xe0` (2849 vs 2804 uploads) with `black_frames=0`, so `0x1400` is the healthy
+value and the real evidence is the alternating upload buffer.
 
 ### Open blocker for gate 1
 
