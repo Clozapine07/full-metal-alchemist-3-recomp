@@ -5052,6 +5052,15 @@ That is consistent with §9.108U: the only writer of `0x32B634` is `0x1576D0`, w
 callers are all unreachable, so the roadmap's gate-3 criterion cannot be satisfied by
 the current path. Gate 3 needs a different observable than `0x32B634`.
 
+**AD. The node's state and handler live in the object, not the node.** `0x16199C`
+loads `s0 = [node+0x0C]` and reads `[s0+0x18]` as the state, and `0x161AD0` calls
+`[s0+0]` with `a0 = s0+0x50`, so `[node+0x0C]` is an object pointer, not a function
+pointer. The live node `0x49903c` points at object `0x499020`. Reading `node+0x18`
+instead reports a byte that has nothing to do with the dispatcher state, which is
+why the first dump showed `s0` while the dispatcher had run 5376 times. The dump now
+prints `o0x…/s…/h0x…` from the object so the state transition 0 → 1 → 2 → 3 can be
+observed directly.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
