@@ -5025,6 +5025,12 @@ After the loop, `0x1613A8` branches on `[manager+0x2F]`: state 1 calls `0x161960
 against 3, `0x1619AC` against 2). Since `0x161220` sets `+0x2F = 2`, the state-2
 branch is the live path, so the nodes registered by `0x3071C0` are dispatched.
 
+**AA. Runtime confirmation: `0x161960` is entered 4710 times.** A 120 s run with
+`PS2X_CALL_FRAME_WATCH=0x161960` records 4710 hits on `target=0x161960` and reports
+`[perf] vsync=4678 guest_vps=43.0 host_fps=55.8 black_frames=0` at `tick=4762`. The
+dispatcher is therefore live and called continuously, which settles §9.108Z
+empirically rather than by reachability argument alone.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
