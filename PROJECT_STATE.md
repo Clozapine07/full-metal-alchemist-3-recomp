@@ -5042,6 +5042,16 @@ which checks `[s0+0x10]` and then calls `[s0+4]` the same way at `0x161B24`. So 
 callbacks `0x3071C0` installs through `0x161220` are the handlers this dispatcher
 runs, and the list is fully live.
 
+**AC. Gate 3's live state: one node, flag 0, and `b634` still zero.** The corrected
+dump walks the real list and reports
+`[gate3] tick=600 b634=0x0 b638=0x1 mgr=0x488f00 head=0x49903c nodes=0x49903c/f0->`
+— the manager is `0x488f00`, the head is `0x49903c`, and there is exactly one node,
+whose `+0x12` flag is 0 and whose `+4` next pointer is null. So the list is populated
+with a single node and the dispatcher runs it 5376 times, yet `0x32B634` stays 0.
+That is consistent with §9.108U: the only writer of `0x32B634` is `0x1576D0`, whose
+callers are all unreachable, so the roadmap's gate-3 criterion cannot be satisfied by
+the current path. Gate 3 needs a different observable than `0x32B634`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
