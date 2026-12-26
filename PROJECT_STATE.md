@@ -4936,6 +4936,28 @@ with `creates=9`, `exits=0`, 5653 `[frame:upload]` lines and `tick=28320`. No th
 exit, no hang and no `sp` drift over ten minutes, so gate 7's pass criteria are met
 and gate 8 (packaging) is unblocked.
 
+**U. Gate 3's `0x32B634` criterion is unreachable, and the chain is proven.** The
+`PS2X_GATE3_DUMP` probe reports `b634=0x0 b638=0x1 head=0x488f00 tail=0x488f00` at
+every sample from tick 600 to 3600, so the scene task list is populated but
+`0x32B634` never becomes non-zero. A store scan for `gp-0x7a3c`/`gp-0x7a38` finds
+exactly six sites: `0x15709C` and `0x1576C0` clear `0x32B634`, `0x1576D4` sets it,
+`0x1570A4` and `0x157690` clear `0x32B638`, and `0x1576A4` sets it. Only
+`0x1576D4` can set `0x32B634`, and it is the body of the one-instruction setter at
+`0x1576D0` (`addiu v1, zero, 1` / `sb v1, -0x7a3c(gp)` / `jr ra`).
+
+That setter has three callers: `0x1508C4`, `0x262870` and `0x275214`. The first is
+inside the function at `0x1505F0` (previous epilogue `0x1505DC`), reached by
+fall-through at `0x1508B8` and guarded by `lbu v0, +33(s0)`; `0x1505F0` itself has
+exactly one caller, `0x271C78`. `0x271C78` lies inside the movie cluster
+`0x271B00..0x272700`, which has **zero** JAL references from outside it, no word
+references to any of its entries, and whose `jr` table `0x329E60` is referenced only
+by `0x272280`, itself inside the cluster. The other two callers `0x262860` and
+`0x275208` likewise have no JAL and no word references.
+
+So `0x32B634` cannot be set until the movie cluster is entered, and gate 3's
+roadmap criterion as written is therefore not reachable on the current path. The
+gate-3 blocker is the movie cluster, not the task list.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

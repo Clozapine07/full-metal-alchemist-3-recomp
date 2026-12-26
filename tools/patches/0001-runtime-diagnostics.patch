@@ -2920,7 +2920,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..82b3860 100644
+index e60e0ba..dca94b9 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3896,7 +3896,7 @@ index e60e0ba..82b3860 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3388,204 @@ void PS2Runtime::run()
+@@ -2533,12 +3388,221 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
@@ -3955,6 +3955,23 @@ index e60e0ba..82b3860 100644
 +                      << std::dec << " active=" << active
 +                      << " pulses=" << g_chanPulseHits.load(std::memory_order_relaxed)
 +                      << std::endl;
++        }
++
++        // LOCAL DIAGNOSTIC (env-gated): gate 3 criteria. The roadmap wants 0x32B634 set and the
++        // scene task-list head 0x32B6D0 non-empty; dump both so the title-screen blocker is
++        // measured rather than assumed.
++        if (std::getenv("PS2X_GATE3_DUMP") != nullptr && (tick % 600) == 0)
++        {
++            const uint8_t *ram = m_memory.getRDRAM();
++            uint32_t head = 0u, tail = 0u;
++            std::memcpy(&head, ram + 0x32B6D0u, 4u);
++            std::memcpy(&tail, ram + 0x32B6D4u, 4u);
++            std::cerr << "[gate3] tick=" << tick
++                      << " b634=0x" << std::hex << static_cast<uint32_t>(ram[0x32B634u])
++                      << " b638=0x" << static_cast<uint32_t>(ram[0x32B638u])
++                      << " head=0x" << head
++                      << " tail=0x" << tail
++                      << std::dec << std::endl;
 +        }
 +
 +        // LOCAL DIAGNOSTIC (env-gated): signal semaphore 69 once, to test whether the stream
