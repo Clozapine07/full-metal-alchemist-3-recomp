@@ -78,5 +78,12 @@ range doesn't flood stderr.
   global monotonic counter and that exactly one allocation (id `0x1`) and
   zero frees happen in a 25s run. See PROJECT_STATE.md §9.59 AR, which also
   corrects an earlier arithmetic slip in this same check (wrong table-slot
-  address) — `table[0x1a]`'s value turned out to be static, compiled data
+  address) -- table[0x1a]'s value turned out to be static, compiled data
   after all, matching the live value exactly.
+- `PS2X_FORCE_CASE1=1`: once, at tick 1200, walks mgr->head->node->object
+  the same way PS2X_GATE3_DUMP does and writes 2 into object+0x50 for
+  whichever node is in state 1, skipping the splash's case-1 wait outright.
+  Diagnostic only, never a real fix. Result: the splash's own state DOES
+  advance and hold (confirmed over 30+ more seconds), but mgr+0x30 (gate
+  3's actual condition) stays 0x0 regardless -- proving case 1 was never
+  gate 3's real blocker. See PROJECT_STATE.md §9.59 AU.

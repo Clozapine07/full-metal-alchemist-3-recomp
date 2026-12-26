@@ -177,7 +177,17 @@ expectation that the shared resource-open counter has advanced to roughly
 boot, which the recomp's boot sequence has not done (it reaches only `1`).
 The likely real root cause is upstream of the splash entirely — an early
 boot resource-preload pass that isn't running far enough — not a
-splash-specific bug. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+splash-specific bug.
+
+**But a force-bypass experiment shows case 1 isn't gate 3's actual
+blocker.** A new `PS2X_FORCE_CASE1` probe skips the splash's case-1 wait
+directly (writes `2` into its dispatcher state once). The splash's own
+state machine does advance and hold there for 30+ more seconds — but
+`mgr+0x30`, gate 3's real condition, **stays `0x0` the whole time**. So
+the resource-list stall (real, and worth fixing eventually) was never
+actually gate 3's bottleneck; something else entirely is supposed to write
+`mgr+0x30` and doesn't. That producer is now the sole open question for
+gate 3 itself. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
 applies to a later stage (the memory-card prompt) this boot has not reached yet.
 See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
 (non-race) explanation of the earlier `mgr+0x30` "wipe" reading, and the new

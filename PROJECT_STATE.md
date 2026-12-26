@@ -5609,19 +5609,69 @@ tracing (which register holds a node pointer varies per call site) — this
 specific "who sets bit 0x2" sub-question is parked as genuinely open
 rather than guessed at further.
 
-**Next:** find what in early boot is supposed to drive `iGpffff85fc` up to
-roughly `0x7df` before the splash ever runs case 1 — i.e. find the actual
-callers of `FUN_00159410`/`FUN_00159d70` *other than* the one-off DSI_MV11
-texture loader already examined (`FUN_00163360`, itself called from
-far too few places to account for ~2000 opens on its own), and trace
-whether that bulk-opening pass is even reachable/triggered this early in
-the recomp's boot, or whether it depends on something (an IOP/SIF
-completion, a CD directory read, a different manager) that this recomp
-build doesn't yet drive to that point. Separately: find what the *real* producer of `mgr+0x30` is and why it only
-fires once instead of recurring every tick like `0x3071c0` itself does (this
-remains open and separate from the case-1 blocker above, since the
-manager's own `mgr+0x30` gate is a different, higher-level condition than
-the object's internal `object+0x50` state machine).
+**AT. Found the counter's own init (confirms it starts at `1` by design,
+not by accident), and corrected a wrong framing of case 0's own role.**
+Full gp-relative scan of the counter global itself (`iGpffff85fc`,
+`gp-0x7a04`) found only 4 touches image-wide: the 2 reads + 1 write inside
+`FUN_0015a9d0`'s own increment, plus **one more write just past its body**
+at `0x15aa68`, in a short, un-Ghidra'd init routine (`FUN_0015aa50`,
+manually disassembled) that resets the whole list — head, tail, free-list
+all zeroed, **counter explicitly set to `1`** — before building the
+free-node pool. `FUN_0015aa50` is called exactly once, from the
+confirmed main loop's (`FUN_0012caf0`) one-time init block (a long flat
+sequence of single subsystem-init calls, no loop over ~2000 anything
+visible there). This firmly confirms (not just infers) that the counter is
+meant to start at `1` and climb from real, ordinary gameplay/boot activity
+— not seeded from a save file or inherited state.
+
+Re-examining `FUN_0015e920` (case 0's own completion call) more carefully:
+its **two halves use entirely different variables** — the first half
+checks/sets a callback on `uGpffff861c` (a *different*, single "currently
+active resource" global, unrelated to `param_1`); the second half uses
+`param_1` only as a bounds-checked **sprite-frame index**
+(`param_1 < *psGpffff8638`), not as a list id to insert. So case 0
+completing does **not** itself insert id `0x7df` into the list at all —
+the earlier framing ("case 0's completion call *is* the insertion
+attempt") was an overstatement. `table[0x1a]=0x7df` is purely the *search
+key* case 1 looks up; whatever actually produces an entry with that id (if
+anything does, on real hardware) is a completely separate, not-yet-located
+call path — most likely just whichever one of the ~2014 *other*,
+unrelated resource-opens game-wide happens to land on counter value
+`0x7df` by coincidence of ordering, not a deliberate "open my own asset"
+dependency. This matters: it means the fix isn't "find and call one
+specific missing open" — it's "get far enough into normal boot activity
+that the shared counter has climbed that high," which is a much bigger,
+systemic question than a single bug.
+
+**AU. Ran the force-bypass experiment — case 1 is confirmed NOT the real
+gate-3 blocker.** Added `PS2X_FORCE_CASE1=1` (same pattern as the existing
+`PS2X_FORCE_SEMA69`/`PS2X_FORCE_CHAN_READY` probes): once, at tick 1200,
+walks `mgr`→`head`→`node`→`object` exactly as `PS2X_GATE3_DUMP` does and
+writes `2` into `object+0x50` for whichever node is still in state `1`,
+skipping case 1 outright. Confirmed it fires (`[force:case1] tick=1200
+object=0x499020 state50 1 -> 2`) and the splash's own dispatcher state
+**does** advance and hold (`o50=0x2` at tick 1800, 2400, 3000 — thirty more
+seconds, not reverting). **But `mgr+0x30` stays `0x0` the entire time.**
+Gate 3's actual condition (`mgr+0x30 != 0`, per `FUN_003071c0`/`0x161220`)
+is driven by something completely independent of the splash's own
+`object+0x50` state machine. Case 1's wait on the `0x32B660` resource list
+is a real stall in that one state machine (confirmed genuine, not a red
+herring in itself), but **fixing it would not unblock gate 3 on its own**
+— the whole AP through AT investigation, while accurate, was chasing a
+dependency that turns out not to be gate 3's actual bottleneck.
+
+**Next:** pivot fully to the manager-level condition — find what's
+actually supposed to write a nonzero value into `mgr+0x30` (the registration
+guard `FUN_003071c0`/`0x161220` polls, confirmed via disassembly in earlier
+sessions: `0x161220` stores `0x307190`→`manager+0xC`, `0x307180`→
+`manager+0x10`, and sets `manager+0x2F`=2, but only once `[manager+0x30]`
+is already nonzero — so `0x161220` is the *consumer*, not the producer, of
+that field) and why, on live runs, it never becomes nonzero even over
+multiple tens of seconds and independent of the splash's own case 1/2/3
+progress. This is now the sole open question for gate 3 itself; the
+`0x32B660`/resource-counter thread (AP-AT) remains useful background
+(a real, separate stall worth fixing eventually) but is no longer on the
+critical path for gate 3.
 
 New diagnostics (env-gated, `ps2_runtime.cpp`, documented here since
 `ps2recomp/` deviations must live in `tools/patches/`): `PS2X_ZEROFILL_WATCH=<hex addr>`,
@@ -5642,5 +5692,6 @@ id has no matching node). A new `PS2X_RESLIST_DUMP=1` dumps every node
 currently in that same list (id/status) every 600 ticks, independent of
 the splash's own lookup, and `PS2X_RESLIST_LIFECYCLE=1` logs every call
 into the list's allocator/deallocators (`FUN_0015a9d0`/`FUN_001594f0`/
-`FUN_00159e60`) with the id and `$ra` involved — see
-`tools/patches/0003-zerofill-watch-probe.patch`.
+`FUN_00159e60`) with the id and `$ra` involved. `PS2X_FORCE_CASE1=1`
+force-bypasses the splash's own case-1 wait once (diagnostic only, not a
+fix) — see `tools/patches/0003-zerofill-watch-probe.patch`.
