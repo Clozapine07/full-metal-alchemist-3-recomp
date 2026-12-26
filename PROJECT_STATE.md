@@ -5031,6 +5031,15 @@ branch is the live path, so the nodes registered by `0x3071C0` are dispatched.
 dispatcher is therefore live and called continuously, which settles §9.108Z
 empirically rather than by reachability argument alone.
 
+**AB. The dispatcher invokes the node's own handler.** In state 2 the dispatcher
+takes `[s0+0]` and calls it with `a0 = s0+0x50` (`0x161AD0 lw v1, +0(s0)` →
+`0x161AD8 addiu a0, s0, 0x50` → `0x161ADC jalr ra, v1`). A non-zero return keeps the
+node in state 2 and advances the cursor (`0x161AF0` → `[cursor+4]`); a zero return
+sets `[s0+0x18] = 3` (`0x161AF8`) and falls into the state-3 path at `0x161B00`,
+which checks `[s0+0x10]` and then calls `[s0+4]` the same way at `0x161B24`. So the
+callbacks `0x3071C0` installs through `0x161220` are the handlers this dispatcher
+runs, and the list is fully live.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
