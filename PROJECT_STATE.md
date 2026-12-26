@@ -4584,6 +4584,43 @@ requested and consumed, but its body still does not execute. The remaining
 candidates are the ready-queue ordering and the point at which the main loop
 actually switches threads, not the two `makeReady` guards.
 
+### 9.105 Thread 10 does run, and the state byte is 0, not 6
+
+**A. Correction to §9.103/§9.104.** A `PS2X_SCHED_TRACE` probe on
+`EeScheduler::makeRunning` shows thread 10 **is** scheduled: seven slices at
+`n=110, 112, 114, 1456, 1458, 1463, 1464, 1465` with `prio=49`. The earlier
+"never scheduled" reading was wrong; the 64-entry cap on the first trace hid the
+later slices.
+
+**B. The dispatch index is 0, not 6.** The same trace prints the bytes at
+`0x369154`/`0x369155`, and `PS2X_CHAN_DUMP` now prints them too. Steady state is
+`st154=0x0 st155=0x2 st150=0x2`. So `[0x369154]` is `0`, which selects case 0
+(`0x14FA90`) and explains the single `0x14BD90` call from `0x14FAAC`. The earlier
+`0x106 -> 0x206 -> 0x6` word-watch sequence was transient; the settled value is `0`.
+
+**C. Why `st154` stays 0.** `0x150198` is what sets `[0x369154]=6` and
+`[0x369155]=1` and signals sema 69, and it is only reached from `0x150120`. Without
+`PS2X_FORCE_CHAN_STATUS` the intro never calls `0x150120`, so `st155` stays `2` and
+`st154` stays `0`.
+
+**D. Both probes together break the cycle.** With
+`PS2X_FORCE_CHAN_STATUS=1 PS2X_FORCE_SEMA69=1`:
+
+- `PS2X_RANGE_WATCH=0x14F5D0:0x14F5E0` records **32** calls to `0x14F5D0`, so case 6
+  now runs.
+- `PS2X_CHAN_DUMP` reports `st154=0x6 st155=0x1 st150=0x2 w50=0x20a0` at ticks 600,
+  1200 and 1800.
+- `[run:tick]` reports `pc=0x14f610`, which is inside `0x14F5D0` immediately after
+  its `jal 0x14BD90` at `0x14F608`, with `dma=210` and `p2=12034`.
+
+So the chain closes: forcing the channel bit makes the intro call `0x150120`, case 2
+sets `st154=6` and signals sema 69, thread 10 wakes, dispatches case 6, and
+`0x14F5D0` produces the intro state.
+
+**E. Rendering still does not start.** In the same capture `gif=0`,
+`dispfb1=0x1400`, `vif=5`, `gsw=0`. Advancing the state machine is necessary but
+still not sufficient for Gate 1.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
