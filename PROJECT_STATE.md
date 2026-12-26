@@ -5399,13 +5399,48 @@ addresses in this section did) must be treated as run-specific, not a fixed
 constant — re-read the live `head=`/`o0x...` values fresh from each
 `PS2X_GATE3_DUMP` line before using them in a follow-up targeted probe.
 
-**Next:** find the real per-frame decrementer of `0x32B534` (the fade
-countdown at the real address derived from `gp-0x7b3c`) — it is written only
-by the already-identified setters (`0x136dc0`/`0x136de0`/`0x136d90`) and read
-by the getter `0x136d80`; none of those three setters decrements anything, so
-the decrement call site is still unlocated. Then find what the *real*
-producer of `mgr+0x30` is (likely an async completion — CD read, texture decode,
-or the `0xc7e`/`0x1e` fade timer in `0x306ff0` finishing) and why it only fires
+**AN. No instruction anywhere in the 2.3 MB EE `.text` segment decrements the
+fade timer — verified by exhaustive opcode scan, not by xref (gp-relative
+accesses don't carry normal Ghidra xrefs).** Wrote a one-off Python scanner
+(parses the ELF's `PT_LOAD` segments to map file offsets to vaddrs, then
+brute-force-searches for the exact 32-bit instruction words for every
+register `0..31`) for three patterns targeting the real address `0x32B534`
+(`gp-0x7b3c`, `gp=0x333070`):
+- `lh $rt, -0x7b3c($gp)` (any `rt`): exactly 2 hits — `0x136d84` (the known
+  getter, `FUN_00136d80`) and `0x137bf0` (a **second** reader, previously
+  unknown — see below).
+- `sh $rt, -0x7b3c($gp)` (any `rt`): exactly 4 hits, all inside the three
+  already-known setters (`0x136db0`, `0x136dc4`, `0x136de8`, `0x136e04`).
+  **No other store exists.**
+- `addiu $rt, $gp, -0x7b3c` (any `rt`, i.e. computing a raw pointer to the
+  field for a generic by-reference helper): **zero hits.**
+
+The second reader (`0x137bf0`, fully disassembled with `capstone`) is not a
+decrementer either — it computes a fade **blend ratio** for rendering
+(`lh` the timer, two other fade fields at `gp-0x7b40`/`gp-0x7b44`, a
+sign-extend via `dsll32`/`dsra32`, then `subu`+`div`), i.e. "what should the
+alpha/brightness be right now given the timer value", not "advance the
+timer". So: **the timer is armed once (to `0x1e` for this scene) and is
+never, anywhere in the EE code, written to any value other than by the three
+construction-time setters.** This single global word is shared by ~40
+unrelated scenes across nearly the whole game (`0x164xxx` through `0x2bfxxx`
+call the setters/getters), so if this were a straightforward decrement bug it
+would be a central, game-wide blocker, not specific to this splash — which is
+consistent with gate 3 being the *first* thing every later scene depends on.
+**Not yet ruled out:** a VU0/VIF-microcode-driven update (outside EE scalar
+code entirely), an IOP/interrupt-driven write (not yet scanned), or — most
+likely given the `div` found in the blend-ratio function — a *recompute
+relative to an elapsed-frame counter* design (call setters every frame with a
+freshly computed `target - elapsed` value, rather than self-decrementing) that
+depends on some OTHER vsync/frame counter this trace hasn't yet identified.
+
+**Next:** given the fade-timer thread is now exhausted as a self-contained
+decrement search (none exists), the next step is to find what calls
+`FUN_00136dc0`/`FUN_00136de0` **more than once** for this specific scene
+(i.e. per-frame, not just at construction) — this requires tracing forward
+from `FUN_00306ff0`'s construction, not backward from the setters (which have
+~40 unrelated callers each and are a dead end for narrowing to this scene).
+Then find what the *real* producer of `mgr+0x30` is and why it only fires
 once instead of recurring every tick like `0x3071c0` itself does.
 
 New diagnostics (env-gated, `ps2_runtime.cpp`, documented here since

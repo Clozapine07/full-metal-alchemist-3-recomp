@@ -145,12 +145,15 @@ top-level manager list via a new `PS2X_MGRLIST_DUMP`): its gate field
 `mgr+0x30` never becomes nonzero. The splash's own per-tick state machine
 (a 10-entry jump table at `0x32AFD0`, reached through the node's own `+8`
 poll pointer, fully disassembled with `capstone`) is gated on a generic fade
-countdown word (`0x32B534`) that only three setter routines write and one
-getter reads — no decrement/tick site has been located yet, so the fade timer
-set to `0x1e` at construction may simply never count down. Confirmed via two
-independent methods (an 80-second headless run and two live screenshots 27s
-apart, pixel-identical) that this is a genuine stall, not a slow-but-finite
-splash. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+countdown word (`0x32B534`). Confirmed via two independent methods (an
+80-second headless run and two live screenshots 27s apart, pixel-identical)
+that this is a genuine stall, not a slow-but-finite splash. An exhaustive
+opcode-level scan of the whole 2.3 MB EE `.text` segment (every `lh`/`sh`/
+`addiu` touching this exact address, any register) found **no decrement
+anywhere in the image** — only the three construction-time setters and two
+getters exist; this one global timer is shared by ~40 otherwise-unrelated
+scenes game-wide, so whatever is supposed to re-arm or retarget it per frame
+for this scene is not yet located. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
 applies to a later stage (the memory-card prompt) this boot has not reached yet.
 See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
 (non-race) explanation of the earlier `mgr+0x30` "wipe" reading, and the new
