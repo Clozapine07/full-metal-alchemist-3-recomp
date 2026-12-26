@@ -4989,6 +4989,24 @@ reached only from `0x166760`, a `jr` case at index 12 of the table `0x327c50`
 reference and no entry in `0x166300..0x166400`. **The whole consumer chain is
 unreachable**, so the task list is populated by `0x161220` and never walked.
 
+**Y. The node layout, and which walkers are reachable.** `0x32B6D0` is the list head
+and `0x32B6D4` a cursor: `0x1612C0` copies the head into the cursor
+(`0x1612D4 lw v1, -0x7998(gp)` → `0x1612DC sw v1, -0x799c(gp)`) and then walks `+4`
+next pointers setting node `+47 = 1` where it was 0. That walker **is** reachable —
+its only caller is `0x12CEF8`, a fall-through site in the CRT init sequence that
+also calls `0x15A960` and `0x137BF0` — so it runs once at init, before `0x161220`
+populates the list, which is why the nodes keep state 2. `0x161160` is the other
+walker: it reads `[cursor+0x14]`, follows `+4`, and for each node takes
+`[node+0x0C]` and sets `[that+0x18] = 2` when it is below 2. It is called from
+`0x307190`, one of the two callbacks `0x3071C0` installs through `0x161220`
+(`0x3071DC addiu a0, 0x307190` / `0x3071E4 addiu a1, 0x307180`), so the consumer
+path exists but only fires once those callbacks are invoked.
+
+A scan for `gp-0x799c` must match the register by name: capstone reports `$gp` as
+its own enum value, so matching `mem.base == 28` or `29` finds nothing and the
+correct scan yields 48 loads and 3 stores, all stores in `0x1612DC`, `0x161310` and
+`0x161330`.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
