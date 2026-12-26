@@ -4621,6 +4621,50 @@ sets `st154=6` and signals sema 69, thread 10 wakes, dispatches case 6, and
 `dispfb1=0x1400`, `vif=5`, `gsw=0`. Advancing the state machine is necessary but
 still not sufficient for Gate 1.
 
+### 9.106 Bits 0x80 and 0x20 fight over one counter; mask 0x2080 advances the intro
+
+**A. The counter that selects the next state.** `0x163D80` maintains
+`[s0+0x2C]`, and `0x163E10` switches on it: `1 -> 0x164130`, `0 -> 0x163D40`.
+Two sites move it:
+
+- `0x163DAC`-`0x163DC4`: when `0x154E10(0) & 0x80080` is non-zero **and**
+  `[s0+0x2C] != 0`, it stores `[s0+0x2C] - 1`, calls `0x15FB30(1)` and clears
+  `[s0+0x38]`.
+- `0x163DEC`-`0x163E00`: when `0x154E10(0) & 0x20020` is non-zero **and**
+  `[s0+0x2C] != 1`, it stores `[s0+0x2C] + 1`.
+
+**B. Asserting both bits nets zero.** With the default mask `0x20A0` both tests
+pass on every pass, so the counter is decremented and then incremented and stays at
+`1`, which selects `0x164130` forever. That is the loop recorded in §9.100C.
+
+**C. Mask 0x2080 breaks the loop.** `PS2X_FORCE_CHAN_STATUS=0x2080`
+(`0x2000 | 0x80`, without `0x20`) leaves only the decrement active, so the counter
+reaches `0` and `0x163D40` is registered. The registration chain becomes:
+
+`0x1647b0, 0x164770, 0x164710, 0x1646d0, 0x164670, 0x164640, 0x1645d0, 0x164530,
+0x1644c0, 0x164220, 0x164130, 0x163ec0, 0x163d80, 0x163d40, 0x1639e0, 0x307240,
+0x3071c0`
+
+— 17 registrations, each state once, with no repetition. `0x163D40` and `0x1639E0`
+are reached for the first time, and two previously unseen states `0x307240` and
+`0x3071C0` follow.
+
+**D. The advance also raises DMA activity.** The same capture reports `dma=768`
+against roughly `200` in the looping runs, with `p2=8421`.
+
+**E. What the new states do.** `0x307240` calls `0x163740(0x10)`; when that returns
+zero it calls `0x307130` and registers `0x3071C0`. `0x307130` calls
+`0x161D00(0x306FF0, 0x38, 0x200, 0, 0)` — a task/resource creation — and then
+`0x161710` with the returned handle. All four states are present in
+`config/fma3.csv`, so they are compiled.
+
+**F. Rendering still does not start.** `gif=0`, `dispfb1=0x1400`, `vif=5`,
+`gsw=0` in the advancing capture as well.
+
+**G. Baseline re-verified.** The 120 s soak reached `tick=7440` with
+`activeThreads=10`, `creates=9`, `exits=0`, `sp=0x1fbffd0`, `dma=1`, `vif=5`,
+`gif=0`, `dispfb1=0x1400`, `p2=3`, so the probe changes are inert when unset.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

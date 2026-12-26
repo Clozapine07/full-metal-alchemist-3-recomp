@@ -2917,7 +2917,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..28a8469 100644
+index e60e0ba..96182c1 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3384,7 +3384,7 @@ index e60e0ba..28a8469 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1882,158 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1882,159 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3520,14 +3520,15 @@ index e60e0ba..28a8469 100644
 +    }
 +
 +    // LOCAL DIAGNOSTIC (env-gated): log the intro state query result, which selects the next
-+    // state in the switch at 0x164130.
-+    if (g_introTrace && targetPc == 0x150120u)
++    // state in the switch at 0x164130, and the state produced by 0x14F5D0 (thread 10 case 6).
++    if (g_introTrace && (targetPc == 0x150120u || targetPc == 0x14F5D0u))
 +    {
 +        static uint32_t s_introQueries = 0u;
-+        if (s_introQueries < 16u)
++        if (s_introQueries < 24u)
 +        {
 +            ++s_introQueries;
-+            std::cerr << "[intro:query] src=0x" << std::hex << sourcePc
++            std::cerr << "[intro:query] target=0x" << std::hex << targetPc
++                      << " src=0x" << sourcePc
 +                      << " result=" << std::dec << getRegU32(ctx, 2) << std::endl;
 +        }
 +    }
@@ -3543,7 +3544,7 @@ index e60e0ba..28a8469 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2640,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2641,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3576,7 +3577,7 @@ index e60e0ba..28a8469 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2884,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2885,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3595,7 +3596,7 @@ index e60e0ba..28a8469 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2457,6 +3034,7 @@ void PS2Runtime::run()
+@@ -2457,6 +3035,7 @@ void PS2Runtime::run()
      m_cpuContext.r[5] = _mm_setzero_si128();
      m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
      m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
@@ -3603,7 +3604,7 @@ index e60e0ba..28a8469 100644
      m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
      m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
      m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
-@@ -2509,12 +3087,216 @@ void PS2Runtime::run()
+@@ -2509,12 +3088,216 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3820,7 +3821,7 @@ index e60e0ba..28a8469 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3315,195 @@ void PS2Runtime::run()
+@@ -2533,12 +3316,195 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
