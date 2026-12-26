@@ -4770,6 +4770,40 @@ stand-in set, not the channel model.
 path still needs the SIF IOP stand-in probes, and `PS2X_FORCE_SEMA69` is no longer
 needed for Gate 1. `FMA3.exe` is still not packaged.
 
+**F. The minimal boot probe set is `PS2X_SIF_IOP_STANDIN=1 PS2X_SIF_FORCE_FLAG=1`.**
+With only those two plus `PS2X_THREAD_TRACE=1 PS2X_PERF_LOG=1` — no
+`PS2X_SIF_BOOT_READY`, no `PS2X_SIF_WATCH`, no `PS2X_FORCE_CHAN_STATUS`, no
+`PS2X_FORCE_SEMA69` — the run reports
+
+`[perf] vsync=2841 guest_vps=45.7 host_fps=57.0 black_frames=0 last_black(tick=123 dispfbp=0xe0 srcfbp=0xe0)`
+
+with `creates=9`, `exits=0`, tick reaching 4080. `PS2X_SIF_BOOT_READY` is therefore
+redundant with `PS2X_SIF_IOP_STANDIN` (both raise `kSifStatBootEnd` in
+`SIF.cpp:1160`/`1169`), and the boot dependency is down to the stand-in plus the
+flag force.
+
+**G. The real `0x2000` producer condition.** The set at `0x156E98` lives in the
+channel updater that starts after the epilogue at `0x154F88` (so at `0x154F90`). It
+is guarded by `0x156E8C slti at, a0, 0x49` / `0x156E90 bne`, where `a0` is
+`s0 * 128 / 80` and `s0` is derived from `0x156DD4 lbu +4(s5)` by scaling with
+256/255 and then two `bltzl` clamps (`0x156E10`, `0x156E20`, `0x156E30`, `0x156E40`).
+Tracing the clamps gives the exact threshold: `ch+4 = 0x7f` leaves `s0 = -1`
+(negative survives both clamps), so `a0 = -128/80 < 73` and the set is skipped,
+while `ch+4 = 0x80` gives `s0 = 0x30 = 48`, `a0 = 48*128/80 = 76 >= 73`, and the set
+runs. **The producer needs `ch+4 >= 0x80`.** The channel is `0x36C640 + idx * 0xE0`:
+`0x156DBC sll a3, a2, 3`, `0x156DC0 subu a1, a3, a2` (= `idx*7`),
+`0x156DC4 sll a0, a1, 5` (= `idx*0xE0`), and the entry is skipped when `+0x44` is
+zero (`0x156D9C`/`0x156DA0`), the same word the dump's `active` count tests.
+
+**H. The live channel fails that condition, so the probe is still required.**
+`PS2X_CHAN_DUMP` at tick 600 reports
+`u16_02=0xffff b04=0x7f,0x7,0x1,0x0, w44=0x1 w48=0x0 w4C=0x0 w50=0x2080
+st154=0x6 st155=0x0 st150=0x2 active=1`. Channel 0 is the only active entry
+(`w44=0x1`) and its `+4` byte is `0x7f`, one below the `0x80` the producer needs, so
+the game's own code never sets bit `0x2000` and `w48`/`w4C` stay zero. The `w50`
+value `0x2080` is the runtime model's own assert, not a guest write. Finding the
+writer of `ch+4` is therefore the remaining step to a self-sufficient boot.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

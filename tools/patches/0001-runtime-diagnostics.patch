@@ -2916,7 +2916,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..bd58d47 100644
+index e60e0ba..afb4220 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3832,7 +3832,7 @@ index e60e0ba..bd58d47 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3328,195 @@ void PS2Runtime::run()
+@@ -2533,12 +3328,203 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
@@ -3867,9 +3867,17 @@ index e60e0ba..bd58d47 100644
 +                if (probe != 0u)
 +                    ++active;
 +            }
++            // ch+4 is the byte the real 0x2000 producer tests at 0x156DD4: it is scaled by
++            // 256/255, clamped, then multiplied by 128/80 and compared against 73, so bit 0x2000
++            // is only set when this byte is >= 0xAE. The producer walks 0x36C640 with a 0xE0
++            // stride (0x156DBC..0x156DC4: idx*7*32) and skips entries whose +0x44 is zero, so dump
++            // the first four channels at that stride.
 +            std::cerr << "[chan:dump] tick=" << tick
 +                      << " u16_02=0x" << std::hex << w02
-+                      << " w44=0x" << w44
++                      << " b04=";
++            for (uint32_t i = 0u; i < 4u; ++i)
++                std::cerr << "0x" << static_cast<uint32_t>(ram[0x36C644u + i * 0xE0u]) << ",";
++            std::cerr << " w44=0x" << w44
 +                      << " w48=0x" << w48
 +                      << " w4C=0x" << w4C
 +                      << " w50=0x" << w50
