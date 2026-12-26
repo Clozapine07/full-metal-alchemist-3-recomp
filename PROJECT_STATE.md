@@ -5009,9 +5009,9 @@ loaded, PADMAN DS2 config, VBlank IRQ, `dma=1`, `vif=5`) is the floor.
 
 | # | Gate | Pass criteria | Fail signal |
 |---|---|---|---|
-| 1 | Opening FMV starts | `PS2X_STREAM_PROBE` logs `0x271c10` (or `0x1505f0`/`0x1576d0`); `gif` counter > 0; IPU decodes frames | `pc` parked at `0x1275a4`, `gif=0`, `dispfb1=0x1400`, `0x101820` never dispatched, SIF reg 4 stuck at `0x20000` |
+| 1 | Opening FMV starts | `[perf]` reports `vsync` climbing with `black_frames=0` and `dispfbp` alternating 0/`0xe0`; `[frame:upload]` lines appear | `pc` parked at `0x1275a4`, `dispfb1=0x1400`, `0x101820` never dispatched, SIF reg 4 stuck at `0x20000` |
 | 2 | FMV renders | Non-black frames reach DISPFB; `dispfb1` changes from the boot value `0x1400` | `dispfb1` frozen at `0x1400` |
-| 3 | Attract / title | Title screen reached; `0x32b634` set; scene task list head `0x32B6D0` non-empty | task list head stays 0 |
+| 3 | Attract / title | Title screen reached; scene task list head `0x32B6D0` non-empty and consumed | task list head stays 0 |
 | 4 | Menus and 3D scenes | Menu navigation responds to pad input; 3D scene draws with VU1 microprograms | pad input ignored, no VU1 program run |
 | 5 | Audio / FMV sync | `LIBSD`/`MUSDVD` output non-silent; A/V drift bounded over a 60 s capture | silence, or unbounded drift |
 | 6 | Memory card / saves | `MCMAN`/`MCSERV` create, write and reload a save | save RPC never completes |
@@ -5020,6 +5020,17 @@ loaded, PADMAN DS2 config, VBlank IRQ, `dma=1`, `vif=5`) is the floor.
 
 Gate 8 is deliberately last: packaging is blocked until gates 1-7 pass, per the
 standing instruction not to ship a one-off FMV hack.
+
+**Roadmap corrections from §9.108.** Two gate criteria were wrong and are fixed
+above. Gate 1 required `PS2X_STREAM_PROBE` to log `0x271c10`/`0x1505f0`/`0x1576d0`
+and a `gif` counter above zero; §9.108W shows none of those addresses is ever
+dispatched (`stream:reach count=0`) and §9.108 established that `gif=0` is expected
+because the game uses the VIF1 path 2, so the FMV passes gate 1 without them. Gate 3
+required `0x32b634` to be set; §9.108U proves that byte can only be written by
+`0x1576D4`, whose only reachable caller chain runs through the movie cluster
+`0x271B00..0x272700`, which has no external JAL, no external word pointer and only
+its own `jr` table. The gate-3 criterion is therefore the task list being consumed,
+not that byte.
 
 ### Open blocker for gate 1
 
