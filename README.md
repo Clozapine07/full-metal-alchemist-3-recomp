@@ -129,22 +129,33 @@ probes with the real producer is the next milestone.
 blocked, and gates 4–6 (menus/3D, audio sync, memory card) and gate 8 (packaging)
 are not started. Gate 3's roadmap criterion `0x32B634` is provably unreachable —
 its only writer `0x1576D0` has no caller — so the gate needs a different
-observable: the scene object `0x499020` reaching state 2 with a non-null handler.
+observable: the sole active scene manager (`0x488f00`) reaching a nonzero
+`mgr+0x30` gate field (see §9.59; the earlier `0x499020`-state-2 observable
+is now known to be the game's normal, harmless idle shape, confirmed on real
+hardware, and is no longer used as the gate 3 criterion).
 
 **§9.59 finding (latest):** a PCSX2 hardware savestate at the real title screen
 proves the recomp's long-suspected "stuck" scene node (`0x499020`, state 1, null
 handler) is the game's normal idle shape, also present on real hardware — not a
 bug. Separately, the runtime's own render window was screenshotted for the first
 time and shows the textured **"SQUARE ENIX"** publisher logo (not just
-`black_frames=0` counters), a new confirmed milestone. The actual stall is a
-different scene manager (`0x488f00`): its gate field `mgr+0x30` is written once
-very early, then immediately wiped by a whole-struct block-zero
-(`FUN_00160D80`, caller `0x1615b4`), and never written again across an
-8400-tick/70s+ run — the publisher-logo frame is pixel-identical the entire
-time. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+`black_frames=0` counters), a confirmed milestone. The actual stall is the one
+active scene manager (`0x488f00`, confirmed the *only* entry in the whole
+top-level manager list via a new `PS2X_MGRLIST_DUMP`): its gate field
+`mgr+0x30` never becomes nonzero. The splash's own per-tick state machine
+(a 10-entry jump table at `0x32AFD0`, reached through the node's own `+8`
+poll pointer, fully disassembled with `capstone`) is gated on a generic fade
+countdown word (`0x32B534`) that only three setter routines write and one
+getter reads — no decrement/tick site has been located yet, so the fade timer
+set to `0x1e` at construction may simply never count down. Confirmed via two
+independent methods (an 80-second headless run and two live screenshots 27s
+apart, pixel-identical) that this is a genuine stall, not a slow-but-finite
+splash. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
 applies to a later stage (the memory-card prompt) this boot has not reached yet.
-See `PROJECT_STATE.md` §9.59 for the full traced call chain and the new
-`PS2X_ZEROFILL_WATCH` diagnostic.
+See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
+(non-race) explanation of the earlier `mgr+0x30` "wipe" reading, and the new
+diagnostics (`PS2X_ZEROFILL_WATCH`, `PS2X_MGRLIST_DUMP`, extended
+`PS2X_GATE3_DUMP` fields).
 
 **§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at

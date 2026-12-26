@@ -22,9 +22,11 @@ when the writer is this generic helper (it doesn't do a plain `sw`).
 
 The new probe reads `$a0`/`$a1` only when `targetPc == 0x160D80`, computes the
 rounded `[a0, a0+size)` range, and logs `$ra` (the real caller) only when a
-watched address falls inside that range. This pinned the §9.59 AJ finding: the
-scene-manager struct at `0x488f00` is zeroed whole (`a1=0x34`) from caller
-`0x1615b4`, wiping the just-written gate field at `+0x30`.
+watched address falls inside that range. This pinned the original §9.59 AJ
+reading — *since corrected*: `src=0x1615b4` is inside `FUN_00161560` itself,
+the manager's own allocator, so the "zero-fill" it caught is the constructor
+zeroing its own fresh allocation, not a sibling race. See PROJECT_STATE.md
+§9.59 AJ for the full correction.
 
 ## Usage
 
@@ -35,3 +37,19 @@ PS2X_ZEROFILL_WATCH=0x488f30 PS2X_WORD_WATCH=0x488f30 PS2X_GATE3_DUMP=1 \
 
 Caps at 16 printed hits (same convention as the other watch probes) so a hot
 range doesn't flood stderr.
+
+## Follow-up additions (same session)
+
+- `PS2X_MGRLIST_DUMP=1`: every 600 ticks, walks the whole top-level manager
+  list (`piGpffff8660`, real addr `0x32B6D0`) from its raw head pointer,
+  printing each entry's poll fn (`+8`), priority (`+0x2c`), and state (`+0x2f`).
+  Confirmed only one manager (`0x488f00`) is alive at the stalled splash.
+- `PS2X_GATE3_DUMP`'s existing node loop now also prints `n8=` (the node's
+  own `+8` poll-fn pointer, distinct from the object's `+0x0` handler) and
+  `o50=` (a dispatcher-private state byte at `object+0x50`, read by that
+  node-poll jump-table thunk — see PROJECT_STATE.md §9.59 AJ), plus
+  `fadeTimer=`/`fadeFlag=` (the generic fade-countdown word at `0x32B534` and
+  its companion flag at `0x32B530`).
+- Note: `object`/`node` heap addresses are **not stable across runs** — do
+  not hardcode one run's `0x49903c`/`0x499020` etc. into a follow-up probe;
+  re-read the live `head=`/`o0x...` from the same run's dump first.

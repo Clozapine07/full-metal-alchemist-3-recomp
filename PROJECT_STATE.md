@@ -5304,21 +5304,74 @@ FUN_00161220(0x307190, 0x307180)`, confirmed via direct disassembly of
 in `ps2_runtime.cpp` exactly: manager `+8` = poll fn, call arg = manager `+0x30`,
 `+0xc`/`+0x10`/`+0x2f` are what `0x161220` installs next).
 
-**AJ. `mgr+0x30` is set once, then wiped, then never again (new diagnostic).**
-Added `PS2X_ZEROFILL_WATCH=<hex>` (tools/patches, see below) to catch
-`FUN_00160D80` (the VU0 `sqc2`-pair block-zero helper) when its `[a0, a0+size)`
-range covers a watched address, logging `$ra`. With `PS2X_WORD_WATCH=0x488f30`
-and `PS2X_ZEROFILL_WATCH=0x488f30` together: `mgr+0x30` is written `0x589a00`
-once (very early, before tick 600), then **immediately** zeroed by
-`FUN_00160D80(a0=0x488f00, a1=0x34)` from `src=0x1615b4 ra=0x1615bc` — a
-0x34-byte clear of the *whole manager struct from offset 0*, which also lands on
-`+0x2f` (state) and `+8` (poll fn). After this single wipe the manager
-re-stabilizes at `state=1`, `m8=0x3071c0`, `m30=0x0` and **stays there for the
-entire 8400+-tick run** (`PS2X_GATE3_DUMP`, every 600 ticks) — `mgr+0x30` is
-never written again. Not yet determined: whether this is a genuine one-shot
-retry pattern that should recur (and doesn't, in the recomp) or a destructive
-double-init that should not have happened at all; `src=0x1615b4` is the next
-function to read.
+**AJ. CORRECTED — `mgr+0x30`'s "wipe" is just normal construction, not a race
+(the single most important revision in this section).** The original framing
+above ("set once, then wiped") was wrong. `src=0x1615b4` is inside
+`FUN_00161560` itself — the *same* generic manager-allocator that
+`FUN_00307290` calls to create this very manager
+(`FUN_00161560(0x307200, 4, 0x100, 0)`). Direct disassembly of `0x161560`
+(71 instructions, `0x161560`-`0x161687`) confirms:
+- `FUN_00151900` allocates `param_2 + 0x30` bytes (`4 + 0x30 = 0x34`, matching
+  the observed `a1=0x34` exactly) — call the allocated base `blk`.
+- `0x1615b4`'s `jal FUN_00160D80` zero-fills `[blk, blk+0x34)` — this is the
+  constructor's *own first step*, zeroing its *own fresh allocation*. It is
+  not a sibling wiping a field someone else just set.
+- After the zero-fill: `blk+8` = `param_1` (poll fn, `0x307200`), `blk+0x24`
+  = `param_1` again, `blk+0x2c` = `param_3` (priority, `0x100`, halfword),
+  `blk+0x2f` = `0` (state), sorted insertion into `piGpffff8660` by priority.
+- The pointer **returned** to the caller (and stored at `0x32B6D4`/used
+  everywhere as "mgr") is `blk + 0x30` (`addiu v0,s0,0x30` at `0x161660`,
+  confirmed byte-for-byte, no decompiler scaling ambiguity this time).
+- `FUN_00307290`'s own body then does `*(undefined4*)lVar1 = 0;` on that
+  *same* returned pointer — i.e. it zeroes `blk+0x30` a second, redundant time
+  (already 0 from the bulk zero), which is why word-watch never saw a second
+  change there.
+
+So the `0x589a00` value seen *before* the zero-fill was simply **stale
+contents of memory recycled from a previous, unrelated heap tenant** at that
+address — not a legitimate write to this object. There is no race, no double
+init, nothing destructive. The real, still-open question (unchanged by this
+correction) is simply: **nothing in the traced chain (`0x307290` →`0x307200`
+→`0x307240`→`0x307130`→`0x306ff0`) ever writes a *second*, later, nonzero
+value into `mgr+0x30`.** Note also that `0x32B6D0` (`piGpffff8660`, the
+top-level manager list) currently has **exactly one entry** — `0x488f00`
+itself (confirmed via a new `PS2X_MGRLIST_DUMP=1` env-gated walk of the whole
+list) — so this is not a side manager competing for attention; it is the
+*only* active manager in the game at this point, and whatever is supposed to
+advance it is the actual blocker for the whole splash.
+
+A parallel per-sublist-node field was also checked: the node's own "node+8"
+poll-function slot (distinct from the object's `+0x0` handler, which is
+null here) is `0x306d30` — one of the three this-adjusting teardown thunks
+`FUN_00306ff0` installs (`0x306d10/20/30`). Ghidra does not recognize
+`0x306d10/20/30` as functions (no direct `jal` target reaches them; they are
+only ever used as raw function-pointer values), so `decompile_function_by_address`
+and `disassemble_function` both fail on them. **Resolved**: Python's `capstone`
+(`pip`-available, MIPS64+little-endian mode decodes R5900 code correctly for
+plain integer ops) disassembles raw bytes read via `read_memory` with no such
+restriction. `0x306d30` is **not a destructor** — it is a 10-entry jump-table
+state-machine dispatcher: `jal 0x161030` (a leaf helper, `return
+*(iGpffff8664)+0x30`, i.e. "current mgr's scratch slot", though its result
+goes unused on the paths actually taken), reads a small index at `[a0]` where
+`a0` is the thunk's own argument (believed to be `object+0x50`, a *second*,
+dispatcher-private state byte distinct from the already-known `object+0x18`),
+bounds-checks it `<0xa`, then `lw`+`jr` through a 10-pointer table at
+`0x32AFD0` = `{0x306d70, 0x306dc0, 0x306e10, 0x306e48, 0x306e88, 0x306eb8,
+0x306f08, 0x306f58, 0x306f90, 0x306fb0}`. Case 0 (`0x306d70`) calls
+`FUN_00136d80` — a **trivial one-instruction getter**, `jr ra` / delay-slot
+`lh v0,-0x7b3c(gp)` (real addr `0x32B534`) — and if nonzero (fade timer still
+counting down) exits without advancing; only once that word reads 0 does it
+proceed and write the per-object state to `1`. `0x32B534` is set to `0x1e`
+(30) at construction by `FUN_00136d90(0,0,0,0)` then `FUN_00136de0(0x1e)`
+(both fully disassembled, confirmed: `0x136d90` sets three fade params from
+args then falls into `0x136dc0`'s body when `a0!=0`; `0x136dc0` sets the timer
+directly from `a0`; `0x136de0` conditionally re-arms it). **No decrement site
+has been found yet** — `0x136d80` (the getter) has 44 call sites across the
+whole binary (it's a shared, generic "is my fade done" accessor used
+everywhere, not specific to this scene), so the actual per-VSync "tick the
+timer down" routine is a separate, not-yet-located function, most likely
+called once per frame from wherever the main render/update loop invokes
+generic per-object fade bookkeeping.
 
 **AK. Ruled out: pad input is not the gate here.** `PS2X_PAD_FORCE=0xFFF7`
 (START held, active-low) for 1800 ticks does not change the gate3 dump at all.
@@ -5326,13 +5379,40 @@ function to read.
 stage than this boot is currently reaching — the recomp has not gotten that far
 yet; it is still on the first publisher logo.
 
-**Next:** decompile the function containing `0x1615b4`/`0x1615bc` (the caller of
-the `0x488f00` zero-fill) to learn whether it is a one-shot constructor path that
-runs twice by mistake, or a legitimate reset that is supposed to be followed by a
-second, successful `mgr+0x30` write that never arrives. Then find what the *real*
+**AL. Confirmed, two independent ways, that this is a genuine stall, not just
+a slow splash.** (1) A 90-second headless run with `PS2X_GATE3_DUMP=1` shows
+the identical `mgr=0x488f00 m8=0x3071c0 m30=0x0 b2f=1` shape at every 600-tick
+checkpoint through tick 4800 (≈80s of game time) — no change whatsoever.
+(2) A live run screenshotted twice, 27 seconds apart
+(`mcp__computer-use__app_screenshot`), shows a **pixel-identical** "SQUARE
+ENIX" frame both times. A publisher logo does not legitimately hold for
+80+ seconds on real hardware, so "just let it run longer" is ruled out.
+
+**AM. Important methodology correction: heap allocation addresses are NOT
+stable between runs.** A later run (same binary, same env vars) showed
+`mgr=0x488f00` unchanged, but the scene-manager's sublist head/node/object
+moved from `0x49903c`/`0x499020` to `0x4821052`/`0x4821024` — i.e.
+non-manager-list heap allocations shift run-to-run (plausibly timing-sensitive
+multi-threaded allocation order). Any diagnostic that hardcodes an
+object/node address observed in one run (as earlier `PS2X_WORD_WATCH`
+addresses in this section did) must be treated as run-specific, not a fixed
+constant — re-read the live `head=`/`o0x...` values fresh from each
+`PS2X_GATE3_DUMP` line before using them in a follow-up targeted probe.
+
+**Next:** find the real per-frame decrementer of `0x32B534` (the fade
+countdown at the real address derived from `gp-0x7b3c`) — it is written only
+by the already-identified setters (`0x136dc0`/`0x136de0`/`0x136d90`) and read
+by the getter `0x136d80`; none of those three setters decrements anything, so
+the decrement call site is still unlocated. Then find what the *real*
 producer of `mgr+0x30` is (likely an async completion — CD read, texture decode,
 or the `0xc7e`/`0x1e` fade timer in `0x306ff0` finishing) and why it only fires
 once instead of recurring every tick like `0x3071c0` itself does.
 
-New diagnostic (env-gated, `ps2_runtime.cpp`, documented here since `ps2recomp/`
-deviations must live in `tools/patches/`): `PS2X_ZEROFILL_WATCH=<hex addr>`.
+New diagnostics (env-gated, `ps2_runtime.cpp`, documented here since
+`ps2recomp/` deviations must live in `tools/patches/`): `PS2X_ZEROFILL_WATCH=<hex addr>`,
+`PS2X_MGRLIST_DUMP=1` (walks the whole top-level `piGpffff8660` manager list
+every 600 ticks, not just the one `PS2X_GATE3_DUMP` happens to land on), and
+`PS2X_GATE3_DUMP`'s own dump line now additionally prints the node's own
+`node+8` poll-fn pointer (`n8=`), the object's dispatcher-private state byte
+at `object+0x50` (`o50=`), and the fade timer/flag words at `0x32B534`/`0x32B530`
+(`fadeTimer=`/`fadeFlag=`) — see `tools/patches/0003-zerofill-watch-probe.patch`.
