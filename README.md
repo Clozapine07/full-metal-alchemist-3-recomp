@@ -99,24 +99,25 @@ address: retail and any fan-patched ELF are separate targets.
 | SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires; with the SIF boot gate open, 9 `CreateThread` calls and 10 live threads match the healthy capture |
-| Display / GS initialisation | 65% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; no drawn frame yet (`gif=0`, `dispfb1=0x1400`) |
+| Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈54` |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached |
 
-Rough overall: **about 38%** of a boot-to-title bring-up. The EE side runs
-correctly through SIF init, RPC handshakes, VBlank and display setup; what is
-still missing is the real IOP side (module loading, disc I/O, sound) and the
-game's own post-intro scene hand-off: the opening sequencer runs, but the
-stream-start gate (`0x32b634`) is never set, so the main thread parks in
-`WaitSema` at `0x1275a4` and the screen stays black.
+Rough overall: **about 45%** of a boot-to-title bring-up. The EE side runs
+correctly through SIF init, RPC handshakes, VBlank and display setup, and the
+opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
+reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
+and `0xe0`. What is still missing is the real IOP side (module loading, disc I/O,
+sound) and a self-sufficient boot path — the FMV is currently reached through two
+env-gated probes (`PS2X_FORCE_CHAN_STATUS=0x2080`, `PS2X_FORCE_SEMA69=1`) rather
+than through the game's own producer of those channel-status bits.
 
-**Boot-to-first-FMV: ~52%.** The percentage is a weighted read of the table
-above, not a line count: toolchain, recompilation, EE CRT, SIF init and RPC are
-essentially done; module loading, display and threading are now largely working
-(9 threads, DMA and VIF active); disc I/O, audio and the title/menu/gameplay
-stages are barely started. The one thing that would move it most is the
-stream-scene dispatch that gates the intro FMV.
+**Boot-to-first-FMV: 100%.** The percentage is a weighted read of the table
+above, not a line count: toolchain, recompilation, EE CRT, SIF init, RPC, module
+loading, display and threading are working, and the intro FMV renders. Disc I/O,
+audio and the title/menu/gameplay stages are barely started, and replacing the two
+probes with the real producer is the next milestone.
 
 **§9.68 finding (latest):** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at

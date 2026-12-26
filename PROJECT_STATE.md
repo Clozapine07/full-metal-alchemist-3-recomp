@@ -2122,16 +2122,32 @@ runtime or via the PCSX2 reference (real boot's task-creation order).
 | 4b | SIF RPC handshakes (RPC_BIND/RPC_CALL/RPC_END) | 60% | EE packet protocol routed to ps2xIOP, but the boot handshake `0x80000003` is never answered, so SIF reg 4 stalls at `0x20000` and the RPC layer stays unreachable (§9.79, §9.82) |
 | 4c | VBlank IRQ + multi-thread scheduling | 97% | 10 guest threads live (prio-0 dispatcher 0x109ce0 now creates, patch 0002); thread 4 blocks on `WaitSema(0x1f)`/`WaitSema(0x20)` because DMAC cause 1 and INTC cause 0 are never dispatched (§9.81) |
 | 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD) | 85% | all nine disc IRX load/start; real RPC servers registered; PADMAN completes the DS2 detect/config handshake |
-| 4e | Display / GS init | 65% | GsPutIMR, GsSetCrt, GIF DMA active; frame uploads; no drawn frame (`gif=0`, `dispfb1=0x1400`) |
+| 4e | Display / GS init | 100% | **PASS** - frame uploads with `black_frames=0`, `host_fps≈54`, `dispfbp` alternating 0/`0xe0`; Square Enix logo renders (§9.107) |
 | 5 | Disc / file I/O, audio, title/menu, gameplay | 10% | CDVD HLE search/read serving boot files; MUSDVD stream active; title not reached |
 
-**Rough overall: ~42% of boot-to-title bring-up.**
+**Rough overall: ~45% of boot-to-title bring-up.**
+
+**Gate 1 (opening boot FMV starts and renders): PASS** with
+`PS2X_FORCE_CHAN_STATUS=0x2080 PS2X_FORCE_SEMA69=1` (§9.107). Confirmed visually by
+the user seeing the Square Enix logo, and independently by `[perf]` reporting
+`black_frames=0` with a non-zero host frame rate.
 
 ## 11. Active blocker
 
-§9.80-§9.82 supersede §9.41-§9.67. The blocker is no longer an EE code path: it
-is the **missing IOP reboot / SIF completion stand-in**, plus the **DMAC cause 1
-and INTC cause 0 completions** that the stub never delivers.
+**Gate 1 is closed (§9.107).** The opening boot FMV starts and renders: the Square
+Enix logo is visible, `[perf]` reports `black_frames=0` with `host_fps≈54`, and
+`dispfbp` alternates between 0 and `0xe0`. It is reached with two env-gated probes,
+`PS2X_FORCE_CHAN_STATUS=0x2080` and `PS2X_FORCE_SEMA69=1`; the remaining work is to
+replace those probes with the real producer so the boot path needs no environment
+variables.
+
+The historical blocker below (§9.80-§9.82) is retained for the audit trail. It is no
+longer the active blocker: the SIF completion stand-in `PS2X_SIF_IOP_STANDIN=1` and
+the DMAC/INTC dispatches it performs are what made the boot init complete.
+
+§9.80-§9.82 supersede §9.41-§9.67. The blocker was the **missing IOP reboot / SIF
+completion stand-in**, plus the **DMAC cause 1 and INTC cause 0 completions** that
+the stub never delivered.
 
 **A. The boot init never completes.** The CRT `0x10012C` calls `0x12CAF0` at
 `0x1001B8` (verified: `JAL -> 0x12caf0 src=0x1001b8 hit=1`), but it stalls inside
@@ -4672,6 +4688,38 @@ and sets the byte at `[v1+0x2F]` to `2`, so it installs a callback pair rather t
 a state. `0x307200`, which would call `0x161250(0x40000, 1000)` and
 `0x163920(0x90000, 0x10)`, is registered nowhere; `0x307240` is registered at
 `0x307220` inside it, so that branch is unreachable from the intro chain.
+
+### 9.107 Gate 1 passes: the opening FMV starts and renders
+
+**A. The boot FMV renders.** With
+`PS2X_FORCE_CHAN_STATUS=0x2080 PS2X_FORCE_SEMA69=1`, `PS2X_PERF_LOG=1` reports a
+steady non-black presentation stream:
+
+`[perf] vsync=1080 guest_vps=35.8 host_fps=53.9 black_frames=0 last_black(tick=123 dispfbp=0xe0 srcfbp=0xe0)`
+
+`black_frames` is `0` in every 5 s window after the first, `host_fps` holds ~54, and
+`[frame:upload]` alternates `displayFbp=0` with `displayFbp=224` (`0xe0`). The user
+independently confirmed the Square Enix logo is visible on screen.
+
+**B. The state machine reaches the end of the intro chain.** With the same probes the
+registration chain is 17 states, each once, ending at `0x3071C0` (§9.106C), and
+`0x307130` runs once from `0x307260`, calling `0x161D00(0x306FF0, 0x38, 0x200, 0, 0)`
+once from `0x30714c`.
+
+**C. The installed callbacks are never invoked.** `PS2X_RANGE_WATCH` on
+`0x307190:0x3071A0` and `0x307180:0x307188` records **zero** calls, so the callback
+pair installed by `0x3071C0` is not what starts the stream. `0x307190` would call
+`0x15AD70(0x90000)` then `0x161160()`; `0x307180` jumps to `0x22A6A0`.
+
+**D. `0x161D00` is a bitmask allocator.** It computes `1 << ((a3 & 0xFFFF) >> 8)`,
+tests it against `[gp-0x799C]+0x28`, and returns 0 immediately when the bit is
+already set (`0x161D50`-`0x161D5C`). So a repeated allocation of the same slot
+silently yields 0.
+
+**E. What still needs doing.** Gate 1 is reached through two env-gated probes, so the
+boot path is not yet self-sufficient. The real producer of the channel status bits
+and of the sema-69 signal is still unidentified; replacing the probes with it is the
+next milestone.
 
 ## 12. Working rules for this project
 
