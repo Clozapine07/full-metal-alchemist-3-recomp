@@ -4721,6 +4721,55 @@ boot path is not yet self-sufficient. The real producer of the channel status bi
 and of the sema-69 signal is still unidentified; replacing the probes with it is the
 next milestone.
 
+### 9.108 The channel-status model becomes the default, and the "regression" was a measurement artifact
+
+**A. The model is now on by default.** `ps2_runtime.cpp` keeps the runtime
+channel-status model enabled when `PS2X_FORCE_CHAN_STATUS` is unset, with mask
+`0x2080`; `PS2X_FORCE_CHAN_STATUS=0` opts out and any `0x…` value overrides the mask.
+The assert runs after every guest call, so the poll at `0x1644c0` sees bit `0x2000`
+without an env var.
+
+**B. The first default-path soak looked like a boot regression, and was not.**
+`PS2X_PERF_LOG=1` alone reported `vsync=0 guest_vps=0.0 black_frames=0` with
+`creates=0 exits=0 uploads=0` and a `[run:tick]` line at `pc=0x1001a0`. Three
+separate artifacts produced that reading:
+
+1. `creates`/`exits` are counted from `CreateThread` / `thread exit` lines, which
+   only exist when `PS2X_THREAD_TRACE` is set. That run did not set it, so both
+   counters were structurally zero and said nothing about the guest.
+2. The `grep "\[perf\]"` pattern used to read the log lost its backslashes in the
+   shell and became the bracket expression `[perf]`, which matches any line
+   containing `p`, `e`, `r` or `f`. Every line matched, so the "last perf line"
+   was a `[frame:upload]` line, not a `[perf]` line. `grep -F "[perf]"` is the
+   correct form and is what the numbers below use.
+3. `pc=0x1001a0` is `jal 0x109260`, and `0x109260` is `syscall 0x64` = `FlushCache`
+   (`Dispatcher.cpp:253`), i.e. the one-shot boot prologue
+   (`0x100198 jal 0x111EA8` → `0x1001A0 jal FlushCache` → `0x1001AC lw [0x33B980]`
+   → `0x1001B8 jal 0x12CAF0` → `j 0x112290`). It is not a blocking sync and not a
+   stall site.
+
+**C. The default model is healthy once the SIF boot gate is open.** With only
+`PS2X_SIF_IOP_STANDIN=1 PS2X_SIF_WATCH=1 PS2X_SIF_BOOT_READY=1
+PS2X_SIF_FORCE_FLAG=1 PS2X_THREAD_TRACE=1 PS2X_PERF_LOG=1` — no
+`PS2X_FORCE_CHAN_STATUS`, no `PS2X_FORCE_SEMA69` — the run reports
+
+`[perf] vsync=1578 guest_vps=43.6 host_fps=56.0 black_frames=0 last_black(tick=123 dispfbp=0xe0 srcfbp=0xe0)`
+
+with `creates=9`, `exits=0`, and `[frame:upload]` alternating `displayFbp=0` and
+`displayFbp=224`. That is structurally identical to the §9.107 gate, so the default
+channel-status model does not regress the boot path and `PS2X_FORCE_SEMA69` is not
+required.
+
+**D. `PS2X_SIF_IOP_STANDIN` alone is not enough.** With only
+`PS2X_SIF_IOP_STANDIN=1 PS2X_PERF_LOG=1` the guest does run but stalls early:
+`vsync=118 guest_vps=23.5 black_frames=108`, tick topping out at 360. The
+difference from C is the SIF boot flags, so the remaining env dependency is the SIF
+stand-in set, not the channel model.
+
+**E. Honest status.** The channel-status model is default-on and verified; the boot
+path still needs the SIF IOP stand-in probes, and `PS2X_FORCE_SEMA69` is no longer
+needed for Gate 1. `FMA3.exe` is still not packaged.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

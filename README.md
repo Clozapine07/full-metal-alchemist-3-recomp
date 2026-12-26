@@ -109,9 +109,11 @@ correctly through SIF init, RPC handshakes, VBlank and display setup, and the
 opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
 reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
 and `0xe0`. What is still missing is the real IOP side (module loading, disc I/O,
-sound) and a self-sufficient boot path — the FMV is currently reached through two
-env-gated probes (`PS2X_FORCE_CHAN_STATUS=0x2080`, `PS2X_FORCE_SEMA69=1`) rather
-than through the game's own producer of those channel-status bits.
+sound) and a self-sufficient boot path — the FMV is currently reached through the
+SIF IOP stand-in probes (`PS2X_SIF_IOP_STANDIN=1` with the SIF boot flags) rather
+than through the game's own producer of those channel-status bits. The
+channel-status model itself is now on by default (`PS2X_FORCE_CHAN_STATUS` unset,
+mask `0x2080`), and `PS2X_FORCE_SEMA69` is no longer needed.
 
 **Boot-to-first-FMV: 100%.** The percentage is a weighted read of the table
 above, not a line count: toolchain, recompilation, EE CRT, SIF init, RPC, module
