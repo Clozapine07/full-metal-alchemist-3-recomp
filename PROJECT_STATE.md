@@ -5007,6 +5007,24 @@ its own enum value, so matching `mem.base == 28` or `29` finds nothing and the
 correct scan yields 48 loads and 3 stores, all stores in `0x1612DC`, `0x161310` and
 `0x161330`.
 
+**Z. Correction: the task list *is* consumed, by `0x161960` from the main loop.**
+§9.108X proved only that the *counter* `0x161040` is unreachable. The dispatcher is a
+different function. `0x1612C0` is one function that contains both the init walk and
+the main loop at `0x161370`, and it is called from `0x12CEF8` in the CRT init
+sequence, so it runs. The loop loads `[manager+8]` and calls it with
+`a0 = manager+0x30` (`0x161388`/`0x161390`/`0x161394 jalr ra, v0`), repeating while
+the handler returns non-zero. `0x307240` returns 1 after installing `0x3071C0` into
+`+8` via `0x161240`, and `0x3071C0` returns 0, so the loop runs the intro handler and
+then exits.
+
+After the loop, `0x1613A8` branches on `[manager+0x2F]`: state 1 calls `0x161960`
+(`0x1613BC`), and state 2 walks `[manager+0x14]` following `+4`, masks
+`[[node+0x0C]+0x18]` with `0x0F` (`0x161400`), then calls `0x161960` (`0x161458`).
+`0x161960` is the real dispatcher: it walks the same list, takes
+`[node+0x0C]` into `s0`, reads `[s0+0x18]` and switches on it (`0x1619A4` compares
+against 3, `0x1619AC` against 2). Since `0x161220` sets `+0x2F = 2`, the state-2
+branch is the live path, so the nodes registered by `0x3071C0` are dispatched.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
