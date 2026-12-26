@@ -4817,6 +4817,22 @@ latch is set. The `0x156EA0` set is guarded by `0x156E8C slti at, a0, 0x49`
 Finding the writer of `ch+4` and of that latch is therefore the remaining step to a
 self-sufficient boot.
 
+**J. The chain is closed at `ch+2`, and nothing ever writes it.** The `+0x48` word is
+computed at `0x155534 lhu v1, +2(v1)` → `0x155538 andi fp, v1, 0xFFFF` →
+`0x15553C nor v1, fp, zero` → `0x155540 andi fp, v1, 0xFFFF` →
+`0x155548 sw fp, +72(v1)`, i.e. `+0x48 = ~u16(ch+2) & 0xFFFF`, and the whole block is
+skipped when `[ch+0x44]` is zero (`0x155528 beq v1, zero, 0x157020`). `+0x4C` is then
+latched from `+0x48` at `0x156F0C sw v1, +76(s4)`, and both are zeroed together at
+`0x157024`/`0x15702C` and `0x1571A0`/`0x1571BC`. With `ch+2 = 0xFFFF` the chain gives
+`+0x48 = 0` → `+0x4C = 0` → `0x156BB8` always branches away → `0x156D20` never runs →
+bit `0x2000` is never set. A scan of the runtime sources finds no write to
+`0x36C642` at all, and `PS2X_CHAN_WRITE` recorded zero guest writes in
+`0x36C640..0x36C740` because the template copy at `0x11E550` is a bulk `memcpy` that
+bypasses the `write8`/`write16`/`write32` hooks. **The root cause is that the
+channel's `+2` pending word is only ever the template's `0xFFFF`; the real hardware
+updates it on transfer completion, and the runtime does not.** Modelling that update
+is the remaining step to a self-sufficient boot.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
