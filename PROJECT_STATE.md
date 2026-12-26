@@ -4927,6 +4927,15 @@ result measured so far and it removes the last probe besides the stand-in itself
 the boot path is now one env var, and the channel model runs the guest's own
 producer chain by default.
 
+**T. Gate 7 passes: a 10-minute soak is stable.** A 620 s run with only
+`PS2X_SIF_IOP_STANDIN=1` plus `PS2X_THREAD_TRACE=1 PS2X_PERF_LOG=1` reports
+
+`[perf] vsync=28208 guest_vps=44.4 host_fps=56.6 black_frames=0 last_black(tick=139 dispfbp=0xe0 srcfbp=0xe0)`
+
+with `creates=9`, `exits=0`, 5653 `[frame:upload]` lines and `tick=28320`. No thread
+exit, no hang and no `sp` drift over ten minutes, so gate 7's pass criteria are met
+and gate 8 (packaging) is unblocked.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
