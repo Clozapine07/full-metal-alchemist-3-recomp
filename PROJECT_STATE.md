@@ -4969,6 +4969,13 @@ intro chain `0x163D40 → 0x1639E0 → 0x307240 → 0x3071C0`), plus `0x164A78`,
 invoked" reading came from `PS2X_RANGE_WATCH`, which only observes JAL/JALR call
 sites inside the watched range and so missed this caller.
 
+**W. The stream probe confirms none of the movie entry points is reached.**
+`PS2X_STREAM_PROBE=1` instruments `lookupFunction` for `0x1505F0`, `0x262770`,
+`0x2750F0`, `0x271C10`, `0x263880`, `0x1576D0` and `0x1576C0`. A 120 s run with
+`PS2X_SIF_IOP_STANDIN=1` reports `stream:reach count=0`: not one of them is ever
+dispatched, which independently confirms §9.108U's static conclusion that the movie
+cluster is unreachable and that `0x32B634` therefore cannot be set.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
