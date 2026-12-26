@@ -4976,6 +4976,19 @@ sites inside the watched range and so missed this caller.
 dispatched, which independently confirms §9.108U's static conclusion that the movie
 cluster is unreachable and that `0x32B634` therefore cannot be set.
 
+**X. The task-list consumer is dead code too.** `0x32B6D4` is not a tail pointer: it
+holds a pointer to the scene-manager struct (`0x488f00` in the live run), and
+`0x161040` loads it as `gp-0x799c`, reads the real list head from `[struct+0x14]`,
+then walks `+4` next pointers counting nodes whose `+0x12` is zero. The counter's
+only callers are `0x164D60` (inside `FUN_00164c50`), `0x164E78` and `0x165120`, and
+all three sit in the `0x164C50`/`0x164E78`/`0x165120` cluster. That cluster is
+reached only from `0x166760`, a `jr` case at index 12 of the table `0x327c50`
+(loaded at `0x166574`, dispatched on `lh v1, +2(s0)` with `sltiu at, v1, 15` at
+`0x166568`/`0x16656C`). `0x166760` appears in exactly one word, the table entry
+`0x327c80`, and the enclosing function `0x166360` has no JAL reference, no word
+reference and no entry in `0x166300..0x166400`. **The whole consumer chain is
+unreachable**, so the task list is populated by `0x161220` and never walked.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
