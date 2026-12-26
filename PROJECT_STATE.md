@@ -4665,6 +4665,14 @@ zero it calls `0x307130` and registers `0x3071C0`. `0x307130` calls
 `activeThreads=10`, `creates=9`, `exits=0`, `sp=0x1fbffd0`, `dma=1`, `vif=5`,
 `gif=0`, `dispfb1=0x1400`, `p2=3`, so the probe changes are inert when unset.
 
+**H. The chain terminates in a callback registration.** `0x3071C0` loads `[a0+0]`
+and, when non-zero, calls `0x161220(0x307190, 0x307180)`, then returns 0 and
+registers no next state. `0x161220` stores `a0` to `[v1+0xC]`, `a1` to `[v1+0x10]`
+and sets the byte at `[v1+0x2F]` to `2`, so it installs a callback pair rather than
+a state. `0x307200`, which would call `0x161250(0x40000, 1000)` and
+`0x163920(0x90000, 0x10)`, is registered nowhere; `0x307240` is registered at
+`0x307220` inside it, so that branch is unreachable from the intro chain.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
