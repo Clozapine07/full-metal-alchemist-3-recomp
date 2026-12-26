@@ -4906,6 +4906,14 @@ with `creates=9`, `exits=0`, `[chan:assert]` count **0**, and the dump showing
 `+0x50` assert never runs, and throughput is the best measured so far (51.1 vps).
 The remaining env dependency is the SIF IOP stand-in pair, not the channel model.
 
+**R. `PS2X_SIF_FORCE_FLAG` is needed only because the stand-in writes the wrong
+alias.** The guest polls the uncached word `0x33CB80`, not `0x32CB80`:
+`FUN_0010b110` materialises it as `lui 0x33` + `addiu -0x3480` at `0x10B110`,
+`0x10B128` and `0x10B22C`. The stand-in at `SIF.cpp:1124` published only
+`0x32CB80`, so the spin at `0x10B980` kept running and `PS2X_SIF_FORCE_FLAG` had to
+write both words from the runtime. The stand-in now writes both aliases, which
+should make `PS2X_SIF_IOP_STANDIN=1` sufficient on its own.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

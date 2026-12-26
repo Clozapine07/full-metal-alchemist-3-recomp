@@ -1954,7 +1954,7 @@ index cca90fa..7233963 100644
 +    uint16_t hostPadButtons();
  }
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
-index 21b7659..1ea1779 100644
+index 21b7659..f0799d9 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 @@ -6,8 +6,10 @@
@@ -2359,7 +2359,7 @@ index 21b7659..1ea1779 100644
                  }
                  if (runtime)
                  {
-@@ -758,7 +1069,68 @@ namespace ps2_stubs
+@@ -758,7 +1069,72 @@ namespace ps2_stubs
              return;
          }
  
@@ -2418,18 +2418,22 @@ index 21b7659..1ea1779 100644
 +        // AddIntcHandler(0, 0x132D70); deliver both completions so it leaves WaitSema.
 +        if (std::getenv("PS2X_SIF_IOP_STANDIN") != nullptr)
 +        {
++            // The guest polls the uncached alias 0x33CB80, not 0x32CB80: FUN_0010b110 loads it as
++            // lui 0x33 / addiu -0x3480 at 0x10B110, 0x10B128 and 0x10B22C. Publishing only the
++            // cached word left the spin at 0x10B980 running, which is why PS2X_SIF_FORCE_FLAG had
++            // to write both. Write both here so the stand-in alone completes the handshake.
++            const uint32_t done = 1u;
 +            if (uint8_t *completion = getMemPtr(rdram, 0x32CB80u))
-+            {
-+                const uint32_t done = 1u;
 +                std::memcpy(completion, &done, sizeof(done));
-+            }
++            if (uint8_t *completionUncached = getMemPtr(rdram, 0x33CB80u))
++                std::memcpy(completionUncached, &done, sizeof(done));
 +            ps2_syscalls::dispatchDmacHandlersForCause(rdram, runtime, 1u);
 +            runtime->eeScheduler().dispatchIrq(false, 0u);
 +        }
  
          setReturnS32(ctx, static_cast<int32_t>(allocateSifDmaTransferId()));
      }
-@@ -782,6 +1154,22 @@ namespace ps2_stubs
+@@ -782,6 +1158,22 @@ namespace ps2_stubs
                  prev = it->second;
              }
              g_sifRegs[reg] = value;
