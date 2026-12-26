@@ -5474,17 +5474,56 @@ are Ghidra-recognized functions) the full chain from here:
   the only other resource-registration-shaped calls seen in this scene so
   far.
 
-**Next:** locate the insertion/allocation site for entries in the `0x32B660`
-list (who creates `[entry+0xc]=id` in the first place) and the function
-behind `[entry+8]` for the entry case 1 is waiting on, to see whether it is
-reachable at all in the recomp (an IOP/SIF async-completion path is the
-prime suspect, given the earlier §9.* finding that `PS2X_SIF_IOP_STANDIN=1`
-is a stand-in, not a full IOP). Then find what the *real* producer of
-`mgr+0x30` is and why it only fires once instead of recurring every tick like
-`0x3071c0` itself does (this remains open and separate from the case-1
-blocker above, since the manager's own `mgr+0x30` gate is a different,
-higher-level condition than the object's internal `object+0x50` state
-machine).
+**AP. Live-resolved the exact resource ID case 1 is waiting on; confirmed it
+is never inserted into the list.** Extended `PS2X_GATE3_DUMP` to resolve the
+full chain live: `object+0x58` (the jump-table lookup index, read identically
+by both case 0 and case 1) → the `0x3242C0` table → the `0x32B660` list walk.
+Live result on the stuck run: `idx58=0x1a tableVal=0x7df resList=0x36e024
+entryStatus=notfound` — **the specific ID (`0x7df`) case 1 needs is never
+present in the list at all**, not merely present-but-not-ready. So the
+missing piece is an *insertion*, not a *signal*.
+
+Chased two plausible insertion candidates and ruled both out as unrelated,
+each confirmed by full decompile, so this is a real negative result, not a
+guess:
+- `FUN_0015fde0` (called once per logical-frame-change from the main loop)
+  turned out to be a *different*, self-contained per-frame init state
+  machine (`iGpffff8648`, cases 0-6) for a *separate* resource pool keyed off
+  `puGpffff85d8`/id `0x3` (`FUN_0015af50` request / `FUN_0015acc0` poll /
+  `FUN_0015b560` allocate, with the actual busy-flag at `entry+0x18` read by
+  `FUN_001310f0`) — a real, generic "async resource load" pattern elsewhere
+  in the engine, useful as a reference shape, but keyed on a different id
+  and a different list head than our `0x32B660`/`id 0x7df` blocker. Not the
+  same subsystem.
+- The two remaining un-examined setter call sites, `FUN_0015e8e0` and
+  `FUN_0015e900`, are both thin wrappers that only ever operate on a single
+  fixed global id (`uGpffff861c`, "the currently active resource"), not a
+  general inserter — so they cannot be what inserts an *arbitrary* new id
+  like `0x7df` into the list either.
+- Checked whether the IOP side implements this: `ps2xIOP` does have real
+  `iop_cdvd.cpp` (`sceCdRead`/`sceCdDiskReady`/completion-callback +
+  event-flag wiring) and a `libsd.cpp`/`iop_spu2.cpp` sound path
+  (`m_runtime.audioBackend().onSoundCommand(...)`), both non-trivial and
+  apparently functional — but neither was confirmed (or ruled out) as the
+  actual writer of a `0x32B660`-list entry; this would need its own
+  dedicated trace (from the IOP-side RPC handler forward to whatever EE-side
+  callback, if any, touches `0x32B660`) rather than more guessing.
+
+**Next:** the search for "what inserts a new entry into the `0x32B660` list"
+by reading accessors near the known ones (`0x159290`..`0x159e00`) did not
+turn up a constructor — it may sit outside that narrow address range
+entirely. The more tractable next step is almost certainly *backward* from
+the data, not forward from more code reading: set a `PS2X_WORD_WATCH`-style
+probe (same pattern as the existing `PS2X_ZEROFILL_WATCH`) on the live
+address of the `0x36e024` list head (or, better, on whichever address a
+freshly-inserted node would occupy) and catch the actual `$ra` the first time
+any node's `+0xc` field gets written with a nonzero id — this pinpoints the
+real inserter directly from a live run instead of more static guessing.
+Separately: find what the *real* producer of `mgr+0x30` is and why it only
+fires once instead of recurring every tick like `0x3071c0` itself does (this
+remains open and separate from the case-1 blocker above, since the
+manager's own `mgr+0x30` gate is a different, higher-level condition than
+the object's internal `object+0x50` state machine).
 
 New diagnostics (env-gated, `ps2_runtime.cpp`, documented here since
 `ps2recomp/` deviations must live in `tools/patches/`): `PS2X_ZEROFILL_WATCH=<hex addr>`,
@@ -5498,4 +5537,7 @@ done through a `stableRead32` helper that re-samples until two consecutive
 reads agree (capped at 64 attempts), since the game thread mutates these
 structures unsynchronized with the dump thread and a plain `memcpy` could
 observe a torn/mid-write value
-(`fadeTimer=`/`fadeFlag=`) — see `tools/patches/0003-zerofill-watch-probe.patch`.
+(`fadeTimer=`/`fadeFlag=`), and now also resolves `object+0x58` through the
+`0x3242C0` table and walks the live `0x32B660` resource list to report
+`idx58=`/`tableVal=`/`resList=`/`entryStatus=` (`notfound` when the awaited
+id has no matching node) — see `tools/patches/0003-zerofill-watch-probe.patch`.

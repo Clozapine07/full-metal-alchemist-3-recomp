@@ -53,3 +53,17 @@ range doesn't flood stderr.
 - Note: `object`/`node` heap addresses are **not stable across runs** — do
   not hardcode one run's `0x49903c`/`0x499020` etc. into a follow-up probe;
   re-read the live `head=`/`o0x...` from the same run's dump first.
+- `PS2X_GATE3_DUMP`'s pointer-field reads (`mgr`, `head`, `next`, `object`,
+  `nodePoll`) now go through a `stableRead32` helper (re-samples until two
+  consecutive reads agree, capped at 64 attempts) — ruled out torn/mid-write
+  reads as the explanation for the unstable-looking addresses above; the
+  value did not change with or without this helper, so the instability is a
+  real effect of allocation-order drift across rebuilds, not a read race.
+- The dump now also resolves `object+0x58` (the jump-table lookup index read
+  identically by case 0 and case 1 of the splash's `0x306d30` state machine)
+  through the `0x3242C0` table into a target ID, then walks the live
+  `0x32B660` resource list looking for a node whose `+0xc` matches that ID,
+  printing `idx58=`/`tableVal=`/`resList=`/`entryStatus=` (`notfound` when
+  absent). This pinned the current real blocker to a missing *insertion*
+  (ID `0x7df` is never present in the list), not a missing *signal* on an
+  existing node — see PROJECT_STATE.md §9.59 AP.

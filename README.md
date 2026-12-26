@@ -158,12 +158,21 @@ internal stage, which waits on a different thing entirely — a "resource
 ready" bit (bit `0x2` of a status word in a linked list at `0x32B660`) that is
 polled every frame (the list's generic pump runs inside the game's actual
 main loop, confirmed) but, as far as traced so far, is never set to that bit
-by anything in the scanned code. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+by anything in the scanned code. **Live-resolved the exact resource ID**:
+extending the dump to walk the chain (`object+0x58` → the lookup table →
+the `0x32B660` list) shows the awaited ID (`0x7df`) has **no matching entry
+in the list at all** — the missing piece is an insertion, not a signal.
+Two plausible inserters were checked and ruled out by full decompile (a
+different per-frame resource pool keyed on a different id; two thin
+wrappers that only ever touch one fixed global id). The IOP side does have
+working-looking `sceCdRead`/CD-completion and sound-RPC paths, but neither
+has yet been traced forward to confirm or rule out a connection to this
+list. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
 applies to a later stage (the memory-card prompt) this boot has not reached yet.
 See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
 (non-race) explanation of the earlier `mgr+0x30` "wipe" reading, and the new
 diagnostics (`PS2X_ZEROFILL_WATCH`, `PS2X_MGRLIST_DUMP`, extended
-`PS2X_GATE3_DUMP` fields).
+`PS2X_GATE3_DUMP` fields including the live resource-list resolution).
 
 **§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
