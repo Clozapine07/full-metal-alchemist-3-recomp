@@ -4958,6 +4958,17 @@ So `0x32B634` cannot be set until the movie cluster is entered, and gate 3's
 roadmap criterion as written is therefore not reachable on the current path. The
 gate-3 blocker is the movie cluster, not the task list.
 
+**V. Correction: `0x161220` is invoked, and the task list is populated by it.**
+§9.107 recorded the callback installer `0x161220` as never invoked. That is wrong:
+`0x161220` has JAL callers at `0x163A0C` (inside `FUN_001639e0`, which is on the
+intro chain `0x163D40 → 0x1639E0 → 0x307240 → 0x3071C0`), plus `0x164A78`,
+`0x164A94`, `0x164DEC`, `0x164F4C`, `0x1651CC`, `0x166690`, `0x1666AC` and
+`0x166830`. It manipulates the scene task list at `0x32B6D4` (referenced as
+`gp-0x799c` from `0x161030` through `0x1612A0`), which is why the gate-3 dump sees
+`head=0x488f00 tail=0x488f00` rather than an empty list. The earlier "never
+invoked" reading came from `PS2X_RANGE_WATCH`, which only observes JAL/JALR call
+sites inside the watched range and so missed this caller.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
