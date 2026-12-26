@@ -4798,11 +4798,24 @@ zero (`0x156D9C`/`0x156DA0`), the same word the dump's `active` count tests.
 **H. The live channel fails that condition, so the probe is still required.**
 `PS2X_CHAN_DUMP` at tick 600 reports
 `u16_02=0xffff b04=0x7f,0x7,0x1,0x0, w44=0x1 w48=0x0 w4C=0x0 w50=0x2080
-st154=0x6 st155=0x0 st150=0x2 active=1`. Channel 0 is the only active entry
-(`w44=0x1`) and its `+4` byte is `0x7f`, one below the `0x80` the producer needs, so
-the game's own code never sets bit `0x2000` and `w48`/`w4C` stay zero. The `w50`
-value `0x2080` is the runtime model's own assert, not a guest write. Finding the
-writer of `ch+4` is therefore the remaining step to a self-sufficient boot.
+st154=0x6 st155=0x0 st150=0x2 active=1`, and the same line repeats unchanged at
+tick 1200, 1800, 2400 and 3000. Channel 0 is the only active entry (`w44=0x1`) and
+its `+4` byte is `0x7f`, one below the `0x80` the producer needs, so the game's own
+code never sets bit `0x2000` and `w48`/`w4C` stay zero. The `w50` value `0x2080` is
+the runtime model's own assert, not a guest write.
+
+**I. Only one of the two `0x2000` producers is reachable.** A scan of the channel
+module for `0x2000` immediates finds exactly three sites: `0x156BB0` (a `lui 0x20`
+that only tests `+0x4C & 0x20` at `0x156BB4`), `0x156D20` and `0x156EA0`. The
+`0x156D20` set is guarded by `0x156D0C slti at, v1, 0x39` (counter `>= 57`) and is
+reached only by fall-through from `0x156CFC`, i.e. on the path where the `+0x4C & 0x20`
+latch is set. The `0x156EA0` set is guarded by `0x156E8C slti at, a0, 0x49`
+(counter `>= 73`), but both branches that reach `0x156E88` — `0x156D74` and
+`0x156DAC` — store zero into the counter slot first (`0x156D70`, `0x156DA8`), so
+`a0` is always 0 there and that set can never run. **The only live producer is
+`0x156D20`, and it needs the `+0x4C & 0x20` latch plus a counter of at least 57.**
+Finding the writer of `ch+4` and of that latch is therefore the remaining step to a
+self-sufficient boot.
 
 ## 12. Working rules for this project
 
