@@ -2920,7 +2920,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..dca94b9 100644
+index e60e0ba..0f19921 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3422,10 +3422,51 @@ index e60e0ba..dca94b9 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1917,196 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1917,237 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
++
++    // Env-gated: PS2X_CALL_WATCH=<hex>[,<hex>...] counts guest calls that enter the listed targets and
++    // prints the first few with their caller. A callback installed through 0x161220 is reached only by
++    // jalr, so PS2X_RANGE_WATCH (which sees jal/jalr sites in the image) cannot prove it runs; this can.
++    if (const char *watchSpec = std::getenv("PS2X_CALL_WATCH"))
++    {
++        static const std::vector<uint32_t> watched = [watchSpec]()
++        {
++            std::vector<uint32_t> out;
++            const char *p = watchSpec;
++            while (p != nullptr && *p != '\0')
++            {
++                char *end = nullptr;
++                const unsigned long value = std::strtoul(p, &end, 0);
++                if (end == p)
++                    break;
++                out.push_back(static_cast<uint32_t>(value));
++                if (*end != ',')
++                    break;
++                p = end + 1;
++            }
++            return out;
++        }();
++        for (const uint32_t w : watched)
++        {
++            if (w != targetPc)
++                continue;
++            static std::map<uint32_t, uint64_t> s_hits;
++            static std::map<uint32_t, uint32_t> s_printed;
++            const uint64_t n = ++s_hits[w];
++            if (s_printed[w] < 4u)
++            {
++                ++s_printed[w];
++                std::cerr << "[call:watch] target=0x" << std::hex << w
++                          << " src=0x" << sourcePc
++                          << " ra=0x" << getRegU32(ctx, 31)
++                          << " n=" << std::dec << n << std::endl;
++            }
++            break;
++        }
++    }
 +
 +    // Env-gated: PS2X_CALL_FRAME_WATCH=<hex target> logs $sp/$ra on both sides of one guest call, so a
 +    // frame-slot loss (return address clobbered between prologue and epilogue) is visible without
@@ -3619,7 +3660,7 @@ index e60e0ba..dca94b9 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2713,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2754,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3652,7 +3693,7 @@ index e60e0ba..dca94b9 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2957,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2998,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3671,7 +3712,7 @@ index e60e0ba..dca94b9 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2457,6 +3107,7 @@ void PS2Runtime::run()
+@@ -2457,6 +3148,7 @@ void PS2Runtime::run()
      m_cpuContext.r[5] = _mm_setzero_si128();
      m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
      m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
@@ -3679,7 +3720,7 @@ index e60e0ba..dca94b9 100644
      m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
      m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
      m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
-@@ -2509,12 +3160,216 @@ void PS2Runtime::run()
+@@ -2509,12 +3201,216 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3896,7 +3937,7 @@ index e60e0ba..dca94b9 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3388,221 @@ void PS2Runtime::run()
+@@ -2533,12 +3429,268 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
@@ -3957,21 +3998,68 @@ index e60e0ba..dca94b9 100644
 +                      << std::endl;
 +        }
 +
-+        // LOCAL DIAGNOSTIC (env-gated): gate 3 criteria. The roadmap wants 0x32B634 set and the
-+        // scene task-list head 0x32B6D0 non-empty; dump both so the title-screen blocker is
-+        // measured rather than assumed.
++        // LOCAL DIAGNOSTIC (env-gated): gate 3 criteria. 0x32B6D4 holds a pointer to the scene
++        // manager struct (0x161040 loads it as gp-0x799c and walks [struct+0x14] following +4 next
++        // pointers, counting nodes whose +0x12 is zero). Dump the struct pointer, the real list head
++        // and the first few nodes so "populated but never consumed" is measured, not assumed.
 +        if (std::getenv("PS2X_GATE3_DUMP") != nullptr && (tick % 600) == 0)
 +        {
 +            const uint8_t *ram = m_memory.getRDRAM();
-+            uint32_t head = 0u, tail = 0u;
-+            std::memcpy(&head, ram + 0x32B6D0u, 4u);
-+            std::memcpy(&tail, ram + 0x32B6D4u, 4u);
++            uint32_t mgr = 0u, head = 0u;
++            std::memcpy(&mgr, ram + 0x32B6D4u, 4u);
++            if (mgr != 0u && (mgr & 0x01FFFFFFu) + 0x18u <= 0x02000000u)
++                std::memcpy(&head, ram + (mgr & 0x01FFFFFFu) + 0x14u, 4u);
 +            std::cerr << "[gate3] tick=" << tick
 +                      << " b634=0x" << std::hex << static_cast<uint32_t>(ram[0x32B634u])
 +                      << " b638=0x" << static_cast<uint32_t>(ram[0x32B638u])
-+                      << " head=0x" << head
-+                      << " tail=0x" << tail
-+                      << std::dec << std::endl;
++                      << " mgr=0x" << mgr;
++            // The registration guard: 0x307240 stores 0x3071C0 at manager+8 (0x161240), the loop at
++            // 0x161370 calls [manager+8] with a0 = manager+0x30 only while manager+0x2F == 1, and
++            // 0x3071C0 skips 0x161220 entirely when [a0] == 0. 0x161220 then stores 0x307190 at
++            // manager+0x0C and 0x307180 at manager+0x10 and sets manager+0x2F = 2.
++            if (mgr != 0u && (mgr & 0x01FFFFFFu) + 0x34u <= 0x02000000u)
++            {
++                const uint32_t m = mgr & 0x01FFFFFFu;
++                uint32_t slot8 = 0u, slotC = 0u, slot10 = 0u, slot30 = 0u;
++                std::memcpy(&slot8, ram + m + 0x08u, 4u);
++                std::memcpy(&slotC, ram + m + 0x0Cu, 4u);
++                std::memcpy(&slot10, ram + m + 0x10u, 4u);
++                std::memcpy(&slot30, ram + m + 0x30u, 4u);
++                std::cerr << " m8=0x" << slot8 << " mC=0x" << slotC << " m10=0x" << slot10
++                          << " m30=0x" << slot30
++                          << " b2f=" << static_cast<uint32_t>(ram[m + 0x2Fu]);
++            }
++            std::cerr << " head=0x" << head << " nodes=";
++            uint32_t node = head;
++            for (uint32_t i = 0u; i < 6u && node != 0u; ++i)
++            {
++                const uint32_t phys = node & 0x01FFFFFFu;
++                if (phys + 0x18u > 0x02000000u)
++                    break;
++                uint16_t flag = 0u;
++                uint32_t next = 0u;
++                uint32_t object = 0u;
++                uint32_t handler = 0u;
++                uint8_t state = 0u;
++                std::memcpy(&flag, ram + phys + 0x12u, 2u);
++                std::memcpy(&next, ram + phys + 0x04u, 4u);
++                std::memcpy(&object, ram + phys + 0x0Cu, 4u);
++                // The state byte and the handler live in the object, not the node: 0x16199C loads
++                // s0 = [node+0x0C] and reads [s0+0x18] as the state, and 0x161AD0 calls [s0+0].
++                if (object != 0u)
++                {
++                    const uint32_t objPhys = object & 0x01FFFFFFu;
++                    if (objPhys + 0x20u <= 0x02000000u)
++                    {
++                        std::memcpy(&state, ram + objPhys + 0x18u, 1u);
++                        std::memcpy(&handler, ram + objPhys + 0x00u, 4u);
++                    }
++                }
++                std::cerr << "0x" << node << "/f" << flag << "/o0x" << object << "/s"
++                          << static_cast<uint32_t>(state) << "/h0x" << handler << "->";
++                node = next;
++            }
++            std::cerr << std::dec << std::endl;
 +        }
 +
 +        // LOCAL DIAGNOSTIC (env-gated): signal semaphore 69 once, to test whether the stream

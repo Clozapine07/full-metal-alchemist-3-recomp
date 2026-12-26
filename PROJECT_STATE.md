@@ -5075,6 +5075,69 @@ state 2 when the current state is below 2. Its only live-looking caller is
 `0x3071DC` inside `FUN_003071c0`, which installs it via `0x161220` only when
 `[a0] != 0`. Whether `0x307190` ever runs is the next measurement.
 
+**AF. `0x307190` is never called because the `0x161220` registration guard reads a zero
+`[manager+0x30]`.** Two 120 s captures with the one-variable baseline
+(`PS2X_SIF_IOP_STANDIN=1 PS2X_PERF_LOG=1 PS2X_GATE3_DUMP=1`, plus `PS2X_CALL_WATCH`) settle
+the `count == 0` branch of the gate-3 question.
+
+Command (run from `game/`):
+
+```
+PS2X_SIF_IOP_STANDIN=1 PS2X_PERF_LOG=1 PS2X_GATE3_DUMP=1 \
+PS2X_CALL_WATCH=0x307190,0x161160,0x3071C0 \
+timeout 125 ../build/game_r5900/ps2x_build/ps2xRuntime/ps2EntryRunner.exe SLPM_660.73
+```
+
+Counts. `PS2X_CALL_WATCH=0x307190` alone: **0 hits** over 120 s. With the three targets
+watched: `0x3071C0` is entered from `src=0x161394` (`ra=0x16139c`, the `jalr` in the
+`0x161370` loop) with `n=1,2,3,4` printed and continuing for the whole run; `0x161160` and
+`0x307190` stay at **0**. So the installer runs every outer tick and the promote writer never
+runs at all.
+
+Live manager slots, identical at every dump from tick 600 to 6600:
+
+```
+[gate3] tick=600 b634=0x0 b638=0x1 mgr=0x488f00 m8=0x3071c0 mC=0x0 m10=0x0 m30=0x0 b2f=1
+        head=0x49903c nodes=0x49903c/f0/o0x499020/s1/h0x0->
+```
+
+`m8=0x3071c0` and `b2f=1` mean the loop gate is satisfied: `0x307240` did install `0x3071C0`
+at `manager+8` through `0x161240`, and `manager+0x2F` is 1, so `0x161370` calls
+`[manager+8]` with `a0 = manager+0x30`. `m30=0x0` is the blocker: `0x3071C0` starts with
+`lw v0,+0(a0)` / `beq v0,zero,0x3071E8`, so with a zero word it returns 0 without ever
+reaching `jal 0x161220` at `0x3071E0`. That is why `mC` and `m10` stay 0: `0x307190` and
+`0x307180` are never installed, and `0x307190` is therefore never called.
+
+Static confirmation (Ghidra `FindCallers`, R5900 project `FMA3`). `0x307190` has exactly one
+reference, `0x3071DC`, and its type is `PARAM` — it is only ever loaded as the `a0` argument
+to `0x161220`, never called. `0x3071C0` likewise has exactly one reference, `0x307270`,
+`PARAM` into `0x161240`. `0x307240` has one reference, `0x307228`, `PARAM` into `0x161240`
+from `FUN_00307200`, so the installer chain is `0x307200 -> 0x161240(0x307240)` and
+`0x307240 -> 0x161240(0x3071C0)`. `0x161160`'s callers are `0x164c50`, `0x164e10` (twice),
+`0x164fa0`, `0x22de20`, `0x22dea0`, `0x22df50`, `0x22e000`, `0x22a598` and `0x3071a0`;
+`0x161220`'s are the `0x1639e0`/`0x1649b0`/`0x164c50`/`0x164e10`/`0x166360`/`0x22a5b0`/
+`0x22dea0`/`0x22df50`/`0x22e000`/`0x22e0f0`/`0x22e510`/`0x22e5c0`/`0x275920`/`0x275ae0`/
+`0x281740`/`0x2bffa0`/`0x3071c0`/`0x164fa0` clusters.
+
+What is supposed to promote the object. `0x161160` is the promoter: it walks
+`[manager+0x14]`, takes `object = [node+0x0C]`, and when `[object+0x18] < 2` writes 2 at
+`object+0x18` (`0x161170..0x161188`). `0x307180` is the second promote entry point — it is a
+tail jump `j 0x22A6A0`, in the same cluster that calls `0x161160` at `0x22A598`. Both are
+installed only by `0x161220`, which is exactly the call the zero guard suppresses.
+
+No writer of `manager+0x30` exists in the image. A full sweep finds zero `sw` to `+0x30`
+based on the `gp-0x799c` pointer (with and without `daddu` copy tracking), zero
+`lui 0x0048` + `addiu 0x8f00` direct-addressing pairs, and `0x488f00` lies past `filesz`
+`0x22B480`, so it is BSS and starts zero. The guard therefore cannot pass on the current
+path, and gate 3 needs either the real writer of `manager+0x30` or a different promote path.
+
+Soak invariants. This capture: `run_exit=124` (the `timeout` wrapper, expected),
+`vsync=5298`, `guest_vps=48.5`, `host_fps=58.1`, `black_frames=0`,
+`last_black(tick=139 dispfbp=0xe0 srcfbp=0xe0)`, `audio_underruns=+20`,
+`audio_dropped_frames=+0`. `activeThreads=10`, `exits=0` and `sp=0x1fbffd0` are the gate-7
+soak invariants from `ee03d0a8`; they were not re-measured here because this capture ran
+without `PS2X_THREAD_TRACE`, so they are cited, not observed in this run.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
