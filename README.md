@@ -101,6 +101,7 @@ address: retail and any fan-patched ELF are separate targets.
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires; with the SIF boot gate open, 9 `CreateThread` calls and 10 live threads match the healthy capture |
 | Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈57` |
 | Stability | 100% | 10-minute soak: 0 thread exits, no hang, `vsync=28208`, 5653 frame uploads |
+| Scene task list and dispatcher | 70% | list populated with one node (`0x49903c`, flag 0); `0x161960` dispatches 5376×/120 s and calls each node's `[s0+0]` handler; `0x32B634` still 0 because its only writer `0x1576D0` is unreachable |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached; the scene task list at `0x32B6D0` is populated but never consumed, and the movie cluster `0x271B00..0x272700` that would set `0x32B634` has no external entry point |
