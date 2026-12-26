@@ -5061,6 +5061,20 @@ why the first dump showed `s0` while the dispatcher had run 5376 times. The dump
 prints `o0x…/s…/h0x…` from the object so the state transition 0 → 1 → 2 → 3 can be
 observed directly.
 
+**AE. The object stays at state 1 with a null handler, so the dispatcher never
+dispatches.** With the object-relative dump the 5-minute soak reports
+`[gate3] tick=600 b634=0x0 b638=0x1 mgr=0x488f00 head=0x49903c nodes=0x49903c/f0/o0x499020/s1/h0x0->`
+and the same line at ticks 1200, 1800 and 2400. So the single node's object
+`0x499020` holds state `1` at `+0x18` and a null handler at `+0x00` for the whole
+run, while `0x161960` is entered 5376 times per 120 s. The dispatcher's state-2
+branch (`0x1613E0` walk / `0x161AD0`, which does `lw v1,+0(s0)` then `jalr v1`) is
+therefore never taken: there is no handler to call. The next falsifiable step is
+the state-1 → state-2 writer, `0x161160`, which walks the `0x32B6D4` list and sets
+state 2 when the current state is below 2. Its only live-looking caller is
+`0x307190` (`jal 0x161160` at `0x3071A0`), and `0x307190` is referenced only from
+`0x3071DC` inside `FUN_003071c0`, which installs it via `0x161220` only when
+`[a0] != 0`. Whether `0x307190` ever runs is the next measurement.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
@@ -5096,7 +5110,7 @@ loaded, PADMAN DS2 config, VBlank IRQ, `dma=1`, `vif=5`) is the floor.
 |---|---|---|---|
 | 1 | Opening FMV starts | `[perf]` reports `vsync` climbing with `black_frames=0` and `dispfbp` alternating 0/`0xe0`; `[frame:upload]` lines appear | `pc` parked at `0x1275a4`, `dispfb1=0x1400`, `0x101820` never dispatched, SIF reg 4 stuck at `0x20000` |
 | 2 | FMV renders | Non-black frames reach DISPFB; `[frame:upload]` alternates `displayFbp` 0/`0xe0` with `black_frames=0` | `black_frames` climbing, or `displayFbp` stuck on one buffer |
-| 3 | Attract / title | Title screen reached; scene task list head `0x32B6D0` non-empty and consumed | task list head stays 0 |
+| 3 | Attract / title | Title screen reached; scene task list head `0x32B6D0` non-empty and consumed — object `[node+0x0C]` reaches state 2 at `+0x18` with a non-null handler at `+0x00`, and `0x161960` calls it | task list head stays 0, or the object stays at state 1 with a null handler |
 | 4 | Menus and 3D scenes | Menu navigation responds to pad input; 3D scene draws with VU1 microprograms | pad input ignored, no VU1 program run |
 | 5 | Audio / FMV sync | `LIBSD`/`MUSDVD` output non-silent; A/V drift bounded over a 60 s capture | silence, or unbounded drift |
 | 6 | Memory card / saves | `MCMAN`/`MCSERV` create, write and reload a save | save RPC never completes |

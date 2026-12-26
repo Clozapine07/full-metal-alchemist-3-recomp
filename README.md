@@ -101,12 +101,12 @@ address: retail and any fan-patched ELF are separate targets.
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires; with the SIF boot gate open, 9 `CreateThread` calls and 10 live threads match the healthy capture |
 | Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈57` |
 | Stability | 100% | 10-minute soak: 0 thread exits, no hang, `vsync=28208`, 5653 frame uploads |
-| Scene task list and dispatcher | 70% | list populated with one node (`0x49903c`, flag 0); `0x161960` dispatches 5376×/120 s and calls each node's `[s0+0]` handler; `0x32B634` still 0 because its only writer `0x1576D0` is unreachable |
+| Scene task list and dispatcher | 60% | list populated with one node (`0x49903c`, flag 0) whose object `0x499020` stays at state `1` with a null handler, so `0x161960` (entered 5376×/120 s) never takes its state-2 branch and no handler runs; `0x32B634` still 0 because its only writer `0x1576D0` is unreachable |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached; the scene task list at `0x32B6D0` is populated but never consumed, and the movie cluster `0x271B00..0x272700` that would set `0x32B634` has no external entry point |
 
-Rough overall: **about 45%** of a boot-to-title bring-up. The EE side runs
+Rough overall: **about 44%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup, and the
 opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
 reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
@@ -123,6 +123,13 @@ above, not a line count: toolchain, recompilation, EE CRT, SIF init, RPC, module
 loading, display and threading are working, and the intro FMV renders. Disc I/O,
 audio and the title/menu/gameplay stages are barely started, and replacing the two
 probes with the real producer is the next milestone.
+
+**Boot-to-title screen: 3 of 8 gates (≈38%).** Gates 1 (opening FMV starts),
+2 (FMV renders) and 7 (10-minute stability soak) pass; gate 3 (attract/title) is
+blocked, and gates 4–6 (menus/3D, audio sync, memory card) and gate 8 (packaging)
+are not started. Gate 3's roadmap criterion `0x32B634` is provably unreachable —
+its only writer `0x1576D0` has no caller — so the gate needs a different
+observable: the scene object `0x499020` reaching state 2 with a non-null handler.
 
 **§9.68 finding (latest):** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
