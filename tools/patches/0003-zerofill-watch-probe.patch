@@ -72,3 +72,11 @@ range doesn't flood stderr.
   Confirmed the whole list never grows past one node (`id=1`, `status=0`)
   across a 20s run — the subsystem is inert here, not just missing one id.
   See PROJECT_STATE.md §9.59 AQ.
+- `PS2X_RESLIST_LIFECYCLE=1`: logs every call into the list's allocator
+  (`FUN_0015a9d0`) and both deallocators (`FUN_001594f0`/`FUN_00159e60`),
+  with the id involved and `$ra`. Confirmed the allocator's id comes from a
+  global monotonic counter and that exactly one allocation (id `0x1`) and
+  zero frees happen in a 25s run. See PROJECT_STATE.md §9.59 AR, which also
+  corrects an earlier arithmetic slip in this same check (wrong table-slot
+  address) — `table[0x1a]`'s value turned out to be static, compiled data
+  after all, matching the live value exactly.

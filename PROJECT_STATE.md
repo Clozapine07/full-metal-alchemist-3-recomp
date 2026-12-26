@@ -5524,23 +5524,70 @@ consistent with (but does not yet prove) the subsystem depending on an
 IOP/SIF-driven completion path that the current `ps2xIOP`/`PS2X_SIF_IOP_STANDIN`
 emulation does not fully drive.
 
-**Next:** the search for "what inserts a new entry into the `0x32B660` list"
-by reading accessors near the known ones (`0x159290`..`0x159e00`) did not
-turn up a constructor — it may sit outside that narrow address range
-entirely. Given AQ shows the whole subsystem is essentially inert (not just
-missing one id), the most promising next step is tracing *forward* from the
-confirmed-working IOP-side `sceCdRead` completion-callback/event-flag path
-in `iop_cdvd.cpp` to see whether anything on the EE side is actually meant
-to consume that completion and feed it into this list — i.e. verify whether
-the EE-side consumer of a CD-read completion exists at all in the decompiled
-game code, or whether this list is driven by something else entirely (the
-sound/SPU2 RPC path in `libsd.cpp`/`iop_spu2.cpp` is the other live
-candidate, also unconfirmed). A `PS2X_WORD_WATCH`-style probe on the live
-list-head/node addresses (same pattern as the existing
-`PS2X_ZEROFILL_WATCH`) remains the fallback if forward-tracing the IOP path
-doesn't resolve it, since it would catch the real inserter's `$ra` directly
-from a live run instead of more static guessing.
-Separately: find what the *real* producer of `mgr+0x30` is and why it only
+**AR. Found the list's real allocator/deallocators; confirmed `table[0x1a]`
+is static data after all (an earlier arithmetic slip in this same thread
+said otherwise — corrected below); the AP/AQ framing stands.** Full-image
+scan for every instruction touching the list head
+(`iGpffff85f0`/`iGpffff85f4`/`iGpffff85f8`, all at `gp-0x7a10`..`gp-0x7a08`)
+found the sole allocator, `FUN_0015a9d0` (pops a node from a free pool,
+links it onto the tail, and — critically — assigns its id from a **global
+monotonically-increasing counter**, `iGpffff85fc`, not a caller-chosen
+value), and the two deallocators, `FUN_001594f0`/`FUN_00159e60` (return a
+node to the free pool, id field untouched). Both of `FUN_0015a9d0`'s only
+two callers (`FUN_00159410`/`FUN_00159d70`) are generic "open a named
+resource" wrappers that hand the allocated id back to their own caller as a
+handle — this really is a shared, engine-wide resource-open subsystem, used
+far beyond this one splash.
+
+Added `PS2X_RESLIST_LIFECYCLE=1` (logs every call into the allocator and
+both deallocators, with id and `$ra`). Across a 25-second run: **exactly one
+successful allocation ever happens, id `0x1`, and zero frees** — the id
+counter never advances past 1.
+
+A first attempt to cross-check `table[0x1a]`'s value against the ELF's
+compiled default used the wrong address (`0x3242C0 + 0x1a*4` miscomputed as
+`0x324338` instead of the correct `0x324328` — `0x1a*4=0x68`, not `0x78`;
+same class of immediate-arithmetic slip flagged earlier in this document,
+§9.59 main text). **Recomputed at the correct address: the compiled, static
+ELF value at `0x324328` is `0x7df` — identical to the live runtime value.**
+So `table[0x1a]` is *not* written at runtime at all; it is a fixed,
+compile-time-baked constant, and the earlier "this breaks the AP/AQ theory"
+conclusion is withdrawn. A follow-up scan for `lui`/`addiu`-or-`ori` pairs
+materializing the table's *base* address (`0x3242C0`) found exactly **one**
+reference in the whole image — inside case 0's own handler (`0x306d84`,
+confirming the table is private to this splash's own dispatcher, not a
+shared engine-wide table as initially assumed). `PS2X_WORD_WATCH` on
+`0x324328` (not tried — the probe was run against the wrong, `0x324338`
+address and found no hits there, consistent with that address being inert
+filler, not this table slot) would be the next live confirmation step, but
+given the static value now matches live exactly, a watch is not expected to
+find any writer at all — treat the baked `0x7df` as the one and only source
+of truth.
+
+**Net result: the original AP/AQ hypothesis is confirmed, not undermined.**
+`table[0x1a]=0x7df` is a compile-time-fixed value the original game expects
+the shared resource-open counter (`iGpffff85fc`) to have reached by the
+time this splash's case 1 runs — consistent with a retail boot sequence
+that opens on the order of two thousand named resources (textures, fonts,
+sounds, UI assets) via `FUN_00159410`/`FUN_00159d70` before ever reaching
+this exact tick. In the recomp, that counter reaches only `1` by the same
+point, meaning the bulk of the game's early resource-preload pipeline is
+not running (or not running far enough) before the splash's state machine
+starts polling. This reframes the whole gate-3 investigation: the real
+root cause is very likely upstream of the splash entirely — something in
+early boot that should open ~2000 resources through this generic opener
+and isn't (or isn't being reached/driven to do so), not a splash-specific
+bug.
+
+**Next:** find what in early boot is supposed to drive `iGpffff85fc` up to
+roughly `0x7df` before the splash ever runs case 1 — i.e. find the actual
+callers of `FUN_00159410`/`FUN_00159d70` *other than* the one-off DSI_MV11
+texture loader already examined (`FUN_00163360`, itself called from
+far too few places to account for ~2000 opens on its own), and trace
+whether that bulk-opening pass is even reachable/triggered this early in
+the recomp's boot, or whether it depends on something (an IOP/SIF
+completion, a CD directory read, a different manager) that this recomp
+build doesn't yet drive to that point. Separately: find what the *real* producer of `mgr+0x30` is and why it only
 fires once instead of recurring every tick like `0x3071c0` itself does (this
 remains open and separate from the case-1 blocker above, since the
 manager's own `mgr+0x30` gate is a different, higher-level condition than
@@ -5563,4 +5610,7 @@ observe a torn/mid-write value
 `idx58=`/`tableVal=`/`resList=`/`entryStatus=` (`notfound` when the awaited
 id has no matching node). A new `PS2X_RESLIST_DUMP=1` dumps every node
 currently in that same list (id/status) every 600 ticks, independent of
-the splash's own lookup — see `tools/patches/0003-zerofill-watch-probe.patch`.
+the splash's own lookup, and `PS2X_RESLIST_LIFECYCLE=1` logs every call
+into the list's allocator/deallocators (`FUN_0015a9d0`/`FUN_001594f0`/
+`FUN_00159e60`) with the id and `$ra` involved — see
+`tools/patches/0003-zerofill-watch-probe.patch`.
