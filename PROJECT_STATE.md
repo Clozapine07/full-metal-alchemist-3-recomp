@@ -4914,6 +4914,19 @@ alias.** The guest polls the uncached word `0x33CB80`, not `0x32CB80`:
 write both words from the runtime. The stand-in now writes both aliases, which
 should make `PS2X_SIF_IOP_STANDIN=1` sufficient on its own.
 
+**S. `PS2X_SIF_IOP_STANDIN=1` alone now boots to the FMV.** With only
+`PS2X_SIF_IOP_STANDIN=1` plus `PS2X_THREAD_TRACE=1 PS2X_PERF_LOG=1` — no
+`PS2X_SIF_FORCE_FLAG`, no `PS2X_SIF_BOOT_READY`, no `PS2X_SIF_WATCH`, no
+`PS2X_FORCE_CHAN_STATUS`, no `PS2X_FORCE_CHAN_PENDING`, no `PS2X_FORCE_SEMA69` — the
+run reports
+
+`[perf] vsync=5335 guest_vps=47.3 host_fps=57.6 black_frames=0 last_black(tick=138 dispfbp=0xe0 srcfbp=0xe0)`
+
+with `creates=9`, `exits=0` and 1487 `[frame:upload]` lines. That is the best
+result measured so far and it removes the last probe besides the stand-in itself:
+the boot path is now one env var, and the channel model runs the guest's own
+producer chain by default.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

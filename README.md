@@ -99,7 +99,7 @@ address: retail and any fan-patched ELF are separate targets.
 | SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires; with the SIF boot gate open, 9 `CreateThread` calls and 10 live threads match the healthy capture |
-| Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈54` |
+| Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈57` |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached |
@@ -109,12 +109,12 @@ correctly through SIF init, RPC handshakes, VBlank and display setup, and the
 opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
 reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
 and `0xe0`. What is still missing is the real IOP side (module loading, disc I/O,
-sound) and a self-sufficient boot path — the FMV is currently reached through the
-SIF IOP stand-in probes (`PS2X_SIF_IOP_STANDIN=1 PS2X_SIF_FORCE_FLAG=1`) rather than
-through a real IOP. The channel-status model is on by default and now runs the
-guest's own producer chain (`ch+2` pending-word clear → `0x15553C nor` →
-`0x156F0C` latch → `0x156D20` re-assert), so `PS2X_FORCE_CHAN_STATUS` and
-`PS2X_FORCE_SEMA69` are no longer needed.
+sound) and a self-sufficient boot path — the FMV is currently reached through a
+single SIF IOP stand-in probe (`PS2X_SIF_IOP_STANDIN=1`) rather than through a real
+IOP. The channel-status model is on by default and runs the guest's own producer
+chain (`ch+2` pending-word clear → `0x15553C nor` → `0x156F0C` latch → `0x156D20`
+re-assert), so `PS2X_FORCE_CHAN_STATUS`, `PS2X_FORCE_CHAN_PENDING`,
+`PS2X_FORCE_SEMA69` and `PS2X_SIF_FORCE_FLAG` are no longer needed.
 
 **Boot-to-first-FMV: 100%.** The percentage is a weighted read of the table
 above, not a line count: toolchain, recompilation, EE CRT, SIF init, RPC, module
