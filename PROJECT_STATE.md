@@ -4833,6 +4833,24 @@ channel's `+2` pending word is only ever the template's `0xFFFF`; the real hardw
 updates it on transfer completion, and the runtime does not.** Modelling that update
 is the remaining step to a self-sufficient boot.
 
+**K. `PS2X_CHAN_WRITE` is not a stall cause, and the channel table has no guest
+writer.** An A/B run settles it: with `PS2X_CHAN_WRITE=1` the guest is healthy
+(`[perf] vsync=4968 guest_vps=41.0 host_fps=55.9 black_frames=0`) and records
+`writes=0`; the control without it reports `vsync=2181 guest_vps=45.8
+black_frames=0`. The earlier `vsync=116 black_frames=104` reading came from host
+load, not from the probe. Zero writes across the whole run confirms §9.108J: no
+guest store ever lands in `0x36C640..0x36C740`.
+
+**L. The faithful pending-word model.** `PS2X_FORCE_CHAN_PENDING=1` clears bits
+`0x2080` in `ch+2` instead of forcing `+0x50` directly, so the guest's own
+`0x15553C nor` produces `+0x48 = 0x2080`, `0x156F0C` latches it into `+0x4C`, and
+`0x156D20` re-asserts `0x2000` on its own. The arithmetic checks out:
+`0xFFFF & ~0x2080 = 0xDF7F` and `~0xDF7F & 0xFFFF = 0x2080`. Clearing `0x2020`
+instead would give `+0x48 = 0x2020`, whose bit `0x20` increments the counter at
+`0x163DEC` and restores the infinite loop, so the mask must be `0x2080`. While this
+probe is on, the direct `+0x50` assert is suppressed so the two models cannot
+mask each other.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
