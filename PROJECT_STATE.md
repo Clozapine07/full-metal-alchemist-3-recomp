@@ -5579,6 +5579,36 @@ early boot that should open ~2000 resources through this generic opener
 and isn't (or isn't being reached/driven to do so), not a splash-specific
 bug.
 
+**AS. Traced the one resource kind that IS used (the `FUN_00159410` texture
+pipeline) end to end — it's a self-destructing one-shot, consistent with
+"meant to be called constantly, not persistently tracked."** Followed the
+`node+8` phase-handler chain from allocation to teardown: `FUN_00159a80`
+(decode-buffer setup) → `FUN_00159730` (waits on `FUN_001322d0`×2, i.e. a
+DMA/decode-ready poll, then programs GS texture registers via
+`FUN_00152a70`) → `FUN_001596b0` (sets bit `0x10`, branches on bits
+`0x1`/`(0x20 & 0x4)`) → `FUN_00159640`/`FUN_001595f0` → `FUN_00159590`
+(polls `FUN_00152990`, then on success calls `FUN_001594f0` — one of the
+**deallocators** — freeing the node outright). So this specific resource
+kind never persists long enough to be looked up by id later; it opens,
+decodes, and frees itself in the same tick-driven state machine. This is
+exactly the shape you'd expect from a function used for one-off UI/texture
+loads scattered throughout a long boot sequence, not a single long-lived
+handle — reinforcing (not proving) the AR theory that the counter is meant
+to be driven by *many* short-lived opens like this one, most of which
+aren't happening in the recomp yet.
+
+Also confirmed id `0x7df` (or anything beyond `0x1`) genuinely never gets
+created in this run, independent of the periodic `PS2X_RESLIST_DUMP`
+sampling gap: `PS2X_RESLIST_LIFECYCLE` logs **every single call** into the
+allocator unconditionally (not just every 600 ticks), so a transient
+create-then-free within one polling window would still have been caught —
+it wasn't. A broad scan for `ori $r,$r,{2,3,6,7}` (candidate inline sets of
+status bit `0x2`) turned up **105 hits across the whole image**, none
+filterable to this list's `+0x10` field without per-function dataflow
+tracing (which register holds a node pointer varies per call site) — this
+specific "who sets bit 0x2" sub-question is parked as genuinely open
+rather than guessed at further.
+
 **Next:** find what in early boot is supposed to drive `iGpffff85fc` up to
 roughly `0x7df` before the splash ever runs case 1 — i.e. find the actual
 callers of `FUN_00159410`/`FUN_00159d70` *other than* the one-off DSI_MV11
