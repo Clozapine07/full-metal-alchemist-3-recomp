@@ -4851,6 +4851,17 @@ instead would give `+0x48 = 0x2020`, whose bit `0x20` increments the counter at
 probe is on, the direct `+0x50` assert is suppressed so the two models cannot
 mask each other.
 
+**M. The pending model alone does not drive the poll, and why.** With
+`PS2X_FORCE_CHAN_PENDING=1` the dump shows the derivation working —
+`u16_02=0xdf7f b04=0x7f,0x0,0x0,0x0, w44=0x1 w48=0x2080 w4C=0x2080 w50=0x0` at
+tick 600, 1200 and 1800 — and `[chan:assert]` stays at 0. But `w50=0x0`: the edge
+pulse `+0x48 & ~+0x4C` is dead because `+0x4C` latched `0x2080` on the first pass
+and never falls back, so the poll at `0x1644c0` still sees nothing and
+`guest_vps` drops to 12.8. The cause is that the probe cleared `ch+2` after every
+call, so the updater never observed the template's `0xFFFF` and `+0x48` never
+returned to 0. The clear is therefore gated on `+0x4C` being zero, which yields one
+fresh pulse per template copy (~2.5/s) instead of a single consumed edge.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.

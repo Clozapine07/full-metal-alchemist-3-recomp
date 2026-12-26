@@ -2916,7 +2916,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..b5a2f17 100644
+index e60e0ba..c3bbf14 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -3404,7 +3404,7 @@ index e60e0ba..b5a2f17 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1903,182 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1903,188 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3520,12 +3520,18 @@ index e60e0ba..b5a2f17 100644
 +    // LOCAL DIAGNOSTIC (env-gated): model the hardware's pending-word update instead of forcing the
 +    // derived status word. Clearing 0x2000 and 0x80 in ch+2 makes the guest's own chain produce
 +    // +0x48 = 0x2080 (0x15553C nor), which is exactly the mask the direct assert below forces.
++    // The clear is gated on +0x4C being zero: +0x50 is an edge pulse (+0x48 & ~+0x4C) and +0x4C
++    // latches +0x48 at 0x156F0C, so clearing unconditionally would keep +0x48 == +0x4C == 0x2080
++    // and the pulse would stay 0 forever. Waiting for the latch to fall back to zero (which the
++    // template copy at 0x11E550 causes by rewriting ch+2 = 0xFFFF) yields one fresh pulse per
++    // template copy, matching the ~2.5/s cadence the direct assert produced.
 +    if (g_chanForcePending)
 +    {
 +        uint16_t *pendingWord = reinterpret_cast<uint16_t *>(rdram + 0x36C642u);
++        const uint32_t latch = *reinterpret_cast<const uint32_t *>(rdram + 0x36C68Cu);
 +        const uint16_t pending = *pendingWord;
 +        const uint16_t cleared = static_cast<uint16_t>(pending & ~kChanPendingDoneMask);
-+        if (cleared != pending)
++        if ((latch & kChanPendingDoneMask) == 0u && cleared != pending)
 +        {
 +            *pendingWord = cleared;
 +            static uint32_t s_pendingClears = 0u;
@@ -3587,7 +3593,7 @@ index e60e0ba..b5a2f17 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2685,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2691,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3620,7 +3626,7 @@ index e60e0ba..b5a2f17 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2929,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2935,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3639,7 +3645,7 @@ index e60e0ba..b5a2f17 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2457,6 +3079,7 @@ void PS2Runtime::run()
+@@ -2457,6 +3085,7 @@ void PS2Runtime::run()
      m_cpuContext.r[5] = _mm_setzero_si128();
      m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
      m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
@@ -3647,7 +3653,7 @@ index e60e0ba..b5a2f17 100644
      m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
      m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
      m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
-@@ -2509,12 +3132,216 @@ void PS2Runtime::run()
+@@ -2509,12 +3138,216 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3864,7 +3870,7 @@ index e60e0ba..b5a2f17 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3360,203 @@ void PS2Runtime::run()
+@@ -2533,12 +3366,203 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
