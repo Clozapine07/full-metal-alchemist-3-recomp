@@ -5247,3 +5247,92 @@ this runtime via `PS2X_MEM_WATCH` names the missing producer directly. PINE is
 the alternative live path, but it only reads `EnablePINE` at startup, so the
 emulator must be restarted after the ini edit before `\\.\pipe\pcsx2.sock`
 exists.
+
+## §9.59 (2026-12-26): hardware oracle acquired; a real milestone (textured FMV)
+and a new, different stall identified
+
+**Hardware oracle, finally acquired.** Portable PCSX2 (`pcsx2-ref/`) booted the
+real ISO+BIOS to the title screen ("PUSH START button") and a savestate was saved
+(`pcsx2-ref/title_screen_gate3.p2s`, a zip with zstd-compressed members — Python's
+stdlib `zipfile` cannot read method 93; `7z.exe` extracts it fine). `eeMemory.bin`
+(32 MB raw EE RAM) is the hardware oracle. `$gp` was read directly from the CRT
+disassembly (`0x10011c: lui a0,0x33; 0x10015c: addiu a0,a0,0x3070; 0x100170: move
+gp,a0` → **`$gp = 0x333070`**), which resolves every `iGpffff86xx`/`piGpffff86xx`
+Ghidra-synthesized name (computed assuming `gp=0`) to its real address: offset =
+`(int32_t)(gpSynthHex) `, real address = `0x333070 + offset`.
+
+**AF. The §9.58 "stuck" node shape is normal — it also exists on real hardware.**
+Walking the manager list (`[0x32B6D4]` → mgr → `[mgr+0x14]` → node chain) in the
+real-hardware title-screen dump finds **two** nodes, both `state=1`,
+`handler=0`, `flags(+0x1a)=0x4` — the *exact* shape §9.58 AE called "stuck" in the
+recomp (`o0x499020/s1/h0x0`). This disproves the "stuck" framing: a scene object
+sitting at state 1 with a null handler and the poll-bit (not the ready-bit) set is
+the game's normal idle shape while nothing is dispatched to it yet, confirmed on
+the console itself. Do not chase this node further as a blocker.
+
+**AG. New milestone: the recomp renders real textured video, not black frames.**
+Running `PS2X_SIF_IOP_STANDIN=1` and screenshotting the runtime's own raylib
+window (`PS2-Recomp | SLPM_660.73`) shows the **"SQUARE ENIX" publisher logo**
+rendering (noisy/dotted but legible), matching the real game's boot sequence.
+This had never been screenshotted before — `[perf] black_frames=0` was the only
+prior evidence rendering worked. The noise in the glyphs is a separate,
+lower-priority texture/CLUT decode artifact to revisit once boot progresses.
+
+**AH. The real stall: the SQUARE ENIX frame is pixel-static for 8400+ ticks.**
+Screenshots taken ~20 s apart are pixel-identical while `[perf] vsync` and
+`audio_rate` climb continuously (the render/audio loops are alive; only the
+*scene content* is frozen). This is a different, later stall than anything
+previously logged — boot now reaches the first logo screen and halts there
+instead of failing earlier.
+
+**AI. Traced the logo's own gating chain via Ghidra disassembly (not decompiler
+guesses — two prior offset misreads in this session came from trusting
+decompiler pseudo-C pointer scaling; every offset below is confirmed from raw
+MIPS disassembly).** Chain: `FUN_00307290` (`FUN_00161560(0x307200,4,0x100,0)`,
+reachable from a data table at `0x1639a0`) → `FUN_00307200` (installs
+`FUN_00307240` as the new manager's poll fn) → `FUN_00307240` (gated on
+`FUN_00163740(0x10)`; once open, calls `FUN_00307130` then installs
+`FUN_003071c0`) → `FUN_00307130` (`FUN_00161d00(0x306ff0, 0x38, 0x200, 0, 0)`
+constructs a sub-object — `0x306ff0` is the actual logo-scene constructor: two
+`FUN_00294ef0`/`FUN_002950a0` sprite/sound entries with constant `0xc7e`, a
+fade reset `FUN_00136d90(0,0,0,0)` + `FUN_00136de0(0x1e)`, an RTC read
+(`FUN_0012cad0`) for a cosmetic variant byte (falls back to `4` on failure —
+not fatal), then installs three this-adjusting teardown thunks at
+`0x306d10/20/30`) → `FUN_003071c0` (final poll: `if (*(int*)(mgr+0x30) != 0)
+FUN_00161220(0x307190, 0x307180)`, confirmed via direct disassembly of
+`0x3071c0`/`0x161220`/`0x161240`, matching the `PS2X_GATE3_DUMP` source comment
+in `ps2_runtime.cpp` exactly: manager `+8` = poll fn, call arg = manager `+0x30`,
+`+0xc`/`+0x10`/`+0x2f` are what `0x161220` installs next).
+
+**AJ. `mgr+0x30` is set once, then wiped, then never again (new diagnostic).**
+Added `PS2X_ZEROFILL_WATCH=<hex>` (tools/patches, see below) to catch
+`FUN_00160D80` (the VU0 `sqc2`-pair block-zero helper) when its `[a0, a0+size)`
+range covers a watched address, logging `$ra`. With `PS2X_WORD_WATCH=0x488f30`
+and `PS2X_ZEROFILL_WATCH=0x488f30` together: `mgr+0x30` is written `0x589a00`
+once (very early, before tick 600), then **immediately** zeroed by
+`FUN_00160D80(a0=0x488f00, a1=0x34)` from `src=0x1615b4 ra=0x1615bc` — a
+0x34-byte clear of the *whole manager struct from offset 0*, which also lands on
+`+0x2f` (state) and `+8` (poll fn). After this single wipe the manager
+re-stabilizes at `state=1`, `m8=0x3071c0`, `m30=0x0` and **stays there for the
+entire 8400+-tick run** (`PS2X_GATE3_DUMP`, every 600 ticks) — `mgr+0x30` is
+never written again. Not yet determined: whether this is a genuine one-shot
+retry pattern that should recur (and doesn't, in the recomp) or a destructive
+double-init that should not have happened at all; `src=0x1615b4` is the next
+function to read.
+
+**AK. Ruled out: pad input is not the gate here.** `PS2X_PAD_FORCE=0xFFF7`
+(START held, active-low) for 1800 ticks does not change the gate3 dump at all.
+§9.88's pad-forcing finding (advancing past the memory-card prompt) is a later
+stage than this boot is currently reaching — the recomp has not gotten that far
+yet; it is still on the first publisher logo.
+
+**Next:** decompile the function containing `0x1615b4`/`0x1615bc` (the caller of
+the `0x488f00` zero-fill) to learn whether it is a one-shot constructor path that
+runs twice by mistake, or a legitimate reset that is supposed to be followed by a
+second, successful `mgr+0x30` write that never arrives. Then find what the *real*
+producer of `mgr+0x30` is (likely an async completion — CD read, texture decode,
+or the `0xc7e`/`0x1e` fade timer in `0x306ff0` finishing) and why it only fires
+once instead of recurring every tick like `0x3071c0` itself does.
+
+New diagnostic (env-gated, `ps2_runtime.cpp`, documented here since `ps2recomp/`
+deviations must live in `tools/patches/`): `PS2X_ZEROFILL_WATCH=<hex addr>`.

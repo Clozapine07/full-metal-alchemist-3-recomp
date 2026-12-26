@@ -1,0 +1,37 @@
+# 0003-zerofill-watch-probe
+
+Not a unified diff (0001 already carries the cumulative hand-applied diagnostics
+state of ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp; this file documents the
+incremental addition made in session §9.59 rather than re-emitting the whole
+4000+ line baseline). The change is already applied in the live tree.
+
+## What it adds
+
+A new env-gated probe, `PS2X_ZEROFILL_WATCH=<hex addr>`, inserted in
+`dispatchGuestCall`-equivalent call interception in `ps2_runtime.cpp`,
+immediately before `targetFn(rdram, ctx, this)` is invoked (same call site as
+the existing `PS2X_CALL_WATCH`/`PS2X_CALL_FRAME_WATCH` probes).
+
+## Why
+
+`FUN_00160D80` is a VU0 `sqc2`-pair block-zero helper (`memset(a0, 0, a1)` in
+effect, rounding `a1` up to 32-byte units). It is called from hundreds of sites
+across the image, so a generic `PS2X_CALL_WATCH=0x160d80` is useless — it fires
+constantly. `PS2X_WORD_WATCH` can see a *word* change but not *who* changed it
+when the writer is this generic helper (it doesn't do a plain `sw`).
+
+The new probe reads `$a0`/`$a1` only when `targetPc == 0x160D80`, computes the
+rounded `[a0, a0+size)` range, and logs `$ra` (the real caller) only when a
+watched address falls inside that range. This pinned the §9.59 AJ finding: the
+scene-manager struct at `0x488f00` is zeroed whole (`a1=0x34`) from caller
+`0x1615b4`, wiping the just-written gate field at `+0x30`.
+
+## Usage
+
+```
+PS2X_ZEROFILL_WATCH=0x488f30 PS2X_WORD_WATCH=0x488f30 PS2X_GATE3_DUMP=1 \
+  PS2X_SIF_IOP_STANDIN=1 build\game_r5900\ps2x_build\ps2xRuntime\ps2EntryRunner.exe SLPM_660.73
+```
+
+Caps at 16 printed hits (same convention as the other watch probes) so a hot
+range doesn't flood stderr.

@@ -99,9 +99,9 @@ address: retail and any fan-patched ELF are separate targets.
 | SIF RPC bind/call round-trip (`RPC_BIND`, `RPC_CALL`, `RPC_END`, `RPC_RDATA`) | 95% | EE packet protocol routed to ps2xIOP servers; CDVD/LOADFILE/IOP-heap routes emulated; real IRX servers answer binds/calls |
 | IOP module loading (`SIO2MAN`, `PADMAN`, `MCMAN`, `MCSERV`, `LIBSD`, `MOD*`, `MUSDVD`) | 80% | LOADFILE RPC loads all nine disc IRX modules into ps2xIOP; each starts and registers its RPC server |
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires; with the SIF boot gate open, 9 `CreateThread` calls and 10 live threads match the healthy capture |
-| Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈57` |
+| Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈57` — **confirmed visually**: the runtime's own window shows the textured "SQUARE ENIX" publisher logo, not just counters |
 | Stability | 100% | 10-minute soak: 0 thread exits, no hang, `vsync=28208`, 5653 frame uploads |
-| Scene task list and dispatcher | 60% | list populated with one node (`0x49903c`, flag 0) whose object `0x499020` stays at state `1` with a null handler, so `0x161960` (entered 5376×/120 s) never takes its state-2 branch and no handler runs; `0x32B634` still 0 because its only writer `0x1576D0` is unreachable |
+| Scene task list and dispatcher | 60% | the `0x499020`/state-1/null-handler node is confirmed **normal, not stuck** — a PCSX2 hardware savestate at the real title screen shows the identical shape; the real stall is a *different* manager (`0x488f00`) whose gating field `mgr+0x30` is set once then wiped by a block-zero of the whole struct, and never set again across an 8400-tick run |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 0% | not started |
 | Title screen / menu / gameplay | 0% | not reached; the scene task list at `0x32B6D0` is populated but never consumed, and the movie cluster `0x271B00..0x272700` that would set `0x32B634` has no external entry point |
@@ -131,7 +131,22 @@ are not started. Gate 3's roadmap criterion `0x32B634` is provably unreachable �
 its only writer `0x1576D0` has no caller — so the gate needs a different
 observable: the scene object `0x499020` reaching state 2 with a non-null handler.
 
-**§9.68 finding (latest):** `[0x36C644]` has **no store anywhere** in the image —
+**§9.59 finding (latest):** a PCSX2 hardware savestate at the real title screen
+proves the recomp's long-suspected "stuck" scene node (`0x499020`, state 1, null
+handler) is the game's normal idle shape, also present on real hardware — not a
+bug. Separately, the runtime's own render window was screenshotted for the first
+time and shows the textured **"SQUARE ENIX"** publisher logo (not just
+`black_frames=0` counters), a new confirmed milestone. The actual stall is a
+different scene manager (`0x488f00`): its gate field `mgr+0x30` is written once
+very early, then immediately wiped by a whole-struct block-zero
+(`FUN_00160D80`, caller `0x1615b4`), and never written again across an
+8400-tick/70s+ run — the publisher-logo frame is pixel-identical the entire
+time. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+applies to a later stage (the memory-card prompt) this boot has not reached yet.
+See `PROJECT_STATE.md` §9.59 for the full traced call chain and the new
+`PS2X_ZEROFILL_WATCH` diagnostic.
+
+**§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
 channel `+4`. The volume byte is produced only by the memcpy at `0x11e550`
 (inside `FUN_00118f08`, called from `0x15549c` in the channel pump) from the
