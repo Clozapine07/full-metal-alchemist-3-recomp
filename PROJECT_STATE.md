@@ -5434,14 +5434,57 @@ relative to an elapsed-frame counter* design (call setters every frame with a
 freshly computed `target - elapsed` value, rather than self-decrementing) that
 depends on some OTHER vsync/frame counter this trace hasn't yet identified.
 
-**Next:** given the fade-timer thread is now exhausted as a self-contained
-decrement search (none exists), the next step is to find what calls
-`FUN_00136dc0`/`FUN_00136de0` **more than once** for this specific scene
-(i.e. per-frame, not just at construction) — this requires tracing forward
-from `FUN_00306ff0`'s construction, not backward from the setters (which have
-~40 unrelated callers each and are a dead end for narrowing to this scene).
-Then find what the *real* producer of `mgr+0x30` is and why it only fires
-once instead of recurring every tick like `0x3071c0` itself does.
+**AO. The splash has already advanced past case 0 — the real, current blocker
+is case 1, waiting on a resource-table ready bit that nothing sets.** A
+torn-read-resistant rebuild of `PS2X_GATE3_DUMP` (two consecutive samples
+must agree before a pointer field is trusted — added since concurrent,
+unsynchronized reads of guest memory from the host dump thread can catch a
+mid-write value) consistently shows `o50=0x1` and `fadeTimer=0x0` for the
+live stuck run: **case 0 already ran and transitioned state 0→1** (its gate,
+the fade timer reaching 0, *was* satisfied at some point by a call to the
+already-known setters with argument 0 — fully consistent with the AN finding;
+no new decrement instruction was needed, an ordinary call to the existing
+setter accounts for it). Disassembled (via `capstone`, since none of these
+are Ghidra-recognized functions) the full chain from here:
+- `0x306dc0` (case 1): reads `[object+0x58]`, looks it up in the same
+  `0x3242C0` table case 0 uses; if the entry isn't `-1`, calls
+  `FUN_0015e8d0` (a tail-call thunk to `FUN_00159cd0`) and only advances to
+  state 2 if that call returns **nonzero**.
+- `FUN_00159cd0(id)`: walks a linked list at `0x32B660` (`gp-0x7a10`) for an
+  entry whose `+0xc == id`, returns `([entry+0x10] & 2) != 0` (bit 0x2 of a
+  status word) — a classic "is this registered resource ready" poll.
+- The only setter touching that list's status word, `FUN_00159d20`, **always
+  ORs in bit 0x1** (`ori v1,v1,1`), never bit 0x2 — called from
+  `FUN_0015e920` (itself called by case 0's own completion path, consistent)
+  and two other sites (`FUN_0015fde0`, `FUN_0015e900`). **No code anywhere in
+  the scanned region sets bit 0x2.**
+- `FUN_0015a970` ("pump every entry in the list": walks it calling
+  `[entry+8]` per node) is called exactly once statically, from inside
+  `FUN_0012caf0` — which decompiles as the **actual top-level game loop**
+  (`entry()` at `0x100008` calls it once; it inits, then runs a bare
+  `do { ...; FUN_001612c0(); FUN_00137bf0(); ...; } while(true)` that is the
+  whole game's per-frame tick, confirmed by its call to `FUN_001612c0`, the
+  already-known top-level manager-list dispatcher). So **the resource-list
+  pump does run every frame** — ruling out "the pump itself never runs" —
+  narrowing the remaining question to just: *does the specific entry case 1
+  is waiting on ever get inserted into this list, and does its own
+  `[entry+8]` per-tick handler ever set bit 0x2 on itself?* Not yet located;
+  likely tied to the `FUN_00294ef0`/`FUN_002950a0` sprite/sound registration
+  calls (constant `0xc7e`) made at `FUN_00306ff0`'s construction, which are
+  the only other resource-registration-shaped calls seen in this scene so
+  far.
+
+**Next:** locate the insertion/allocation site for entries in the `0x32B660`
+list (who creates `[entry+0xc]=id` in the first place) and the function
+behind `[entry+8]` for the entry case 1 is waiting on, to see whether it is
+reachable at all in the recomp (an IOP/SIF async-completion path is the
+prime suspect, given the earlier §9.* finding that `PS2X_SIF_IOP_STANDIN=1`
+is a stand-in, not a full IOP). Then find what the *real* producer of
+`mgr+0x30` is and why it only fires once instead of recurring every tick like
+`0x3071c0` itself does (this remains open and separate from the case-1
+blocker above, since the manager's own `mgr+0x30` gate is a different,
+higher-level condition than the object's internal `object+0x50` state
+machine).
 
 New diagnostics (env-gated, `ps2_runtime.cpp`, documented here since
 `ps2recomp/` deviations must live in `tools/patches/`): `PS2X_ZEROFILL_WATCH=<hex addr>`,
@@ -5449,5 +5492,10 @@ New diagnostics (env-gated, `ps2_runtime.cpp`, documented here since
 every 600 ticks, not just the one `PS2X_GATE3_DUMP` happens to land on), and
 `PS2X_GATE3_DUMP`'s own dump line now additionally prints the node's own
 `node+8` poll-fn pointer (`n8=`), the object's dispatcher-private state byte
-at `object+0x50` (`o50=`), and the fade timer/flag words at `0x32B534`/`0x32B530`
+at `object+0x50` (`o50=`), and the fade timer/flag words at `0x32B534`/`0x32B530`;
+its pointer-field reads (`mgr`, `head`, `next`, `object`, `nodePoll`) are now
+done through a `stableRead32` helper that re-samples until two consecutive
+reads agree (capped at 64 attempts), since the game thread mutates these
+structures unsynchronized with the dump thread and a plain `memcpy` could
+observe a torn/mid-write value
 (`fadeTimer=`/`fadeFlag=`) — see `tools/patches/0003-zerofill-watch-probe.patch`.

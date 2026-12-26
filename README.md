@@ -152,8 +152,13 @@ opcode-level scan of the whole 2.3 MB EE `.text` segment (every `lh`/`sh`/
 `addiu` touching this exact address, any register) found **no decrement
 anywhere in the image** — only the three construction-time setters and two
 getters exist; this one global timer is shared by ~40 otherwise-unrelated
-scenes game-wide, so whatever is supposed to re-arm or retarget it per frame
-for this scene is not yet located. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+scenes game-wide. **The splash has since progressed past that stage**: a
+torn-read-safe rebuild of the dump shows it already advanced to its *second*
+internal stage, which waits on a different thing entirely — a "resource
+ready" bit (bit `0x2` of a status word in a linked list at `0x32B660`) that is
+polled every frame (the list's generic pump runs inside the game's actual
+main loop, confirmed) but, as far as traced so far, is never set to that bit
+by anything in the scanned code. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
 applies to a later stage (the memory-card prompt) this boot has not reached yet.
 See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
 (non-race) explanation of the earlier `mgr+0x30` "wipe" reading, and the new
