@@ -4862,6 +4862,26 @@ call, so the updater never observed the template's `0xFFFF` and `+0x48` never
 returned to 0. The clear is therefore gated on `+0x4C` being zero, which yields one
 fresh pulse per template copy (~2.5/s) instead of a single consumed edge.
 
+**N. The channel model is a throughput factor, not a hard gate.** An A/B run with
+only the SIF probes separates the two:
+
+| Run | Channel model | `[perf]` | `creates` | `exits` | uploads |
+| --- | --- | --- | ---: | ---: | ---: |
+| A | `PS2X_FORCE_CHAN_STATUS=0` (off) | `vsync=533 guest_vps=12.8 host_fps=60.0 black_frames=0` | 9 | 0 | 207 |
+| B | `PS2X_FORCE_CHAN_PENDING=1` | `vsync=4852 guest_vps=45.9 host_fps=56.9 black_frames=0` | 9 | 0 | 347 |
+
+Both runs render (`black_frames=0`, alternating `displayFbp` 0/224) and both reach
+the same thread structure, so the channel model does not gate the boot. It raises
+guest throughput 3.6× (12.8 → 45.9 vps) and `vsync` 9× (533 → 4852), which is what
+§9.107 was actually measuring. The honest framing is that the intro advances at a
+usable rate only with the model, not that it cannot start without it.
+
+**O. `+0x50` is transient, so the dump needs a cumulative counter.** Sampling
+`+0x50` once per 600 ticks almost always reads zero even when the producer fires,
+which is why `soakL` showed `w48=0x0 w4C=0x0 w50=0x0` at tick 600 while still
+reaching Gate 1. `PS2X_CHAN_PULSE_COUNT=1` counts every non-zero observation and
+prints `pulses=` in the dump, so the edge can be proven rather than sampled.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
