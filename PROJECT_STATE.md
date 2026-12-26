@@ -4882,6 +4882,17 @@ which is why `soakL` showed `w48=0x0 w4C=0x0 w50=0x0` at tick 600 while still
 reaching Gate 1. `PS2X_CHAN_PULSE_COUNT=1` counts every non-zero observation and
 prints `pulses=` in the dump, so the edge can be proven rather than sampled.
 
+**P. The pulse fires continuously, and the model is now the default.** With
+`PS2X_CHAN_PULSE_COUNT=1` the counter climbs monotonically —
+`pulses=71459` at tick 600, `227344` at 1200, `379427` at 1800, `532867` at 2400,
+`682561` at 3000 — and the dump catches `w50=0x2080` at ticks 600 and 1800, so the
+edge pulse really is driven by the guest's own chain rather than by the direct
+assert. That run reports `[perf] vsync=5285 guest_vps=47.8 host_fps=57.6
+black_frames=0`. The pending-word model is therefore on by default
+(`PS2X_FORCE_CHAN_PENDING=0` opts out, and `PS2X_FORCE_CHAN_STATUS=0` disables the
+whole channel model including this one), with the direct `+0x50` assert kept only as
+the fallback path when the pending model is off.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
