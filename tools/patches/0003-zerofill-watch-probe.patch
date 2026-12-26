@@ -67,3 +67,8 @@ range doesn't flood stderr.
   absent). This pinned the current real blocker to a missing *insertion*
   (ID `0x7df` is never present in the list), not a missing *signal* on an
   existing node — see PROJECT_STATE.md §9.59 AP.
+- `PS2X_RESLIST_DUMP=1`: every 600 ticks, dumps every node currently in that
+  same `0x32B660` list (id/status), independent of the splash's own lookup.
+  Confirmed the whole list never grows past one node (`id=1`, `status=0`)
+  across a 20s run — the subsystem is inert here, not just missing one id.
+  See PROJECT_STATE.md §9.59 AQ.

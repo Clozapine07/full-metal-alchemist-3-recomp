@@ -5509,16 +5509,37 @@ guess:
   dedicated trace (from the IOP-side RPC handler forward to whatever EE-side
   callback, if any, touches `0x32B660`) rather than more guessing.
 
+**AQ. Confirmed by full enumeration: the whole `0x32B660` list has exactly
+one node, and it's never marked ready either.** Added `PS2X_RESLIST_DUMP=1`
+(dumps every node in the list every 600 ticks, not just a targeted lookup).
+Across a 20-second run the list never grew past a single node:
+`[reslist] tick=258 head=0x36e0240 nodes=0x3596324/id0x1/st0x0->` — one
+entry, `id=0x1`, `status=0x0` (neither the `0x1` bit any known setter
+touches, nor the `0x2` "ready" bit case 1 polls, is ever set on it). So this
+isn't just "our splash's id (`0x7df`) never shows up" — essentially *nothing*
+in this whole resource-tracking subsystem advances during this stretch of
+boot: whatever normally inserts additional entries and/or marks them ready
+is not running at all here, not merely running for the wrong id. This is
+consistent with (but does not yet prove) the subsystem depending on an
+IOP/SIF-driven completion path that the current `ps2xIOP`/`PS2X_SIF_IOP_STANDIN`
+emulation does not fully drive.
+
 **Next:** the search for "what inserts a new entry into the `0x32B660` list"
 by reading accessors near the known ones (`0x159290`..`0x159e00`) did not
 turn up a constructor — it may sit outside that narrow address range
-entirely. The more tractable next step is almost certainly *backward* from
-the data, not forward from more code reading: set a `PS2X_WORD_WATCH`-style
-probe (same pattern as the existing `PS2X_ZEROFILL_WATCH`) on the live
-address of the `0x36e024` list head (or, better, on whichever address a
-freshly-inserted node would occupy) and catch the actual `$ra` the first time
-any node's `+0xc` field gets written with a nonzero id — this pinpoints the
-real inserter directly from a live run instead of more static guessing.
+entirely. Given AQ shows the whole subsystem is essentially inert (not just
+missing one id), the most promising next step is tracing *forward* from the
+confirmed-working IOP-side `sceCdRead` completion-callback/event-flag path
+in `iop_cdvd.cpp` to see whether anything on the EE side is actually meant
+to consume that completion and feed it into this list — i.e. verify whether
+the EE-side consumer of a CD-read completion exists at all in the decompiled
+game code, or whether this list is driven by something else entirely (the
+sound/SPU2 RPC path in `libsd.cpp`/`iop_spu2.cpp` is the other live
+candidate, also unconfirmed). A `PS2X_WORD_WATCH`-style probe on the live
+list-head/node addresses (same pattern as the existing
+`PS2X_ZEROFILL_WATCH`) remains the fallback if forward-tracing the IOP path
+doesn't resolve it, since it would catch the real inserter's `$ra` directly
+from a live run instead of more static guessing.
 Separately: find what the *real* producer of `mgr+0x30` is and why it only
 fires once instead of recurring every tick like `0x3071c0` itself does (this
 remains open and separate from the case-1 blocker above, since the
@@ -5540,4 +5561,6 @@ observe a torn/mid-write value
 (`fadeTimer=`/`fadeFlag=`), and now also resolves `object+0x58` through the
 `0x3242C0` table and walks the live `0x32B660` resource list to report
 `idx58=`/`tableVal=`/`resList=`/`entryStatus=` (`notfound` when the awaited
-id has no matching node) — see `tools/patches/0003-zerofill-watch-probe.patch`.
+id has no matching node). A new `PS2X_RESLIST_DUMP=1` dumps every node
+currently in that same list (id/status) every 600 ticks, independent of
+the splash's own lookup — see `tools/patches/0003-zerofill-watch-probe.patch`.

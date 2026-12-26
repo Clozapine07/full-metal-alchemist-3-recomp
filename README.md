@@ -162,12 +162,15 @@ by anything in the scanned code. **Live-resolved the exact resource ID**:
 extending the dump to walk the chain (`object+0x58` → the lookup table →
 the `0x32B660` list) shows the awaited ID (`0x7df`) has **no matching entry
 in the list at all** — the missing piece is an insertion, not a signal.
-Two plausible inserters were checked and ruled out by full decompile (a
-different per-frame resource pool keyed on a different id; two thin
-wrappers that only ever touch one fixed global id). The IOP side does have
-working-looking `sceCdRead`/CD-completion and sound-RPC paths, but neither
-has yet been traced forward to confirm or rule out a connection to this
-list. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+A full dump of the list confirms it's worse than one missing id: across a
+20-second run the whole list never grows past a single node (`id=1`,
+`status=0`, neither status bit ever set) — the subsystem is essentially
+inert here, not just missing this one id. Two plausible inserters were
+checked and ruled out by full decompile (a different per-frame resource
+pool keyed on a different id; two thin wrappers that only ever touch one
+fixed global id). The IOP side does have working-looking `sceCdRead`/
+CD-completion and sound-RPC paths, but neither has yet been traced forward
+to confirm or rule out a connection to this list. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
 applies to a later stage (the memory-card prompt) this boot has not reached yet.
 See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
 (non-race) explanation of the earlier `mgr+0x30` "wipe" reading, and the new
