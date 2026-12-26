@@ -2916,7 +2916,7 @@ index eeb72bc..c6084a1 100644
      {
          if (m_path3Masked)
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..afb4220 100644
+index e60e0ba..b5a2f17 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -11,16 +11,19 @@
@@ -2939,7 +2939,7 @@ index e60e0ba..afb4220 100644
  #include <cstring>
  #include <limits>
  #include <chrono>
-@@ -94,6 +97,34 @@ namespace
+@@ -94,6 +97,43 @@ namespace
      constexpr uint32_t kGuestHeapDefaultBase = 0x00100000u;
      constexpr uint32_t kGuestHeapDefaultAlignment = 16u;
      constexpr uint32_t kGuestHeapSafetyPad = 0x1000u;
@@ -2971,10 +2971,19 @@ index e60e0ba..afb4220 100644
 +        return true;
 +    }();
 +    const bool g_introTrace = std::getenv("PS2X_INTRO_TRACE") != nullptr;
++    // Faithful channel-pending model (env-gated for now). The guest derives the status word as
++    // +0x48 = ~u16(ch+2) & 0xFFFF (0x155534..0x155548), latches it into +0x4C (0x156F0C), and only
++    // then lets 0x156D20 re-assert 0x2000 when +0x4C & 0x20 is set. The template copy at 0x11E550
++    // leaves ch+2 = 0xFFFF, so every derived bit is zero and that chain never bootstraps. Real
++    // hardware clears the completed/pending bits in ch+2 on transfer completion; clearing 0x2000
++    // and 0x20 here reproduces exactly the 0x2080 status the direct assert below forces, but lets
++    // the guest's own producer run instead of bypassing it.
++    const bool g_chanForcePending = std::getenv("PS2X_FORCE_CHAN_PENDING") != nullptr;
++    constexpr uint16_t kChanPendingDoneMask = 0x2080u;
      constexpr uint32_t kGuestHeapHardLimit = 0x01F00000u;
  
      constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
-@@ -676,6 +707,14 @@ bool PS2Runtime::canBindIopRpc(uint32_t sid) const noexcept
+@@ -676,6 +716,14 @@ bool PS2Runtime::canBindIopRpc(uint32_t sid) const noexcept
      return m_iopSubsystem->canBindRpc(sid);
  }
  
@@ -2989,7 +2998,7 @@ index e60e0ba..afb4220 100644
  ps2x::iop::RpcResult PS2Runtime::handleIopRpc(uint8_t *rdram, R5900Context *ctx, ps2x::iop::RpcRequest request)
  {
      auto scope = m_iopHost->enterCall(ctx, rdram);
-@@ -903,6 +942,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -903,6 +951,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
  
      m_cpuContext.pc = header.entry;
      m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
@@ -2997,7 +3006,7 @@ index e60e0ba..afb4220 100644
  
      uint32_t maxLoadedRdramEnd = kGuestHeapDefaultBase;
      uint32_t moduleBase = std::numeric_limits<uint32_t>::max();
-@@ -1058,6 +1098,14 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1058,6 +1107,14 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
          const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
          m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
          m_asyncCallbackStackTop = PS2_RAM_SIZE;
@@ -3012,7 +3021,7 @@ index e60e0ba..afb4220 100644
      }
  
      LoadedModule module;
-@@ -1222,6 +1270,34 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
+@@ -1222,6 +1279,34 @@ PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
  {
      pushDispatchPc(address);
  
@@ -3047,7 +3056,7 @@ index e60e0ba..afb4220 100644
      uint32_t slot = 0u;
      if (generatedFunctionTableSlot(address, slot))
      {
-@@ -1442,12 +1518,345 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1442,12 +1527,345 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
@@ -3395,7 +3404,7 @@ index e60e0ba..afb4220 100644
      }
  
      if (!isCall)
-@@ -1485,8 +1894,159 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,8 +1903,182 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -3508,10 +3517,33 @@ index e60e0ba..afb4220 100644
 +        }
 +    }
 +
++    // LOCAL DIAGNOSTIC (env-gated): model the hardware's pending-word update instead of forcing the
++    // derived status word. Clearing 0x2000 and 0x80 in ch+2 makes the guest's own chain produce
++    // +0x48 = 0x2080 (0x15553C nor), which is exactly the mask the direct assert below forces.
++    if (g_chanForcePending)
++    {
++        uint16_t *pendingWord = reinterpret_cast<uint16_t *>(rdram + 0x36C642u);
++        const uint16_t pending = *pendingWord;
++        const uint16_t cleared = static_cast<uint16_t>(pending & ~kChanPendingDoneMask);
++        if (cleared != pending)
++        {
++            *pendingWord = cleared;
++            static uint32_t s_pendingClears = 0u;
++            if (s_pendingClears < 8u)
++            {
++                ++s_pendingClears;
++                std::cerr << "[chan:pending] target=0x" << std::hex << targetPc
++                          << " src=0x" << sourcePc
++                          << " 0x" << pending << " -> 0x" << cleared
++                          << std::dec << std::endl;
++            }
++        }
++    }
++
 +    // LOCAL DIAGNOSTIC (env-gated): keep bit 0x2000 asserted in the channel status word so the
 +    // poll at 0x1644c0 can observe it. +0x50 is an edge pulse (+0x48 & ~+0x4C), so a poller that
 +    // runs outside the updater pass never sees it. This is a probe, not a fix.
-+    if (g_chanForceStatus)
++    if (g_chanForceStatus && !g_chanForcePending)
 +    {
 +        uint32_t *statusWord = reinterpret_cast<uint32_t *>(rdram + 0x36C690u);
 +        const uint32_t status = *statusWord;
@@ -3555,7 +3587,7 @@ index e60e0ba..afb4220 100644
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2093,12 +2653,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+@@ -2093,12 +2685,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
  
      uint32_t base = top - allocSize;
      base &= ~(normalizedAlignment - 1u);
@@ -3588,7 +3620,7 @@ index e60e0ba..afb4220 100644
      return top - 0x10u;
  }
  
-@@ -2317,7 +2897,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,7 +2929,17 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -3607,7 +3639,7 @@ index e60e0ba..afb4220 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2457,6 +3047,7 @@ void PS2Runtime::run()
+@@ -2457,6 +3079,7 @@ void PS2Runtime::run()
      m_cpuContext.r[5] = _mm_setzero_si128();
      m_cpuContext.r[29] = _mm_set_epi64x(0, static_cast<int64_t>(PS2_RAM_SIZE - 0x10u));
      m_debugPc.store(m_cpuContext.pc, std::memory_order_relaxed);
@@ -3615,7 +3647,7 @@ index e60e0ba..afb4220 100644
      m_debugRa.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[31], 0)), std::memory_order_relaxed);
      m_debugSp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[29], 0)), std::memory_order_relaxed);
      m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(m_cpuContext.r[28], 0)), std::memory_order_relaxed);
-@@ -2509,12 +3100,216 @@ void PS2Runtime::run()
+@@ -2509,12 +3132,216 @@ void PS2Runtime::run()
      {
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
@@ -3832,7 +3864,7 @@ index e60e0ba..afb4220 100644
                  const GSRegisters &gs = m_memory.gs();
                  const uint32_t dbgPc = m_debugPc.load(std::memory_order_relaxed);
                  const uint32_t dbgRa = m_debugRa.load(std::memory_order_relaxed);
-@@ -2533,12 +3328,203 @@ void PS2Runtime::run()
+@@ -2533,12 +3360,203 @@ void PS2Runtime::run()
                                                 << " activeThreads=" << eeSnapshot.threads.size()
                                                 << " dma=" << curDma
                                                 << " gif=" << curGif
