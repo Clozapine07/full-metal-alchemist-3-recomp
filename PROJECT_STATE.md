@@ -4893,6 +4893,19 @@ black_frames=0`. The pending-word model is therefore on by default
 whole channel model including this one), with the direct `+0x50` assert kept only as
 the fallback path when the pending model is off.
 
+**Q. The default path reaches Gate 1 with the direct assert silent.** With only
+`PS2X_SIF_IOP_STANDIN=1 PS2X_SIF_FORCE_FLAG=1` plus diagnostics — no
+`PS2X_FORCE_CHAN_STATUS`, no `PS2X_FORCE_CHAN_PENDING`, no `PS2X_FORCE_SEMA69` — the
+run reports
+
+`[perf] vsync=4789 guest_vps=51.1 host_fps=58.5 black_frames=0 last_black(tick=138 dispfbp=0xe0 srcfbp=0xe0)`
+
+with `creates=9`, `exits=0`, `[chan:assert]` count **0**, and the dump showing
+`w48=0x2080 w4C=0x2080 w50=0x2080` with `pulses=75158` at tick 600 rising to
+`389308` at tick 1800. The guest's own producer chain drives the poll, the direct
+`+0x50` assert never runs, and throughput is the best measured so far (51.1 vps).
+The remaining env dependency is the SIF IOP stand-in pair, not the channel model.
+
 ## 12. Working rules for this project
 
 - Do not bulk-list, grep or diff `recomp_out/`, `build/`, or `ghidra_proj/`.
