@@ -6346,3 +6346,36 @@ real IOP module needs to do). That is the concrete next step for whoever
 picks this up -- a fresh subsystem (disc/resource streaming), separate from
 and downstream of the entire pad/IOP/SIO2 input pipeline, which this session
 confirmed is fully correct end to end (BM/BN).
+
+**BQ (2026-12-27): MAJOR MILESTONE -- pushed past the loading screen into
+genuinely new, previously-unreached territory, with a working skip path.**
+Added a live diagnostic walking the same task list `FUN_00161090(0x110)`
+itself walks and found the type-`0x110` task node IS `0x49903c` (BN's new
+scene manager) with descriptor `0x499020` (the same object a prior session
+characterized as the splash's normal idle shape) -- confirming the task
+genuinely exists and is real, not silently failed to create.
+
+Decompiled its update handler (`FUN_001631f0`, the loading-screen loop): it
+has **two completion paths** -- (1) the real resource load finishing
+(`FUN_001592d0` returning `-1`, which walks the `0x32B660` resource-ready
+list for a matching, in-progress entry), or (2) **the player pressing a skip
+button**, checked via `(*(param_1+0x40) & FUN_00154e10(0)) != 0` -- the exact
+same edge-triggered pad-input word proven working in BM/BN. `*(param_1+0x40)`
+is set to the literal value `8` by `FUN_00163570` -- `kPadBtnStart` in this
+codebase's own convention (`Pad.cpp`). Our forced input was Circle only, so
+the skip path never fired and the real load path's target resource was never
+found in the `0x32B660` list either (consistent with the resource-list trace
+showing only 2 allocations the whole run, ids `0x1`/`0x2`, never a third).
+
+**Adding Start to the forced mask (`PS2X_PAD_FORCE=0x2008`) immediately
+unblocked it.** A live run with `PS2X_PAD_FORCE=0x2008 PS2X_PAD_FORCE_PULSE=5`
+shows the manager's poll fn advancing through **three new states never
+reached before in this project** -- `0x22e790` -> `0x22e290` -> `0x22e000`
+(stable, holding from tick 4200 through at least tick 8400, `m30=0x4`, no
+crash, no exception) -- with the type-`0x110` task node no longer present in
+the list (consumed/cleared). This is well past gate 4's menu and into
+whatever `0x22e000` represents; not yet decompiled/identified, but it is a
+genuinely new, stable program state with real forward progress. Next: decompile
+`0x22e000` (and its immediate predecessors `0x22e290`/`0x22e790`) to identify
+what this state actually is -- 3D gameplay, a transition/fade screen, or
+another intermediate loading step -- and continue pushing forward from there.
