@@ -6783,3 +6783,18 @@ verified gains stand: the CDVD RPC fix (BS), and three independently
 visually-confirmed distinct real UI states (loading screen CE, save-slot
 menu CF, and brand-new character/title splash content CG) -- the first
 direct visual proof this project has had of content beyond the title menu.
+
+**CM (2026-12-27): confirmed the splash/confirmation-dialog cycle is a
+stable plateau under continuous pulsing, even over 1800s (26000+ ticks).**
+Re-ran the continuous-pulse strategy (0x4008, 0.1s period) for 1800
+real seconds (vs. CH's 400s) with `PS2X_FIRSTSEEN=1`: still exactly **884
+distinct addresses** -- identical to CH's count, confirming no further
+addresses are reached by simply running longer with the same input
+pattern. No crash across the full 1800s / 26000+ ticks. This closes out
+this session's exploration of the post-menu cycle: the save-slot/splash
+loop (BV-CL) is a genuine, stable, crash-free plateau that needs a
+different input strategy (precisely-timed single presses rather than
+continuous pulsing or a single pulse-end/resume window) to clear --
+left for a future session, now that the tooling to investigate it
+(multi-frame `PS2X_FRAME_DUMP` sequences, `PS2X_PAD_FORCE_PULSE_END`,
+`PS2X_PAD_FORCE_PULSE_RESUME`) exists and is committed.
