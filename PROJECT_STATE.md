@@ -6554,3 +6554,24 @@ missed edge at one gate doesn't stall the whole run), or add a small, safe
 jitter/multi-button strategy so more gates land their edge per attempt, then
 continue tracing the `0x306xxx` scene-setup cluster toward actual 3D
 gameplay entry.
+
+**CC (2026-12-27): CB's gameplay/HUD-init depth is confirmed reproducible,
+not a one-off.** Re-ran with `PS2X_PAD_FORCE_PULSE=0.1` (a different period
+from CB's `0.3`) for 400 seconds with `PS2X_FIRSTSEEN=1`: reached the exact
+same **867 distinct newly-executed addresses**, including `0x164130`
+("New Game"), `0x1639a0`/`0x1639b0`, `0x306ff0` and `0x294e90` (the
+scene/HUD-setup cluster) -- the identical count as the `0.3` run, not a
+coincidence given two different periods landing on the same figure. No
+crash in either run. Both runs' chronologically-last new address is the
+same (`0x271d30`, inside the BV-BZ memory-card confirmation loop), meaning
+both runs break through to the scene-setup cluster once and then settle
+into a repeating cycle back through the confirmation dialog rather than
+continuing further -- a real, reproducible ceiling at this exact point with
+the current input strategy, not a flaky one-off. The earlier caveat in CB
+(based on a `CALL_WATCH`-instrumented run that stalled earlier) reflected
+that specific run's own extra per-call overhead shifting its tick-to-poll
+timing, not a general unreliability of reaching this depth. Next session:
+instrument why the cycle repeats instead of continuing past the scene/HUD
+cluster -- likely either a second save-slot needing its own confirm pass,
+or the scene-setup code itself hitting an incomplete-resource condition
+that bounces back to the title flow.
