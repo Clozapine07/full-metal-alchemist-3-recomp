@@ -6758,3 +6758,28 @@ finer-grained input-timing problem than a single env-var threshold can
 solve with the data gathered so far, and is left for a future session.
 Reverting to the continuous-pulse strategy for any further exploration
 this session.
+
+**CL (2026-12-27): correction -- 0x22e670/0x22e6b0/0x22a6a0/0x22a660 are
+more sub-states of the already-known memory-card confirmation dialog, not
+a new post-splash area.** The pulse-end/resume experiment (CK's follow-up)
+showed `mgr`'s own `m8` reaching `0x22e670`/`0x22e6b0` for the first time
+in a `GATE3_DUMP` trace, which initially looked like forward progress past
+the splash. Decompiling them: `FUN_0022e6b0` checks `FUN_00154e10(0) & 8`
+(Start, freshly pressed) guarded by a countdown/blink toggle
+(`cGpffff8150`), and on success spawns a task via `FUN_0022a6a0` ->
+`FUN_0022a660` (`FUN_00161250(0x40000, 1000)`, a resource-id-4 load --
+consistent with a dialog icon/asset, not a new scene). Correlating with
+the chronological `m8` sequence in this same run
+(`...22e000, 22e670, 22e290, 22e670, 22e790, 22e000, 22e670, 22e290,
+22e670, 22e790, 22e1d0, 22e000, 22e670...`) shows these are simply
+**additional nodes of the same `0x22e*` confirmation-dialog cycle**
+(BV-CA) that earlier `GATE3_DUMP` gating (only `0x22e000`/`0x22e290`/
+`0x22e790`) never logged by name -- not new territory. The pulse-end/
+pulse-resume tooling (CJ/CK) and multi-frame `PS2X_FRAME_DUMP` sequence
+mode remain useful, verified additions regardless; the open question from
+CC/CJ (how to clear the confirmation dialog and the splash without
+bouncing back) is still open for a future session. This session's solid,
+verified gains stand: the CDVD RPC fix (BS), and three independently
+visually-confirmed distinct real UI states (loading screen CE, save-slot
+menu CF, and brand-new character/title splash content CG) -- the first
+direct visual proof this project has had of content beyond the title menu.
