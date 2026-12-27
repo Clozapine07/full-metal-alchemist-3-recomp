@@ -5744,3 +5744,139 @@ into the list's allocator/deallocators (`FUN_0015a9d0`/`FUN_001594f0`/
 `FUN_00159e60`) with the id and `$ra` involved. `PS2X_FORCE_CASE1=1`
 force-bypasses the splash's own case-1 wait once (diagnostic only, not a
 fix) — see `tools/patches/0003-zerofill-watch-probe.patch`.
+
+**AW (2026-12-27): corrected the resource-wait diagnosis — the earlier
+"entryStatus=notfound" read was comparing against the wrong value; the
+resource IS found, and a single-active-resource-slot design is the real
+blocker.** Re-verified the full `0x488f00` manager chain live via Ghidra
+(backend had gone down mid-session; restarted the GUI, reopened the
+`FMA3` program, confirmed `get_program_info` responds again): the poll-fn
+chain is `FUN_00307200` (one-shot init: `FUN_00161250(0x40000,1000)`
+carves the manager's two sub-heaps into `mgr+0x18`/`mgr+0x1c`, confirmed
+live nonzero/healthy — `m18=0x498fe0 m1c=0x488f60 m28=0x0`, ruling out a
+silent sub-heap allocation failure) → `FUN_00307240` (waits on
+`FUN_00163740(0x10)==0`, already satisfied by the time we observe the
+stall) → `FUN_00307130` (runs once: creates a child task node via
+`FUN_00161d00(0x306ff0, 0x38, 0x200, 0, 0)`, confirmed live at
+`base=0x499020` — the same node address a much-earlier, independent
+session already knew as "the long-known stuck node") → `FUN_003071c0`
+(terminal: `if (*(mgr+0x30) != 0) FUN_00161220(...)`, confirmed matching
+the decompiler's own view this time, not just raw disassembly).
+
+The child task (`base=0x499020`, `handler24=0x306d30`, confirmed as the
+same fade-in/display/fade-out dispatcher thunk already known from the
+AP–AT resource-wait investigation) never advances past its own "pending"
+flag (`base+0x19` stays `0x0` across a 100 s / 3000-tick run) — a third,
+independent confirmation of the same stall already found via
+`object+0x50==1`/`idx58=0x1b`/`tableVal=0x7e0`.
+
+Traced the *real* gating function instead of re-trusting the earlier
+emulated list-walk: case-1's readiness check is `FUN_0015e8d0`, which
+**ignores its `tableVal` argument entirely** and instead compares each
+`0x32B660`-list entry's `+0xc` id against a *different* global,
+`uGpffff861c` (`0x32B68C`) — the "currently requested resource id",
+written in exactly one place in the whole image, `FUN_0015e920` (called
+from case 0's handler at `0x306da4` as `FUN_0015e920(tableVal, 0)`).
+`FUN_0015e920` itself gates on `tableVal < *psGpffff8638` (`0x32B6A8`,
+a bound) before actually issuing the load via `FUN_00159d70` — the
+original hypothesis this session was "that bound check fails, silently
+skipping the request." **Live memory disproves that**: a new
+`PS2X_RESREQ_DUMP=1` probe shows `bound=8448`, `tableVal`-derived
+`idxCur=0x7e0` (so the bound check passes, confirming `FUN_0015e920`'s
+body did run), and the resulting request id `reqId=0x1` — found as a real
+entry in the `0x32B660` list (`listSeen=1`, `matchStatus=0x0`), **not**
+"notfound" as the earlier (differently-targeted) diagnostic reported.
+Its status word is `0` (ready bit, value `2`, unset) and stays `0` across
+a 20 s span.
+
+Traced what actually sets that ready bit: `FUN_00159d70` installs each new
+list entry's own poll fn as `LAB_0015a470`. Disassembled it directly
+(not yet a named Ghidra function): it only becomes useful once the entry
+becomes the **single active resource** — a one-at-a-time loader gated by
+a lone global pointer, `iGpffff8600` (`0x32B670`). An entry's poll fn
+installs itself as active only `if (*0x32B670 == 0)`; otherwise it just
+returns and waits. Only once active does its poll fn become
+`FUN_0015a550`/`FUN_0015a5f0` (same `iGpffff8600`-relative fields),
+which pump a stream buffer via `FUN_001322d0(active+0x50, &count)` and
+unconditionally OR `active+0x10` with `2` ("ready") the first time it's
+called post-activation.
+
+**Working hypothesis (not yet confirmed):** our resource (id `0x1`,
+status `0x0` the whole run) never gets a turn at the single active-loader
+slot because something else is permanently occupying `0x32B670` and never
+releases it — this would be a genuine, well-defined single point of
+failure explaining the entire gate-3 stall (and very plausibly also the
+`g634`/stream-scene framing from the §9.56-9.58 notes two days earlier,
+which this session had not yet reconciled with). A new
+`PS2X_ACTIVESLOT_DUMP=1` probe (dumps `0x32B670` and, if nonzero, that
+entry's own id/status/poll-fn/byte-counter) is built and queued to run;
+result not yet captured as of this entry — continue from there next.
+
+New diagnostics this round (env-gated, `ps2_runtime.cpp`): `PS2X_CHILDTASK_DUMP=1`
+(dumps the `FUN_00307130`-created child task node's header fields —
+`self28`/`handler24`/`prio2c`/`pending19`/`flag1a` — plus a raw 0x60-byte
+hex window, computed from the list's "head points at the node's own
+`+0x1c` next-slot" idiom, i.e. `base = head - 0x1c`), `PS2X_RESREQ_DUMP=1`
+(dumps `psGpffff8638`'s bound, `uGpffff861c`'s live request id,
+`iGpffff8618`'s index, and re-walks `0x32B660` matching the *real*
+request id rather than `tableVal`), `PS2X_ACTIVESLOT_DUMP=1` (dumps
+`0x32B670` and the entry occupying it, if any), and extended
+`PS2X_GATE3_DUMP`'s existing dump line with `m18=`/`m1c=`/`m28=`
+(the manager's two sub-heap pointers and the per-type blocked-bitmask).
+
+**AX (2026-12-27): identified the awaited resource as an audio voice stuck in
+a self-looping "steady state" poll that structurally never sets the ready
+bit; the real ready-bit setters belong to a different, unreached branch of
+the same subsystem.** Continuing from AW: `PS2X_ACTIVESLOT_DUMP=1` confirms
+our own resource (id `0x1`) *does* win the single active-loader slot
+(`0x32B670`) — ruling out "something else hogs it" — yet after 30+ seconds
+active its status stays `0x0`. Traced its actual poll-fn chain (not
+assumed): `FUN_0015a420` (opens an SPU2 voice via `FUN_00160ec0(0x40000)`)
+→ `FUN_0015a3b0` (attaches the stream buffer at `entry+0x50` and opens the
+backing file via `entry+0x88`/`entry+0x188`/`entry+0x18c`) → `FUN_0015a0a0`
+→ ... → **`FUN_0015a040`, confirmed as the live, steady-state poll fn**,
+which just calls `FUN_0015a670` every tick forever. `FUN_0015a670`
+decompiles as a **volume-ramp/fade function** (fields `+0x18`/`+0x1c`/
+`+0x20`/`+0x24` = current/target/steps-remaining/scale; computes SPU2
+volume values and calls `FUN_001528b0`) — not a data loader. Live dump
+(`cur18=128 target1c=0 steps20=0 scale24=103`, stable across two 10-second-
+apart samples) shows **the ramp has already finished** (`steps20=0`) and
+is holding a steady volume — a legitimate, working steady state, not a
+stuck fade. `FUN_0015a670` never touches the status word at all, so this
+confirms the entry is simply parked in a correctly-functioning "playing"
+state that was never designed to report "ready."
+
+The only two places in the whole image that ever set the ready bit
+(`entry+0x10 |= 2`, re-confirmed via a broadened backward-scan — still
+exactly 2 hits) are `FUN_0015a550`/`FUN_0015a5f0`, reached only through a
+**different** branch of this same audio-voice subsystem: `FUN_00159730`
+(checks for *two* available stream buffers at `entry+0x50`/`entry+0x6c` —
+a stereo/dual-buffer path — and only then installs `FUN_001596b0`, which
+eventually reaches the ready-bit setters). Our entry's own chain
+(`0x15a420`→`0x15a3b0`→`0x15a0a0`→`0x15a040`) never calls into
+`FUN_00159730` at all — these look like two independent terminal states
+for the same resource type (e.g. a simple background-music voice vs. a
+stereo-streamed one), and the splash's case-1 wait is checking a ready
+condition that only one of those two paths can ever satisfy.
+
+**This does not yet prove a root cause** — it narrows "why does
+`uGpffff861c`'s resource never become ready" down to "this specific
+resource is a mono/single-buffer audio voice whose own code path has no
+ready-bit setter at all," which is either (a) correct game behavior and
+the splash is checking the wrong resource/condition due to an upstream
+index bug (`idx58=0x1b`→`tableVal=0x7e0`→`reqId=0x1` — unverified whether
+`0x7e0`/`0x1b` is the value the original game intended here), or (b) the
+mono path is supposed to reach `FUN_00159730`'s stereo check too (i.e. the
+"only one buffer available" branch, `entry+0x6c` never getting a second
+buffer queued, is itself the bug — plausible, since this smells like a
+second audio-channel's data never arriving, which would tie back to the
+IOP-side audio/stream findings already on record from two days earlier).
+Next: find who queues data into `entry+0x6c` (the second stream buffer)
+and whether anything should be doing so but isn't, and/or re-derive
+`idx58`/`tableVal`'s intended resource id independently (check the table
+at `0x3242C0` around index `0x1a`-`0x1c` for a pattern, and find where
+`object+0x58` is actually set, to rule in/out a simple off-by-one).
+
+New diagnostic: `PS2X_ACTIVESLOT_DUMP=1` now also dumps the active entry's
+own volume-ramp fields (`cur18`/`target1c`/`steps20`/`scale24`) alongside
+`activeId`/`activeStatus`/`activePoll8`/`active400`.

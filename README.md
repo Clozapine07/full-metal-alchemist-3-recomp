@@ -210,6 +210,27 @@ See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
 diagnostics (`PS2X_ZEROFILL_WATCH`, `PS2X_MGRLIST_DUMP`, extended
 `PS2X_GATE3_DUMP` fields including the live resource-list resolution).
 
+**§9.59 AW/AX update:** the earlier "the awaited resource id has no
+matching list entry" reading was comparing against the wrong value — the
+real readiness check (`FUN_0015e8d0`) ignores the jump-table lookup
+(`tableVal`) entirely and compares against a separate global
+(`uGpffff861c`, the live "currently requested resource id"). Corrected
+live reads (`PS2X_RESREQ_DUMP=1`) show the resource **is** found in the
+list (id `0x1`, status `0x0`) and **does** win the sole active-loader slot
+(`PS2X_ACTIVESLOT_DUMP=1`, ruling out a competing resource). Traced its
+actual poll-fn chain for the first time: it's an **SPU2 audio voice**
+(`FUN_0015a420` opens the voice, attaches a stream buffer, opens its
+backing file), which settles into a steady-state volume-ramp loop
+(`FUN_0015a040`/`FUN_0015a670`) that has already **finished fading in**
+(`steps20=0`, stable) but structurally never sets the ready bit — the
+only two places in the whole image that do (`FUN_0015a550`/`FUN_0015a5f0`)
+belong to a different, stereo/dual-stream-buffer branch
+(`FUN_00159730`) that this entry's own chain never reaches. Not yet
+settled whether that's an upstream index bug (the splash is waiting on
+the wrong/misidentified resource) or a genuinely missing second audio
+buffer. See `PROJECT_STATE.md` §9.59 AW/AX for the full chain and next
+steps.
+
 **§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
 channel `+4`. The volume byte is produced only by the memcpy at `0x11e550`

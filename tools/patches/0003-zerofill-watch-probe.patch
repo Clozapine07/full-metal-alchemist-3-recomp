@@ -93,3 +93,28 @@ range doesn't flood stderr.
   setting mgr+0x30. Confirms node-completion (by any means) does not set
   mgr+0x30; not useful as a stepping stone for further work. See
   PROJECT_STATE.md §9.59 AV.
+- `PS2X_CHILDTASK_DUMP=1`: every 600 ticks, computes the manager's own
+  child-task node base (via the "head points at the node's own +0x1c
+  next-slot" idiom: base = head - 0x1c) and dumps its header fields
+  (self28/handler24/prio2c/pending19/flag1a) plus a raw 0x60-byte hex
+  window. Confirms base=0x499020 (the long-known node) and that its
+  "pending/started" flag (base+0x19) never leaves 0 across a 100s run.
+  See PROJECT_STATE.md §9.59 AW.
+- `PS2X_RESREQ_DUMP=1`: every 600 ticks, dumps psGpffff8638's bound,
+  uGpffff861c's live requested-resource id, iGpffff8618's index, and
+  re-walks the 0x32B660 list matching the *real* request id (not the
+  jump-table tableVal an earlier diagnostic wrongly compared against).
+  Corrects the earlier "entryStatus=notfound" reading: the resource (id
+  0x1) is found, with status 0x0. See PROJECT_STATE.md §9.59 AW.
+- `PS2X_ACTIVESLOT_DUMP=1`: every 600 ticks, dumps the single
+  active-resource-loader global (0x32B670) and, if nonzero, the occupying
+  entry's id/status/poll-fn/byte-counter plus its volume-ramp fields
+  (cur18/target1c/steps20/scale24). Confirms our own resource wins the
+  slot (ruling out a competing resource) and that its volume fade has
+  already completed (steps20=0) while status stays 0x0 -- the ready-bit
+  setters belong to a different, unreached branch of the same subsystem.
+  See PROJECT_STATE.md §9.59 AW/AX.
+- `PS2X_GATE3_DUMP`'s existing dump line now also prints the manager's
+  two sub-heap pointers and blocked-type bitmask (m18=/m1c=/m28=),
+  confirming they are healthy (nonzero, 0x0) and ruling out a silent
+  sub-heap allocation failure as the cause.
