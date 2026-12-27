@@ -6145,3 +6145,41 @@ hangs, or has simply never been reached yet in this build's boot order.
 This -- not the memory-card path in BB -- is the real blocker standing
 between gate 3 and any further progress (menu navigation, gameplay
 input), and is a comparable-sized investigation to gate 3's own.
+
+**BF (2026-12-27): traced the menu-input blocker one level deeper -- the
+pad port IS open, but the pad's own mode-negotiation state machine is
+stuck at "exec cmd" and never reaches "stable".** Live dump (gated on
+the title menu being active) shows `portOpenFlag=0x3` (bit 0 set -- the
+game's own per-port "is open" flag, confirmed set) and
+`rpcClientOpen=0x1` (the RPC client layer also considers the port
+already open). So `FUN_00154f90`'s early-return guard is NOT the
+blocker, contradicting the hypothesis in BE.
+
+Decompiled `FUN_00118f88` (the mode-state query `FUN_00154f90` calls
+every frame): it reads a per-slot mode-state byte from the RPC-client
+struct (base via `FUN_00118e58`, offset `+0x70`) -- initialised to `5`
+(`kPadStateExecCmd`, matching `Pad.cpp`'s own constant) by
+`FUN_00118bb8`'s open sequence -- and only remaps it to `5` again if it
+is already `6` (`kPadStateStable`) with a secondary byte `== 2`;
+otherwise it returns the raw state byte unchanged. Since the state byte
+starts at `5` and `FUN_00154f90`'s own negotiation branch only proceeds
+when this query returns `6` or `2`, **nothing advances past the very
+first call unless something else transitions that `+0x70` byte from `5`
+to `6` -- and that transition has not been found yet.** This is the same
+shape of bug as gate 3's audio fix: a per-request "command completed"
+state transition that real hardware drives via an IOP-side completion
+event, which our `PS2X_SIF_IOP_STANDIN` likely never sends for the pad
+subsystem either. `param_1+0x44` (the flag that gates whether the
+processed button cache at `+0x50`/`0x36C690` is computed at all, versus
+explicitly zeroed every single call) only ever becomes `1` once this
+negotiation succeeds -- confirming `0x36C690` isn't merely "never
+written", it is **actively zeroed every frame** by the early branch of
+`FUN_00154f90` for as long as the mode-state byte sits at `5`.
+
+Next: find what is supposed to advance the per-slot state byte at
+`FUN_00118e58(...)+0x70` from `5` to `6` (likely a periodic
+"check command status"/`scePadGetReqState`-style poll, probably in the
+`0x119xxx` function range alongside `FUN_00119368`/`FUN_00119858` etc.
+already seen in `FUN_00154f90`), and whether it depends on an IOP-side
+completion our stand-in doesn't provide -- following the exact same
+investigative shape that found and fixed gate 3's audio-ready-bit gap.
