@@ -6740,3 +6740,21 @@ scripted sequence play out without being interrupted by continued button
 mashing. Next: run with `PS2X_PAD_FORCE_PULSE_END` set to a few seconds
 (just enough to clear the save-slot confirm) and see if the splash
 advances into new content instead of cycling back.
+
+**CK (2026-12-27): the hands-off experiment (PULSE_END=3) over-corrected --
+30 frames across ticks 2500-11200 are all solid black, worse than the
+continuous-pulse run.** Cutting input off just 3 seconds after the 20s
+warmup leaves too few edge-triggered presses to clear the title screen's
+own initial gate before input stops entirely, so the run sits on an early
+black/wait screen for the rest of its duration rather than reaching the
+save-slot menu or splash at all. This is a useful negative data point: the
+earlier "continuous pulse" strategy (BV-CJ), despite causing the
+splash/menu cycle, is still the more productive one found so far, since it
+reliably reaches real, correctly-rendered content (the loading screen,
+save-slot menu, and character splash all visually confirmed). Precisely
+tuning *when* to stop pulsing (late enough to clear every dialog up to and
+including the splash, but before whatever causes the bounce-back) is a
+finer-grained input-timing problem than a single env-var threshold can
+solve with the data gathered so far, and is left for a future session.
+Reverting to the continuous-pulse strategy for any further exploration
+this session.
