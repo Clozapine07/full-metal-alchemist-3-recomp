@@ -104,7 +104,7 @@ address: retail and any fan-patched ELF are separate targets.
 | Scene task list and dispatcher | 100% | **gate 3 passes**: the `0x488f00` manager's gate field `mgr+0x30` is now confirmed reaching a stable nonzero value (`0x589a00`) and holding across 14+ samples; the splash's child task (`0x499020`) completes and is dequeued (`headRaw=0x0`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 60% | the one-shot SPU2 voice path (open/attach/trigger/volume-ramp) works correctly; the IOP-side "buffer ready" completion notification is not emulated, worked around with a targeted recompiler deviation (`PS2X_DISABLE_AUDIO_READY_FIX` to disable) rather than real IOP audio emulation |
-| Title screen / menu / gameplay | 25% | a real two-option title menu (`FUN_00163d80`) is reached and confirmed by decompile, funneling into a real memory-card RPC path; the pad/IOP/SIO2 input pipeline is confirmed fully correct end to end (§9.59 BM) -- it just needs a tuned edge-triggered automated input pattern (real controller input should already work) to actually navigate it and exercise the memory-card RPC path |
+| Title screen / menu / gameplay | 30% | the title menu (`FUN_00163d80`) is confirmed navigable with real edge-triggered input -- it dispatches into a new game state (§9.59 BN) -- but the default selection lands in what looks like an attract/demo loop rather than gameplay; the real memory-card RPC path (BB) and actual 3D gameplay entry aren't exercised yet |
 
 Rough overall: **about 45%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup, and the
@@ -124,9 +124,13 @@ loading, display and threading are working, and the intro FMV renders. Disc I/O,
 audio and the title/menu/gameplay stages are barely started, and replacing the two
 probes with the real producer is the next milestone.
 
-**Boot-to-title screen: 4 of 8 gates (≈50%).** Gates 1 (opening FMV starts),
-2 (FMV renders), 3 (attract/title) and 7 (10-minute stability soak) pass;
-gates 4–6 (menus/3D, audio sync, memory card) and gate 8 (packaging) are not
+**Boot-to-title screen: 4 of 8 gates pass outright (≈50%), gate 4 partially
+confirmed.** Gates 1 (opening FMV starts), 2 (FMV renders), 3 (attract/title)
+and 7 (10-minute stability soak) pass. Gate 4 (menus/3D) is now **partially**
+confirmed: the title menu demonstrably responds to edge-triggered input and
+dispatches into a new game state (§9.59 BN), but that state looks like an
+attract/demo loop rather than 3D gameplay, so gate 4 isn't called a full pass
+yet. Gates 5–6 (audio sync, memory card) and gate 8 (packaging) are not
 started. Gate 3's original roadmap criterion `0x32B634` was provably
 unreachable (its only writer `0x1576D0` has no caller), so the gate used a
 different observable instead: the sole active scene manager (`0x488f00`)
