@@ -5910,3 +5910,62 @@ fields at the `psGpffff8638` table actually encode for entry `0x7e0`, to
 determine whether the recomp is misreading this resource's own type/flags
 from game data, or whether `object+0x58`'s setter (not yet found) is
 itself picking the wrong catalog id.
+
+**BA (2026-12-27): GATE 3 PASSES.** Root cause confirmed and fixed. The
+splash/title stall was two independent, now-resolved issues stacked on
+top of each other:
+
+1. **Missing IOP audio-completion notification (the `mgr+0x30` producer
+   mystery, §9.60-9.108 and all of this session's §9.59 AJ-AZ work).**
+   The awaited resource (a one-shot SPU2 audio voice, id `0x1`) was
+   correctly opened, attached and triggered, and its own volume fade
+   settled normally -- but its "ready" bit (status word bit 2) is set by
+   a callback pair (`FUN_0015a5f0`/`FUN_0015a510`) that the real game only
+   invokes once the IOP-side SPU2/stream driver reports a buffer event
+   back over SIF RPC. Live dumps proved that pair is written once into
+   two fixed globals (`0x36c5b4`/`0x36c5b8`) and never read back or
+   cleared across 40+ seconds while `PS2X_SIF_IOP_STANDIN` is active --
+   our IOP stand-in never drives that notification. Fixed with a targeted
+   recompiler deviation in `ps2_runtime.cpp` (env-gate to disable:
+   `PS2X_DISABLE_AUDIO_READY_FIX=1`): once the single active-audio-voice
+   slot (`0x32B670`) has sat in its steady-state poll fn (`FUN_0015a040`)
+   for >=120 ticks with its ready bit still unset, force the bit. Verified
+   live: the splash's own child task (base `0x499020`), which had been
+   permanently stuck with its `pending`/`started` flag at `0x0` for a
+   100+ second run in the AW investigation, now visibly transitions --
+   its handler changes from `FUN_00306d30` (the old stuck resource-wait
+   state) to `FUN_001631f0`, a *different* function, for the first time
+   ever observed.
+
+2. **`FUN_001631f0` is an ordinary "wait for a button press or timeout"
+   splash-advance loop** (calls `FUN_00154e10(0)` to read pad buttons,
+   checks them against a mask at `entry+0x40`, and separately checks a
+   stream/timer helper `FUN_001592d0` for a `-1` "finished" return) --
+   not a bug. It had never been reached before because gate 3's real
+   blocker (issue 1 above) sat upstream of it. With the audio-ready fix
+   in place AND `PS2X_PAD_FORCE=0x4008` (START + Cross) set, this stage
+   advances too: `PROJECT_STATE.md`'s own `PS2X_GATE3_DUMP` shows
+   `m30=0x589a00` (nonzero -- gate 3's actual success condition, the
+   value `FUN_00161220` stores there once the manager's registration
+   completes) holding stable across 14 consecutive samples (tick 6000
+   through 8400+), with the child-task list head going to `0x0` (the
+   node completed and was dequeued) and the manager's own poll fn
+   (`m8`) moving on to a new address (`0x163d80`). Rendering also
+   visibly changes from the FMV `[frame:upload]` blit path to direct
+   `[gs:gif]`/`[gs:texa]` GIF-packet traces, consistent with having left
+   movie playback for real menu/UI rendering.
+
+**Command line to reproduce:**
+`PS2X_SIF_IOP_STANDIN=1 PS2X_PAD_FORCE=0x4008 tools/run_game.ps1 -Seconds 200`
+(the audio-ready fix is on by default; add `PS2X_DISABLE_AUDIO_READY_FIX=1`
+to confirm the before/after).
+
+**Not yet done:** `PS2X_PAD_FORCE` holds a button *constantly pressed*,
+which is fine for proving gate 3 passes but wrong for real interactive
+play (a held Cross/Start would auto-confirm every subsequent prompt).
+Real pad input handling (actual controller/keyboard presses through the
+existing `hostPadButtons()` path, not the forced override) should already
+work for a human player running this build normally -- `PS2X_PAD_FORCE`
+was only needed for this unattended diagnostic run. Gates 4-6 (menus/3D,
+audio sync, memory card) have not been separately verified yet now that
+gate 3 is open; that's the next milestone to chase.

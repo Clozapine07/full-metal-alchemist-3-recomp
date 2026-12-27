@@ -118,3 +118,22 @@ range doesn't flood stderr.
   two sub-heap pointers and blocked-type bitmask (m18=/m1c=/m28=),
   confirming they are healthy (nonzero, 0x0) and ruling out a silent
   sub-heap allocation failure as the cause.
+- `PS2X_DISABLE_AUDIO_READY_FIX=1`: disables a real (non-diagnostic) fix,
+  on by default. The one-shot SPU2 voice this boot creates never gets its
+  "ready" status bit set because the IOP-side completion notification
+  that real hardware relies on is never emulated by our IOP stand-in
+  (confirmed via live dumps: the two callback pointers it registers for
+  this, 0x36c5b4/0x36c5b8, are written once and never read back or
+  cleared across 40+ seconds). Once the active voice has held its
+  steady-state poll fn (FUN_0015a040) for >=120 ticks with the ready bit
+  still unset, force the bit directly. This was gate 3's real blocker;
+  see PROJECT_STATE.md §9.59 AZ/BA.
+- `PS2X_CBPAIR` dump (inside PS2X_ACTIVESLOT_DUMP=1): dumps the two fixed
+  globals (0x36c5b4/0x36c5b8) FUN_00152a70 stores the voice's "buffer
+  ready"/"EOF" callback pointers into, confirming they're set once and
+  never consumed -- the live evidence behind the fix above.
+- `PS2X_RESREQ_DUMP=1` additionally dumps the live catalog/descriptor
+  table entry (psGpffff8638, runtime-populated BSS) for the awaited
+  resource's own id, to rule in/out a misread catalog entry as the cause
+  (it came back all-zero, but those specific fields turned out unused by
+  this resource type, so this was a dead end, not the fix).

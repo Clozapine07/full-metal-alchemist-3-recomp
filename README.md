@@ -101,10 +101,10 @@ address: retail and any fan-patched ELF are separate targets.
 | VBlank interrupts and multi-thread scheduling | 95% | VBlank IRQ fires; with the SIF boot gate open, 9 `CreateThread` calls and 10 live threads match the healthy capture |
 | Display / GS initialisation | 100% | `GsPutIMR`, `GsSetCrt`, GIF DMA packets active (`[gs:gif]`, `[gs:copy-reg]`), frame uploads ticking; the opening FMV renders with `black_frames=0` and `host_fps≈57` — **confirmed visually**: the runtime's own window shows the textured "SQUARE ENIX" publisher logo, not just counters |
 | Stability | 100% | 10-minute soak: 0 thread exits, no hang, `vsync=28208`, 5653 frame uploads |
-| Scene task list and dispatcher | 60% | the `0x499020`/state-1/null-handler node is confirmed **normal, not stuck** — a PCSX2 hardware savestate at the real title screen shows the identical shape; the real stall is a *different* manager (`0x488f00`) whose gating field `mgr+0x30` is set once then wiped by a block-zero of the whole struct, and never set again across an 8400-tick run |
+| Scene task list and dispatcher | 100% | **gate 3 passes**: the `0x488f00` manager's gate field `mgr+0x30` is now confirmed reaching a stable nonzero value (`0x589a00`) and holding across 14+ samples; the splash's child task (`0x499020`) completes and is dequeued (`headRaw=0x0`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
-| Audio / SPU2 and IOP sound modules | 0% | not started |
-| Title screen / menu / gameplay | 0% | not reached; the scene task list at `0x32B6D0` is populated but never consumed, and the movie cluster `0x271B00..0x272700` that would set `0x32B634` has no external entry point |
+| Audio / SPU2 and IOP sound modules | 60% | the one-shot SPU2 voice path (open/attach/trigger/volume-ramp) works correctly; the IOP-side "buffer ready" completion notification is not emulated, worked around with a targeted recompiler deviation (`PS2X_DISABLE_AUDIO_READY_FIX` to disable) rather than real IOP audio emulation |
+| Title screen / menu / gameplay | 15% | **reached for the first time**: with gate 3 open, rendering switches from the FMV `[frame:upload]` blit path to direct `[gs:gif]`/`[gs:texa]` GIF-packet traces, consistent with real menu/UI content; not yet visually confirmed or exercised beyond the splash-advance stage |
 
 Rough overall: **about 44%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup, and the
@@ -124,15 +124,15 @@ loading, display and threading are working, and the intro FMV renders. Disc I/O,
 audio and the title/menu/gameplay stages are barely started, and replacing the two
 probes with the real producer is the next milestone.
 
-**Boot-to-title screen: 3 of 8 gates (≈38%).** Gates 1 (opening FMV starts),
-2 (FMV renders) and 7 (10-minute stability soak) pass; gate 3 (attract/title) is
-blocked, and gates 4–6 (menus/3D, audio sync, memory card) and gate 8 (packaging)
-are not started. Gate 3's roadmap criterion `0x32B634` is provably unreachable —
-its only writer `0x1576D0` has no caller — so the gate needs a different
-observable: the sole active scene manager (`0x488f00`) reaching a nonzero
-`mgr+0x30` gate field (see §9.59; the earlier `0x499020`-state-2 observable
-is now known to be the game's normal, harmless idle shape, confirmed on real
-hardware, and is no longer used as the gate 3 criterion).
+**Boot-to-title screen: 4 of 8 gates (≈50%).** Gates 1 (opening FMV starts),
+2 (FMV renders), 3 (attract/title) and 7 (10-minute stability soak) pass;
+gates 4–6 (menus/3D, audio sync, memory card) and gate 8 (packaging) are not
+started. Gate 3's original roadmap criterion `0x32B634` was provably
+unreachable (its only writer `0x1576D0` has no caller), so the gate used a
+different observable instead: the sole active scene manager (`0x488f00`)
+reaching a nonzero `mgr+0x30` gate field. **That observable is now
+satisfied** (`mgr+0x30=0x589a00`, stable) — see §9.59 BA below for the full
+root cause and fix.
 
 **§9.59 finding (latest):** a PCSX2 hardware savestate at the real title screen
 proves the recomp's long-suspected "stuck" scene node (`0x499020`, state 1, null
@@ -230,6 +230,34 @@ settled whether that's an upstream index bug (the splash is waiting on
 the wrong/misidentified resource) or a genuinely missing second audio
 buffer. See `PROJECT_STATE.md` §9.59 AW/AX for the full chain and next
 steps.
+
+**§9.59 BA — GATE 3 PASSES.** Resolved the callback gap above: on real
+hardware, the ready bit is set once the IOP-side SPU2/stream driver
+reports a buffer event back over SIF; our IOP stand-in never drives that
+notification, so the callback pair is written once and never invoked
+(confirmed live: unread/uncleared across 40+ seconds). Fixed with a
+targeted recompiler deviation in `ps2_runtime.cpp` — once the active
+audio voice has sat in its steady-state poll fn for ~120 ticks with the
+ready bit still unset, force it (disable with
+`PS2X_DISABLE_AUDIO_READY_FIX=1`). This was gate 3's real blocker: the
+splash's child task, whose `pending`/`started` flag had been stuck at
+`0x0` for 100+ seconds in every prior run, now visibly transitions to a
+new handler for the first time. That new handler turned out to be an
+ordinary "wait for a button press or timeout" splash-advance loop, not a
+bug — reached only because the real blocker sat upstream of it. With
+`PS2X_PAD_FORCE=0x4008` (START+Cross) also set, that stage advances too,
+and `mgr+0x30` reaches a stable nonzero value (`0x589a00`), holding
+across 14+ consecutive samples, while rendering switches from FMV
+`[frame:upload]` blits to direct `[gs:gif]`/`[gs:texa]` traces consistent
+with real menu/UI content. Reproduce with:
+`PS2X_SIF_IOP_STANDIN=1 PS2X_PAD_FORCE=0x4008 tools/run_game.ps1 -Seconds 200`.
+`PS2X_PAD_FORCE` holds a button constantly pressed, which is fine for
+proving the gate but wrong for real play; normal pad input (controller or
+keyboard, through the existing `hostPadButtons()` path) should already
+work for an actual player and was only bypassed here for an unattended
+diagnostic run. See `PROJECT_STATE.md` §9.59 BA for the full writeup.
+Next: gates 4-6 (menus/3D, audio sync, memory card) are now reachable for
+the first time and need their own verification pass.
 
 **§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
