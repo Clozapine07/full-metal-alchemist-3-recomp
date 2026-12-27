@@ -104,7 +104,7 @@ address: retail and any fan-patched ELF are separate targets.
 | Scene task list and dispatcher | 100% | **gate 3 passes**: the `0x488f00` manager's gate field `mgr+0x30` is now confirmed reaching a stable nonzero value (`0x589a00`) and holding across 14+ samples; the splash's child task (`0x499020`) completes and is dequeued (`headRaw=0x0`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 60% | the one-shot SPU2 voice path (open/attach/trigger/volume-ramp) works correctly; the IOP-side "buffer ready" completion notification is not emulated, worked around with a targeted recompiler deviation (`PS2X_DISABLE_AUDIO_READY_FIX` to disable) rather than real IOP audio emulation |
-| Title screen / menu / gameplay | 15% | **reached for the first time**: with gate 3 open, rendering switches from the FMV `[frame:upload]` blit path to direct `[gs:gif]`/`[gs:texa]` GIF-packet traces, consistent with real menu/UI content; not yet visually confirmed or exercised beyond the splash-advance stage |
+| Title screen / menu / gameplay | 20% | a real two-option title menu (`FUN_00163d80`) is reached and confirmed by decompile, funneling into a real memory-card RPC path; but its own pad-input cache never populates (the pad port never finishes opening), so it cannot yet be navigated by real or forced input |
 
 Rough overall: **about 44%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup, and the
@@ -245,19 +245,39 @@ splash's child task, whose `pending`/`started` flag had been stuck at
 new handler for the first time. That new handler turned out to be an
 ordinary "wait for a button press or timeout" splash-advance loop, not a
 bug — reached only because the real blocker sat upstream of it. With
-`PS2X_PAD_FORCE=0x4008` (START+Cross) also set, that stage advances too,
-and `mgr+0x30` reaches a stable nonzero value (`0x589a00`), holding
-across 14+ consecutive samples, while rendering switches from FMV
-`[frame:upload]` blits to direct `[gs:gif]`/`[gs:texa]` traces consistent
-with real menu/UI content. Reproduce with:
-`PS2X_SIF_IOP_STANDIN=1 PS2X_PAD_FORCE=0x4008 tools/run_game.ps1 -Seconds 200`.
-`PS2X_PAD_FORCE` holds a button constantly pressed, which is fine for
-proving the gate but wrong for real play; normal pad input (controller or
-keyboard, through the existing `hostPadButtons()` path) should already
-work for an actual player and was only bypassed here for an unattended
-diagnostic run. See `PROJECT_STATE.md` §9.59 BA for the full writeup.
-Next: gates 4-6 (menus/3D, audio sync, memory card) are now reachable for
-the first time and need their own verification pass.
+`PS2X_PAD_FORCE=0x2000` (Circle — this game's own confirm button) also
+set, that stage advances too, and `mgr+0x30` reaches a stable nonzero
+value (`0x589a00`), holding across 14+ consecutive samples, while
+rendering switches from FMV `[frame:upload]` blits to direct
+`[gs:gif]`/`[gs:texa]` traces consistent with real menu/UI content.
+Reproduce with:
+`PS2X_SIF_IOP_STANDIN=1 PS2X_PAD_FORCE=0x2000 tools/run_game.ps1 -Seconds 200`.
+(An earlier write-up of this used `0x4008`/Start+Cross and credited a
+specific bitmask check; both were wrong, due to a since-fixed polarity
+bug in `hostPadButtons()` that reported `PS2X_PAD_FORCE`'s mask
+un-inverted against the active-low wire format every consumer expects —
+see `PROJECT_STATE.md` §9.59 BE.) `PS2X_PAD_FORCE` holds a button
+constantly pressed, which is fine for proving the gate but wrong for real
+play; normal pad input (controller or keyboard, through the existing
+`hostPadButtons()` path) should already work for an actual player and
+was only bypassed here for an unattended diagnostic run — though note
+real input past this point is itself still blocked (see the next
+paragraph). See `PROJECT_STATE.md` §9.59 BA/BE for the full writeup.
+
+**Gates 4-6 scoping (§9.59 BB-BE):** the manager's post-gate-3 poll fn
+(`FUN_00163d80`) is a genuine two-option title menu (Circle confirms)
+that dispatches straight into a real memory-card status RPC
+(`FUN_00150120`/`FUN_001502b0`, confirmed via a `sceMcUdCheckNewCard`
+string tied to the same RPC helper) — a solid target for gate 6. But
+**the menu's own processed pad-input cache (`0x36C690`) never gets
+populated, even with the input correctly encoded**: the per-port update
+function that would fill it returns immediately because the pad port
+never finishes opening (`FUN_00118bb8`, the real `scePadPortOpen`
+equivalent, depends on a SIF RPC call to the real PADMAN module that
+isn't yet confirmed to complete). This is a separate, more fundamental
+blocker than the memory-card path — it would also block a real human
+player's controller input, not just this automated test — and is the
+next thing to trace.
 
 **§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at

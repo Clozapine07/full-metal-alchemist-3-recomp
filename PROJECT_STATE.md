@@ -6090,3 +6090,58 @@ fundamental than the memory-card RPC path described in BB. Scoping this
 properly (finding `0x36C690`'s writer, likely a PADMAN-RPC-backed or
 `sceReadPad`-style polling routine) is substantial new work, left for the
 next investigation pass rather than rushed here.
+
+**BE (2026-12-27): found and fixed a real bug -- `PS2X_PAD_FORCE` was never
+inverted to the active-low wire format every consumer expects, which
+invalidates BC's causal claim; re-tested cleanly and found the real
+trigger.** `hostPadButtons()` (`Pad.cpp`) returned its parsed mask
+directly, but both `PadInputState`'s own `0xFFFF`-released default and
+`IopDualShock2::transfer`'s wire-format pack (`iop_sio2.cpp`, whose own
+comment says outright "Buttons are active low") expect 0=pressed. So
+`PS2X_PAD_FORCE=0x4008` was actually reporting **every other button held
+and Start+Cross specifically released** -- the opposite of what every
+use of this env var this session (including BA/BC) assumed. Fixed by
+inverting the parsed mask before returning it (`~pressedMask & 0xFFFF`),
+so the env var now means what its bit names say.
+
+Re-tested gate 3 cleanly with the fix in place:
+- `PS2X_PAD_FORCE=0x4008` (Start+Cross only, now correctly encoded):
+  **gate 3 fails** (`m8=0x22a5b0`, `m30=0x0`) -- identical to no force at
+  all. Start/Cross alone never mattered; BC's attribution to
+  `FUN_001631f0`'s bitmask was wrong, as BD already suspected.
+- `PS2X_PAD_FORCE=0xBFF7` (every button except Start+Cross, replicating
+  the *old bug's actual effect*): **gate 3 passes** (`m30=0x589a00`),
+  confirming that garbage "almost everything held" input -- not
+  Start+Cross -- was what the earlier BA/BC runs were accidentally
+  relying on.
+- `PS2X_PAD_FORCE=0x2000` (Circle alone, correctly encoded this time):
+  **gate 3 passes** (`m30=0x589a00`, `m8=0x163d80`). Circle (this game's
+  confirm button, matching the title menu's own convention) is
+  sufficient on its own.
+
+**Corrected command line:** `PS2X_SIF_IOP_STANDIN=1 PS2X_PAD_FORCE=0x2000
+tools/run_game.ps1 -Seconds 200` (replaces the `0x4008` figure in BA,
+which relied on the since-fixed bug and is no longer accurate).
+
+**The menu-input blocker from BD is unaffected by this fix and is
+confirmed to be a separate, deeper issue.** Even with Circle correctly
+held the whole run, `menuPad0` (the title menu's own processed input
+cache at `0x36C690`) stayed `0x0` for all 17 samples across a 180s run.
+Traced why: the game's per-port pad-update function (`FUN_00154f90`,
+called every frame from the main loop via `FUN_00154f10` <- `FUN_0012caf0`,
+the function the main thread idles in -- confirmed by `pc=0x12ce98`
+matching this range in every `[run:tick]` line all session) returns
+immediately, before touching the processed cache at all, unless the
+per-port "is open" flag (`entry+0x40` bit 0) is already set. That flag is
+only set once `FUN_00118bb8` (the real `scePadPortOpen`-equivalent,
+confirmed via its "pad port is already open" string at `0x3258e8`)
+returns `1`, which itself depends on a real SIF RPC call
+(`FUN_0010c068(0x331e00, 1, ...)`, function number 1 on the PADMAN
+client) actually succeeding. **Not yet confirmed whether this RPC call
+even completes** -- that is the next concrete thing to check: dump
+`uRam0033204c` (the RPC reply's own result field) and the per-port
+`entry+0x40` open flag live, to see whether `scePadPortOpen` fails,
+hangs, or has simply never been reached yet in this build's boot order.
+This -- not the memory-card path in BB -- is the real blocker standing
+between gate 3 and any further progress (menu navigation, gameplay
+input), and is a comparable-sized investigation to gate 3's own.

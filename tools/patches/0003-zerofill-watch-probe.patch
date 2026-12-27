@@ -144,3 +144,12 @@ range doesn't flood stderr.
   cache word at 0x36C690 (`menuPad0`) used to check whether
   PS2X_PAD_FORCE's value reaches the menu's own pad accessor (it does
   not -- see PROJECT_STATE.md §9.59 BD).
+- Fixed a real bug in `PS2X_PAD_FORCE` (ps2xRuntime/src/lib/Kernel/Stubs/
+  Pad.cpp, hostPadButtons()): the parsed mask was returned un-inverted,
+  but every consumer (PadInputState's 0xFFFF-released default, and
+  IopDualShock2::transfer's wire-format pack in iop_sio2.cpp) expects
+  active-low (0=pressed). Fixed by inverting before return. This means
+  every PS2X_PAD_FORCE value used earlier this session before the fix
+  (e.g. 0x4008) meant the opposite of what was intended -- see
+  PROJECT_STATE.md §9.59 BE for the corrected gate-3 reproduction
+  (PS2X_PAD_FORCE=0x2000, Circle).
