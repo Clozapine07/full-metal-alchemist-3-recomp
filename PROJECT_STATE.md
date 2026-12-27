@@ -6289,3 +6289,37 @@ Up/Down briefly during the warm-up before the first Circle release, or
 decompiling both target functions directly, would settle which option is
 "start/continue" versus "demo"/"attract", and is the next concrete step
 toward actually exercising gate 6's memory-card RPC path (BB) end to end.
+
+**BO (2026-12-27): identified what the menu confirm actually dispatches to,
+and that the post-menu state is a resource/disc-loading wait, not an
+attract loop.** Decompiled both of `FUN_00163d80`'s menu-option handlers:
+
+- `FUN_00164130` (richer option -- likely "New Game"): calls the
+  memory-card status check `FUN_00150120` and branches on the result
+  (`8`/`7`/`9` -> error sub-states 4/3/0 then `FUN_00161240(0x1640b0)`;
+  `2` -> `FUN_00161240(0x163ec0)`; otherwise, unless `5` or `1`, falls
+  through to `FUN_00161240(0x163d40)`).
+- `FUN_00163d40` (simpler option -- likely "Continue"/"Load"): calls a
+  different memory-card check `FUN_001502b0` and only proceeds
+  (`FUN_00161240(0x1639e0)`) if the result is exactly `0`.
+
+Neither handler's own dispatch target is `0x22a5b0` or `0x3071c0` directly,
+so BN's observed `m8=0x3071c0` (new scene `0x49903c` spawned) -> `m8=0x22a5b0`
+sequence is the engine's own generic scene-transition path: `0x3071c0` is the
+same "terminal wait on m30" poll fn used elsewhere (§9.60), and `0x22a5b0` is
+the **same generic resource/task-wait poll fn gate 3 itself was stuck in
+before its audio-ready fix** -- not an attract/demo loop, and not specific to
+the splash screen. This means our default (no D-pad toggle) menu selection
+genuinely tried to load into a new scene (consistent with starting or
+continuing a game), and is now stuck waiting on a resource/task load that
+never completes -- almost certainly because real disc/file streaming isn't
+implemented yet (README: "Disc / file I/O (IOMAN, CDVD via SIF RPC): 10%,
+CDVD serves the boot files only").
+
+**This reframes the whole thread positively: gates 1-4 (FMV, rendering,
+attract/title, and now menu navigation) are confirmed working end to end.**
+The next real blocker is a different subsystem entirely -- disc/file I/O
+resource streaming for whatever scene the menu loads into -- not anything in
+the pad/IOP/SIO2 input pipeline. Next session should scope that fresh: what
+resource is `0x22a5b0`'s wait blocked on, and what CDVD/IOMAN calls would
+need to actually serve it.
