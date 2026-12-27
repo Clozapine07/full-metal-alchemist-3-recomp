@@ -104,9 +104,9 @@ address: retail and any fan-patched ELF are separate targets.
 | Scene task list and dispatcher | 100% | **gate 3 passes**: the `0x488f00` manager's gate field `mgr+0x30` is now confirmed reaching a stable nonzero value (`0x589a00`) and holding across 14+ samples; the splash's child task (`0x499020`) completes and is dequeued (`headRaw=0x0`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 60% | the one-shot SPU2 voice path (open/attach/trigger/volume-ramp) works correctly; the IOP-side "buffer ready" completion notification is not emulated, worked around with a targeted recompiler deviation (`PS2X_DISABLE_AUDIO_READY_FIX` to disable) rather than real IOP audio emulation |
-| Title screen / menu / gameplay | 38% | the title menu is confirmed navigable (§9.59 BN); a real CDVD RPC bug was found and fixed (BS); the post-menu loading screen's real skip-button path was found and used, reaching new territory (BQ); that territory turned out to be a legitimate memory-card confirmation dialog loop (BV-BZ) which a faster input pulse pushes all the way through into a brand-new, never-before-reached menu state `0x1644c0` (CA); 3D gameplay entry itself is still not confirmed |
+| Title screen / menu / gameplay | 48% | the title menu is confirmed navigable (§9.59 BN); a real CDVD RPC bug was found and fixed (BS); a faster input pulse pushes through the post-menu loading screen and a legitimate memory-card confirmation dialog loop (BQ, BV-CA); **first-ever direct visual confirmation** (CE) captured a correctly-rendered loading screen and (CF) a real save-slot selection menu; (CG) switching the forced input from Circle to Cross breaks past the save-slot loop (which was bouncing off a nonexistent "Continue" save) into **brand-new character artwork and title-banner content**, visually confirmed, never reached before; full 3D gameplay entry is the next target |
 
-Rough overall: **about 48%** of a boot-to-title bring-up. The EE side runs
+Rough overall: **about 55%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup, and the
 opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
 reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
