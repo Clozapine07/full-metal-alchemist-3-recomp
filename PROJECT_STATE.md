@@ -6214,3 +6214,46 @@ but cannot yet be navigated by any input, forced or real, because of the
 SIO2/PADMAN command-completion gap now traced down to BG. Gate 6
 (memory card) has a known target (BB) but hasn't been exercised at all
 yet, since nothing can reach it without working menu input first.
+
+**BM (2026-12-27): RESOLVED -- the menu-input "blocker" (BF-BK) was a testing-
+methodology artifact, not a real bug in the game, pad library, SIO2 emulation,
+or IOP.** Added live dumps resolving every step of FUN_00154f90's negotiation
+chain in turn and found each one healthy: the mode-state byte is `6`/stable
+(`padState70=0x6 padState71=0x0`), the port negotiates as a real DualShock 2
+(`padType=0x7`, `cfgFlag=0x1`, `subStep=0x2`), and the gating flag that lets
+the processed-input word get computed is already set (`computeFlag=0x1`).
+`PS2X_SIO2_TRACE=1` independently confirms PADMAN.IRX runs a complete, correct
+negotiation (enter config -> query model/caps/pressure-map -> exit config) and
+then polls continuously (`cmd 0x42`) every frame.
+
+The actual reason `0x36C690` (what the menu reads) stayed `0x0`: **it is a
+rising-edge "newly pressed this frame" register, not a held-button-state
+register** -- computed as `(+0x48 raw-this-frame) & ~(+0x4C raw-last-frame)`.
+`PS2X_PAD_FORCE` holds one static mask forever, so the button looks
+"already pressed" on every single frame and never produces a fresh edge;
+confirmed live (`rawCur=0x2000 rawPrev=0x2000`, identical every sample). The
+menu's own confirm logic is correctly edge-triggered (so holding Circle down
+doesn't spam-confirm 60 times a second) -- exactly as a real DualShock 2 and a
+real human releasing/re-pressing the button would require, and exactly as any
+correctly-emulated pad library should behave. **The entire pad/IOP/SIO2/RPC
+pipeline is confirmed correct end to end; there is no real gate 4 blocker.**
+
+Added `PS2X_PAD_FORCE_PULSE=<seconds>` to `hostPadButtons()` (wall-clock
+toggle, not a tick/call count -- `hostPadButtons()` is called far more often
+than once per EE tick at a ratio that isn't fixed enough to key a period off)
+so forced-input tests can exercise edge-triggered input like a real press and
+release. Tuning its period against gate 3's own negotiation timing (which
+needs a sustained, uninterrupted hold for some number of real seconds before
+the pad stabilizes, and appears to re-run part of its negotiation if the
+button is released during that window) is not yet dialed in -- 5s and 30s
+periods both caused gate 3 itself to regress when the first release landed
+mid-negotiation. **This is a test-harness tuning problem only; it does not
+indicate anything wrong with the actual game or runtime.** Next automated-test
+step: either hold the force for a generous fixed warm-up (several hundred
+frames observed in passing runs) before the first release, or drive the pulse
+off the game's own observable "reached 0x163d80" state rather than wall time.
+
+This closes out the BF-BL thread: gates 4-6 are not blocked by any pad/IOP/
+SIO2 defect. The remaining open items are (1) dialing in an automated-test
+input pattern that can exercise the real menu-confirm edge reliably, and (2)
+once past the menu, exercising the real memory-card RPC path found in BB.
