@@ -6183,3 +6183,34 @@ Next: find what is supposed to advance the per-slot state byte at
 already seen in `FUN_00154f90`), and whether it depends on an IOP-side
 completion our stand-in doesn't provide -- following the exact same
 investigative shape that found and fixed gate 3's audio-ready-bit gap.
+
+**BG (2026-12-27): the pad-mode-negotiation blocker (BF) is genuine
+IRX-level IOP emulation, not a C++ stub gap -- scoped, not yet fixed.**
+Checked `ps2xIOP` for a PADMAN RPC-server stub (grepped for
+`scePadPortOpen`/`PadPortOpen`/`0x331e00`-style handling): there is
+none. PADMAN's RPC server is answered by the **real PADMAN.IRX module**
+running as genuine MIPS code on the IOP CPU emulator (loaded via
+LOADFILE, consistent with the README's "real IRX servers answer
+binds/calls" note), not a hand-written C++ handler like the memory-card
+operations in `ps2_iop_host.cpp`. That means the `5`-to-`6` state
+transition BF found missing is driven by PADMAN.IRX's own code polling
+our SIO2 hardware-register emulation (`iop_sio2.cpp`) for "command
+complete", the same way real hardware works. The next step is checking
+whether that emulation actually signals command completion (an
+interrupt, a status register bit, or similar) the way real SIO2
+hardware does for the specific command PADMAN issues during port
+open/mode-set -- not yet checked. This is comparable in depth to the
+gate-3 audio investigation and is the right-sized next target, separate
+from and deeper than BF's own finding.
+
+**Session summary so far:** gate 3 is now genuinely fixed and verified
+(audio-ready-bit workaround + `PS2X_PAD_FORCE=0x2000`/Circle, polarity
+bug now corrected). A real, previously-undetected `PS2X_PAD_FORCE`
+polarity bug was found and fixed along the way, which also corrected a
+wrong causal claim from earlier in this same session (BC) about *why*
+gate 3 passes. Gates 4 (menu) and 5 are structurally reachable (a real
+title menu renders and dispatches into a real memory-card RPC path, BB)
+but cannot yet be navigated by any input, forced or real, because of the
+SIO2/PADMAN command-completion gap now traced down to BG. Gate 6
+(memory card) has a known target (BB) but hasn't been exercised at all
+yet, since nothing can reach it without working menu input first.
