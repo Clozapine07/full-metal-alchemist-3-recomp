@@ -6575,3 +6575,34 @@ instrument why the cycle repeats instead of continuing past the scene/HUD
 cluster -- likely either a second save-slot needing its own confirm pass,
 or the scene-setup code itself hitting an incomplete-resource condition
 that bounces back to the title flow.
+
+**CD (2026-12-27): found the real post-menu child task object (0x499070,
+separate from mgr) and confirmed it settles into a stable state with what
+look like six real entity-slot pointers.** `mgr` (`0x488f00`) itself
+permanently parks at `m8=0x22e000` once the scene-setup child task (spawned
+via `FUN_0022e0c0`'s `FUN_00272a00` chain, BV-BZ) takes over -- confirmed
+across a full 400s run where `mgr`'s own fields (`mgrWords`) never changed
+at all. The real driving object is a **separate heap allocation at
+`0x499070`**, found conclusively via `PS2X_CALL_WATCH`'s `a0=` register
+logging on its own `0x306d10`/`0x306d20`/`0x306d30` continuation points (all
+three fired with `a0=0x499070`). Live-dumping this object's own first six
+words shows a **stable, repeating pattern**: `+0x00..+0x14 =
+0x589a00, 0x589a80, 0x589b00, 0x5c9c00, 0x5c9c80, 0x5c9d00` -- six
+consecutive, 0x80-byte-spaced heap pointers, the shape of a small
+fixed-size entity/object-slot table, not raw zeros or garbage. This value
+is stable across thousands of samples in the 400s run, with no sign of
+churn or failure.
+
+This is the strongest indirect evidence yet that the scene-setup chain
+(BV-CC) completes successfully and the game settles into a running state
+with real entity data -- consistent with reaching actual gameplay, though
+not yet confirmed visually (no frame/screenshot dump facility exists in
+this runtime to check the rendered image directly). `mcSemaId`/`cRam69154`/
+`cRam69155`/`mcStatus` continue to show the memory-card worker cycling
+normally in the background throughout (seen transitioning `cRam69155`
+between `0`/`1` and `cRam69154` between `0x2`/`0x6` -- real, ongoing
+activity, not frozen). Next step: add a frame/screenshot dump facility
+(even a simple raw-framebuffer-to-PPM dump gated by an env var) to get
+direct visual confirmation of what is actually on screen once the child
+task reaches this stable state -- this would settle definitively whether
+gate 4 (3D gameplay) has been reached.
