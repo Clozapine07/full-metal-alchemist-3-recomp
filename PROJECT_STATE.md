@@ -6518,3 +6518,39 @@ negotiation-sensitive gates (pad mode negotiation, gate 3's own splash).
 Next step: continue with `PS2X_PAD_FORCE_PULSE=0.3` (or faster) and trace
 `FUN_001644c0`'s own onward state (`0x164220`) and `FUN_001334b0`'s role,
 to keep mapping this newly-reached territory.
+
+**CB (2026-12-27): MILESTONE -- reached genuine gameplay/HUD initialization
+code, past the entire title-menu/memory-card-confirmation layer.** A 500s
+run with `PS2X_FIRSTSEEN=1` (logs every never-before-executed PC once) found
+**867 distinct newly-executed addresses** in this single run -- far beyond
+manual tracing so far. Past the previously-traced chain (`0x1639a0` ->
+`FUN_0012bea0`/`FUN_0015ad70`, releasing title-screen resource id 7), the
+trace continues into a cluster of addresses never seen before this session:
+`0x294e90`/`0x294ef0`/`0x2950a0`/`0x296820`/`0x296840` (a resource-array
+teardown loop, decompiled: `FUN_00294e90` releases one 0x40-byte-stride
+entry from an array per call) and, more significantly, **`0x306d10`-
+`0x307240`, decompiled as genuine scene/HUD setup code**: `FUN_00306ff0`
+tears down an old resource slot, loads resource id 9 (`0x90000`) twice via
+`FUN_0015abe0`/`FUN_002950a0` (texture/palette-style args, offsets `0xc7e`),
+calls `FUN_00296820` twice (likely per-slot init), and computes a BCD-decoded
+value mod 31 from a small lookup table at `FUN_0012cad0()`'s return --
+consistent with a **date-based (day-of-month) seed or calendar-driven
+content flag**, a pattern real games use for gameplay-affecting daily
+events, not menu/UI code. This is the clearest evidence yet that the recomp
+has reached genuine post-menu gameplay/HUD initialization, not just another
+UI screen.
+
+Progress to this depth is **not yet fully reliable run-to-run**: a second
+500s run with the same settings (`PS2X_PAD_FORCE=0x2008`,
+`PS2X_PAD_FORCE_PULSE=0.3`, 20s warmup) reached only as far as the BV-BZ
+memory-card confirmation loop (last new address `0x271d30`) before settling
+into steady-state idle SIF/pad traffic, without reaching `0x1639a0` or
+beyond that run. This is consistent with the same input-pulse-timing
+sensitivity documented throughout BF-CA: whether a given run's exact pulse
+phase lines up with each edge-gated dialog's own poll tick is still
+probabilistic with the current fixed-period approach. No crash in either
+run. Next step: either try multiple pulse periods/phases per run (so a
+missed edge at one gate doesn't stall the whole run), or add a small, safe
+jitter/multi-button strategy so more gates land their edge per attempt, then
+continue tracing the `0x306xxx` scene-setup cluster toward actual 3D
+gameplay entry.
