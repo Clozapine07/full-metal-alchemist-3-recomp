@@ -6323,3 +6323,26 @@ resource streaming for whatever scene the menu loads into -- not anything in
 the pad/IOP/SIO2 input pipeline. Next session should scope that fresh: what
 resource is `0x22a5b0`'s wait blocked on, and what CDVD/IOMAN calls would
 need to actually serve it.
+
+**BP (2026-12-27): scoped the next blocker -- a pending task-type `0x110`
+that never completes, likely a disc/resource-streaming job.** Decompiled
+`FUN_0022a5b0` (the poll fn landed in after BN's menu confirm): it calls
+`FUN_00161090(0x110)`, which walks the active-task linked list (head at
+`[gp-0x799C]+0x14`, the same global the splash code uses) and counts nodes
+whose own status is `0` (not yet marked done) AND whose task descriptor's
+type field is `0x110`. `FUN_0022a5b0` only advances past this wait once that
+count reaches `0` -- i.e. once every pending type-`0x110` task has finished.
+This is the standard shape of this engine's task dispatcher (characterized in
+earlier sessions): a task type is almost certainly a disc-read/decompress/
+resource-load job scheduled when entering a new scene, and our SIF IOP
+stand-in likely never drives whatever completion signal would mark it done
+(consistent with the README's "Disc / file I/O: 10%, CDVD serves the boot
+files only").
+
+Not yet traced: what creates a type-`0x110` task (to know what resource it's
+loading) and what marks a task node's status field done (to know whether it's
+a CDVD/SIF-RPC completion our stand-in should be producing, or something the
+real IOP module needs to do). That is the concrete next step for whoever
+picks this up -- a fresh subsystem (disc/resource streaming), separate from
+and downstream of the entire pad/IOP/SIO2 input pipeline, which this session
+confirmed is fully correct end to end (BM/BN).
