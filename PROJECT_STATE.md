@@ -5660,18 +5660,67 @@ herring in itself), but **fixing it would not unblock gate 3 on its own**
 — the whole AP through AT investigation, while accurate, was chasing a
 dependency that turns out not to be gate 3's actual bottleneck.
 
-**Next:** pivot fully to the manager-level condition — find what's
-actually supposed to write a nonzero value into `mgr+0x30` (the registration
-guard `FUN_003071c0`/`0x161220` polls, confirmed via disassembly in earlier
-sessions: `0x161220` stores `0x307190`→`manager+0xC`, `0x307180`→
-`manager+0x10`, and sets `manager+0x2F`=2, but only once `[manager+0x30]`
-is already nonzero — so `0x161220` is the *consumer*, not the producer, of
-that field) and why, on live runs, it never becomes nonzero even over
-multiple tens of seconds and independent of the splash's own case 1/2/3
-progress. This is now the sole open question for gate 3 itself; the
-`0x32B660`/resource-counter thread (AP-AT) remains useful background
-(a real, separate stall worth fixing eventually) but is no longer on the
-critical path for gate 3.
+**AV. CORRECTED the `mgr` pointer identity, confirmed zero writers of
+`mgr+0x30` (static and live), and ruled out node-completion as the
+trigger.** Re-disassembled `FUN_00161560` (the generic manager
+constructor) directly: it allocates via `FUN_00151900` with a rounding
+allocator (`size = (requested+0x3f) & ~0x1f`; for this call,
+`requested=4+0x30=0x34` → actual reserved block `0x60` bytes, usable body
+`0x40` after a `0x20`-byte allocator header), zero-fills the *requested*
+`0x34` bytes only, writes `blk+0x08`/`blk+0x24`=poll fn, `blk+0x2c`=
+priority, `blk+0x2f`=0 (state), inserts into the `0x32B6D0` list via
+`blk+0x00`/`blk+0x04`, and **returns `blk+0x30`** to its caller
+(`FUN_00307290`, which does one redundant `*(ret)=0` — i.e. zeroes
+`blk+0x30..0x33` a second time, confirming AJ's "wipe" was this
+intentional double-zero, not a race).
+
+**This `blk+0x30` return value is a *different* pointer than what the
+dispatcher loop calls "mgr".** Found all three stores to the global slot
+`-0x799c($gp)` (`0x32B6D4`, read everywhere as "mgr"/`iGpffff8664`) at
+`0x1612dc`/`0x161310`/`0x161330`: all three store the **raw list-node
+pointer** (`blk` itself, from `-0x79a0($gp)`'s head/next chain), never
+`blk+0x30`. Confirmed by matching field semantics exactly: the dispatcher
+reads `mgr+0x08` as the poll fn and `mgr+0x2f` as the state byte at
+`0x1612f0`/`0x1613f8` etc. — identical offsets to the constructor's
+`blk+0x08`/`blk+0x2f` — so **`mgr` (the global slot) = `blk`**, and
+`mgr+0x30` = `blk+0x30`, which is exactly the word the constructor and
+its caller zero at creation. `FUN_003071c0` (`mgr+8`'s poll fn) checks
+`*(mgr+0x30)` as a pure boolean gate, never dereferencing it as a pointer.
+
+Two independent checks confirm nothing writes it during boot: (1) widened
+the static scan to 150 instructions after every `lw reg,-0x799c($gp)`
+load anywhere in the image looking for a `sw/sh/sb ...,0x30(reg)` on the
+same register before it's redefined — zero matches. (2) Live
+`PS2X_WORD_WATCH=0x488f30` (the actual runtime address, `mgr=0x488f00`
+confirmed stable across every run this session) across a 30 s run — zero
+writes logged. Both say the same thing: whatever is supposed to set
+`mgr+0x30` is simply never invoked on the current boot path, not merely
+unlucky timing.
+
+Also tried forcing the per-node completion field `FUN_00161960` reads
+(`object+0x18`) to `3` ("done") alongside `object+0x50` to `9` (last
+splash case), via a new `PS2X_FORCE_CASEALL` probe. Result: the node got
+dequeued from the manager's own list entirely (`head=0x0` from tick 1200
+onward) — `object+0x18=3` means "remove me," not "signal manager+0x30" —
+and `mgr+0x30` still never moved off `0x0`. This rules out "the splash's
+own task finishing (by any means) sets `mgr+0x30`" as the mechanism.
+`PS2X_FORCE_CASEALL` is destructive (empties the list) and should not be
+used as a stepping-stone for further gate-3 work; it was a one-shot
+negative-result probe.
+
+**Next:** `mgr+0x30`'s producer is therefore not reachable from anything
+the splash's own node, its resource-list dependency, or its generic
+completion state touches. The only entry in `0x32B6D0` is this one
+manager (`PS2X_MGRLIST_DUMP` confirmed, AJ), so it isn't a sibling manager
+either. The remaining candidates are external to this whole call chain:
+an IOP-side completion (sound init, pad config, a disc-read callback) or
+a different, not-yet-identified EE subsystem that holds a pointer to this
+same `mgr` object and is gated on something this boot never reaches. Next
+useful step: search the image for any OTHER function (outside
+`FUN_00307290`'s own chain) that takes a parameter and writes `param+0x30`
+directly (not via the gp slot) — this widens the earlier scan from
+"loads via the global slot" to "receives the manager pointer as an
+argument," which the current scans have not yet covered.
 
 New diagnostics (env-gated, `ps2_runtime.cpp`, documented here since
 `ps2recomp/` deviations must live in `tools/patches/`): `PS2X_ZEROFILL_WATCH=<hex addr>`,

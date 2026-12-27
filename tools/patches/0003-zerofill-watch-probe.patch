@@ -87,3 +87,9 @@ range doesn't flood stderr.
   advance and hold (confirmed over 30+ more seconds), but mgr+0x30 (gate
   3's actual condition) stays 0x0 regardless -- proving case 1 was never
   gate 3's real blocker. See PROJECT_STATE.md §9.59 AU.
+- `PS2X_FORCE_CASEALL=1`: every 300 ticks, forces every node's object+0x50
+  to 9 and object+0x18 to 3 ("done"). Destructive diagnostic -- dequeues
+  the node from the manager's list entirely (head becomes 0) rather than
+  setting mgr+0x30. Confirms node-completion (by any means) does not set
+  mgr+0x30; not useful as a stepping stone for further work. See
+  PROJECT_STATE.md §9.59 AV.

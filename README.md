@@ -186,8 +186,24 @@ state machine does advance and hold there for 30+ more seconds — but
 `mgr+0x30`, gate 3's real condition, **stays `0x0` the whole time**. So
 the resource-list stall (real, and worth fixing eventually) was never
 actually gate 3's bottleneck; something else entirely is supposed to write
-`mgr+0x30` and doesn't. That producer is now the sole open question for
-gate 3 itself. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
+`mgr+0x30` and doesn't.
+
+**Corrected what `mgr` even is, and ruled out two more candidates.**
+Re-disassembling the manager constructor directly shows the dispatcher's
+"mgr" global (`0x32B6D4`) holds the *raw list-node pointer*, not the
+`blk+0x30` value the constructor returns to its caller — confirmed by all
+three stores to that slot and by matching field offsets exactly
+(`mgr+0x08`=poll fn, `mgr+0x2f`=state, both identical to the constructor's
+own `blk+0x08`/`blk+0x2f`). So `mgr+0x30` is exactly the word the
+constructor zeroes twice at creation time, and both a widened static scan
+(150 instructions after every load of that slot, image-wide) and a live
+`PS2X_WORD_WATCH` on the real runtime address find **zero writers** during
+boot — it isn't bad timing, nothing ever calls whatever sets it. A
+follow-up probe forcing the splash's own task to a "done" state only
+dequeues it from the manager's list; it never touches `mgr+0x30` either.
+The producer is therefore external to the whole traced chain — most likely
+an IOP-side completion or a different EE subsystem not yet identified.
+That producer is now the sole open question for gate 3 itself. Pad-forcing (`PS2X_PAD_FORCE`) does not unstick it; that fix (§9.88)
 applies to a later stage (the memory-card prompt) this boot has not reached yet.
 See `PROJECT_STATE.md` §9.59 for the full traced call chain, the corrected
 (non-race) explanation of the earlier `mgr+0x30` "wipe" reading, and the new
