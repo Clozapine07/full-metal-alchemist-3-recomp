@@ -6491,3 +6491,30 @@ even faster/continuous input pulse (to guarantee an edge on every poll of
 `FUN_0022721d0` without needing luck), or instrumenting a loop-iteration
 counter to see how many cycles the real flow expects before it naturally
 exits toward gameplay.
+
+**CA (2026-12-27): MILESTONE -- pushed through the entire memory-card
+confirmation loop into brand-new, deeper territory.** Running with a much
+faster input pulse (`PS2X_PAD_FORCE_PULSE=0.3`, 20s warmup) for 300 seconds
+gave the `FUN_002721d0` face-button edge gate (BV-BZ) enough opportunities to
+actually catch a fresh press on nearly every poll, instead of missing it as
+the earlier 1-5s periods sometimes did. Result: the manager's poll fn
+advanced to `m8=0x22e220` (part of the Circle/Start confirm-countdown chain
+first seen in BQ) and then all the way to **`m8=0x1644c0`, a function never
+reached before in this project's history** -- a new selection screen
+(`FUN_001644c0`, decompiled: checks Circle (`0x2000`) via the same edge
+accessor `FUN_00154e10(0)` to transition to `0x164220`, otherwise calls
+`FUN_001334b0(0,0xc81,0x164260,param_1)` every tick, consistent with a
+render/update call for an on-screen prompt). No crash in 300 seconds
+(16800+ ticks). This is the deepest point ever reached in the FMA3 recomp.
+
+Confirms BV-BZ's read was correct: the memory-card confirmation loop was
+never a bug, only an input-timing mismatch in automated testing (the exact
+same shape as the much-earlier BF-BM pad-input investigation) -- a fast
+enough edge-triggered pulse resolves it completely. `PS2X_PAD_FORCE_PULSE`
+tuning (period and warmup) remains the practical lever for pushing deeper:
+shorter periods clear more edge-gated dialogs per unit of real time, at the
+cost of needing a long enough warmup to not disrupt the earliest
+negotiation-sensitive gates (pad mode negotiation, gate 3's own splash).
+Next step: continue with `PS2X_PAD_FORCE_PULSE=0.3` (or faster) and trace
+`FUN_001644c0`'s own onward state (`0x164220`) and `FUN_001334b0`'s role,
+to keep mapping this newly-reached territory.
