@@ -6379,3 +6379,28 @@ genuinely new, stable program state with real forward progress. Next: decompile
 `0x22e000` (and its immediate predecessors `0x22e290`/`0x22e790`) to identify
 what this state actually is -- 3D gameplay, a transition/fade screen, or
 another intermediate loading step -- and continue pushing forward from there.
+
+**BS (2026-12-27): found and fixed a real bug in the IOP's CDVD read RPC
+reply -- the status word was never set.** Traced the `0x22e000` stall (BQ)
+via the existing `PS2X_SIF_PAYLOAD`/`PS2X_IOP_RPC_TRACE`/`PS2X_CDVD_TRACE`
+diagnostics and found the game repeatedly issuing CDVDFSV N-command reads
+(`sid=0x80000595 fno=1`, ~104 times in a 90s run) interleaved with S-command
+status/error polls -- the classic shape of a read-retry loop. `PS2X_CDVD_TRACE`
+confirmed every read actually succeeds (`ok=1`, real sector bytes delivered to
+the destination buffer), but `iop_emulator.cpp`'s READ handler
+(`ps2recomp/ps2xIOP/src/emulator/iop_emulator.cpp` ~line 1031) never set the
+RPC reply's own status word -- it stayed at the reply buffer's zero-init
+default regardless of success, while every sibling handler in the same
+dispatch (GETTOC, DISKREADY, searchfile) uses a nonzero code for success.
+**Fixed**: `setU32(0u, (ok && !bytes.empty()) ? 1u : 0u);` added right after
+the read.
+
+Verified live: no regression (gates 1-4 still hold: `m8=0x163d80`,
+`m30=0x589a00` for the menu; `m8=0x22e000` etc. for the post-menu states), and
+a brand-new scene manager (`0x4991dc`) now gets spawned around tick 8400 that
+never appeared before the fix -- real forward progress, though `0x22e000`
+itself hasn't transitioned yet (its own blocking condition, read from the
+wrong candidate address so far per BR, is still unresolved). This is a
+genuine, verified bug fix in its own right regardless of whether it fully
+unblocks `0x22e000` -- any code path that checks this RPC's status word was
+silently seeing every successful CD read as a failure before this fix.
