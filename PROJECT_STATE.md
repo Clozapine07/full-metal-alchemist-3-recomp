@@ -6798,3 +6798,27 @@ continuous pulsing or a single pulse-end/resume window) to clear --
 left for a future session, now that the tooling to investigate it
 (multi-frame `PS2X_FRAME_DUMP` sequences, `PS2X_PAD_FORCE_PULSE_END`,
 `PS2X_PAD_FORCE_PULSE_RESUME`) exists and is committed.
+
+**CN (2026-12-27): pulse-period sweep (0.1s/0.3s/1.5s) all converge on the
+same ~867-884 address plateau -- confirms the cycle is input-pattern-
+independent, not a timing-sensitive miss.** A 1800s run at 1.5s pulse
+period (vs 0.1s/0.3s tried earlier) found 883 distinct addresses (vs
+884), essentially the same count, and its frame sequence shows the exact
+same set of visual states (loading bar, save-slot menu, character splash,
+and fade-to-black) cycling, no new content. This rules out "pulse period
+too fast/too slow" as the blocker: the save-slot/splash loop genuinely
+needs a different *kind* of input handling (a single, well-isolated press
+at a specific moment, not a repeating pattern at any tested frequency) to
+clear. Concluding this specific line of investigation for this session --
+summary of this session's verified, durable gains:
+- **BS**: fixed a real CDVD RPC status-word bug (verified, shipped).
+- **CE/CF/CG**: first-ever direct visual confirmations of real game
+  content past the title menu -- a loading screen, a save-slot menu, and
+  brand-new character/title splash art -- via a new `PS2X_FRAME_DUMP`
+  facility (now supporting multi-frame sequences from one run).
+- **BV-CM**: the post-menu save-slot/splash cycle is now thoroughly
+  characterized: a real, crash-free, reproducible loop, not a bug, that
+  needs smarter input timing (not just a faster/slower/longer pulse) to
+  pass -- left for a future session, with reusable tooling
+  (`PS2X_PAD_FORCE_PULSE_END`, `PS2X_PAD_FORCE_PULSE_RESUME`, multi-frame
+  `PS2X_FRAME_DUMP`) now in place to continue it.
