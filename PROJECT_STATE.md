@@ -6606,3 +6606,32 @@ activity, not frozen). Next step: add a frame/screenshot dump facility
 direct visual confirmation of what is actually on screen once the child
 task reaches this stable state -- this would settle definitively whether
 gate 4 (3D gameplay) has been reached.
+
+**CE (2026-12-27): MAJOR MILESTONE -- first-ever direct visual confirmation
+past the title menu, via a new frame-dump facility.** Added
+`PS2X_FRAME_DUMP=<tick>[,<path prefix>]` to `ps2_runtime.cpp` (writes the
+host-presentation frame as a PPM the first time the EE scheduler's VSync
+tick counter reaches the given value -- no external library needed). Used
+it with the fast-pulse settings from CA-CD (`PS2X_PAD_FORCE=0x2008`,
+`PS2X_PAD_FORCE_PULSE=0.1`, 20s warmup) at VSync tick 2900 (roughly 200s of
+wall-clock real time at this emulation speed) and captured
+`docs/media/milestone_loading_screen_2026-12-27.png` (512x448): **a
+genuine, correctly-rendered "LOAD" screen** with the game's alchemy-circle
+decorative art, title text, and a segmented loading progress bar that is
+nearly full. This is definitive proof (not inferred from register dumps)
+that:
+- the GS/VU1/texture rendering pipeline produces correct, recognizable game
+  art at this point, not blank/garbage frames;
+- the game has progressed well past the title menu and memory-card
+  confirmation dialogs (BV-CA) into what is unambiguously a loading screen
+  for the next scene, consistent with CD's finding of a stable
+  entity/resource-slot table at the child task object `0x499070`;
+- the loading bar being nearly full suggests the load is close to
+  completing, likely transitioning into actual 3D gameplay shortly after
+  this point if the run continues.
+
+This single screenshot is worth more than all of CA-CD's indirect register
+evidence combined for settling "did we actually get somewhere real" --
+confirmed: yes. Next step: run longer past this point (or add a second,
+later `PS2X_FRAME_DUMP` tick) to see what renders once the loading bar
+completes -- if it is a navigable 3D scene, gate 4 moves to a full pass.
