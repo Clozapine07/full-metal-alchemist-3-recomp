@@ -6635,3 +6635,18 @@ evidence combined for settling "did we actually get somewhere real" --
 confirmed: yes. Next step: run longer past this point (or add a second,
 later `PS2X_FRAME_DUMP` tick) to see what renders once the loading bar
 completes -- if it is a navigable 3D scene, gate 4 moves to a full pass.
+
+**CF (2026-12-27): second visual confirmation -- a real save-slot selection
+menu, confirming the traced memory-card confirmation dialog.** A later
+`PS2X_FRAME_DUMP` (VSync tick 5300, same settings as CE) captured
+`docs/media/milestone_saveslot_menu_2026-12-27.png`: the same alchemy-circle
+loading-screen background, but now showing **two selectable menu rows**
+(the top one highlighted/selected) with Japanese katakana text in place of
+the earlier loading bar. This is direct visual confirmation of the
+save-slot/confirmation dialog traced extensively in BV-CA (`FUN_00272470`'s
+2-option Circle/Cross confirm, and `FUN_00163d40`'s Continue/Load handler)
+-- the game is rendering a genuine, correctly-formed UI selection screen,
+not stuck or corrupted. Combined with CE's loading screen and CD's stable
+entity-slot table at the child task object, this triple-confirms the
+scene-setup/load-confirm chain is functioning correctly end-to-end.
+Still working toward a frame showing actual 3D gameplay past this menu.
