@@ -5969,3 +5969,124 @@ work for a human player running this build normally -- `PS2X_PAD_FORCE`
 was only needed for this unattended diagnostic run. Gates 4-6 (menus/3D,
 audio sync, memory card) have not been separately verified yet now that
 gate 3 is open; that's the next milestone to chase.
+
+**BB (2026-12-27): scoped gates 4-6 — title menu confirmed real, both paths
+funnel straight into the memory-card check.** With gate 3 passing, the
+active manager's poll fn (`m8`) is now `FUN_00163d80`, confirmed by direct
+decompile to be a genuine two-option title-screen menu: it reads pad input,
+toggles a selection index (`entry+0x2c`) between 0 and 1 on D-pad input,
+and on **Circle** (`0x2000`, not Cross — matches this game's JP-convention
+confirm button) dispatches to one of two handlers via `FUN_00161240`:
+- selection `1` -> `FUN_00164130`, which polls `FUN_00150120()` for a
+  result code (classic PS2-SDK-style memory-card status: 1/2/5/7/8/9) and
+  either shows an error dialog (`0x1640b0`, codes 7/8/9) or a "no card"
+  state (`0x163ec0`, code 2) or loops back (`0x163d40`) on an unready
+  result.
+- selection `0` -> `FUN_00163d40`, which polls a second async check
+  (`FUN_001502b0`) and only advances to `0x1639e0` once it returns 0.
+
+Both `FUN_00150120` and `FUN_001502b0` follow the same pattern: a tiny
+state machine (`cRam00369154`/`cRam00369155`) that on first poll sets a
+request code and calls `SignalSema(uRam0032b5f4)` to wake an async
+worker, then returns a "busy" sentinel (`1`) on every poll until the
+worker thread writes the real result (`uRam00369150`) and flips the
+state byte to done. This is the exact shape of this game's
+memory-card RPC path (ties into the already-partially-emulated
+`MCMAN`/`MCSERV` IOP modules, currently ~80% per the IOP module-loading
+row). **Conclusion: gates 4 and 5 (menu, 3D) are not separately gated
+behind anything new — the menu itself is simple and already renders once
+gate 3 opens. The real next blocker is gate 6 (memory card): whether the
+async worker that `uRam0032b5f4` wakes ever actually completes the
+request and writes a sane result code**, which has not yet been traced.
+`iGpffff8668` (0x32B6D8), initially suspected as a splash-specific "scene
+done" flag inspected by `FUN_00161800`, turned out to be a generic,
+transient "current scene context" pointer used by 632 call sites
+game-wide (not useful for periodic polling-based diagnostics -- it is
+only valid for the instant a handler is actually executing).
+
+Next: trace what thread/handler `uRam0032b5f4` wakes and whether the IOP
+stand-in currently answers whatever RPC that worker issues for a memory
+card status request; that determines whether gate 6 needs a similar
+"missing IOP completion" fix to the one that unblocked gate 3.
+
+**BC (2026-12-27): verified `PS2X_PAD_FORCE` really is required for gate 3
+(not a coincidental timeout), and found the title menu doesn't respond to
+the same forced-input mechanism.** Two clean A/B runs with
+`PS2X_GATE3_DUMP=1`:
+- **With** `PS2X_PAD_FORCE=0x4008`: `m8=0x163d80`, `m30=0x589a00` (gate 3
+  passes, matches §9.59 BA).
+- **Without** any pad force: `m8=0x22a5b0` (a different, earlier poll fn),
+  `m30=0x0` (gate 3 still blocked), and the dump's older resource-wait
+  fields reappear (`head=0x4821052`, `entryStatus=notfound`) -- the splash
+  never leaves the early resource-wait stage at all without forced input.
+  This confirms `FUN_001631f0`'s pad-bitmask check (not its sibling
+  timer/stream-completion check via `FUN_001592d0`) is what the forced
+  input actually satisfies, and that `PS2X_PAD_FORCE` is load-bearing for
+  gate 3, not incidental.
+
+Decompiled the manager's new post-gate-3 poll fn, `FUN_00163d80`: it's a
+genuine two-option title-screen menu (toggles a selection index on D-pad
+input, confirms on **Circle**, `0x2000` -- not Cross, matching this
+game's JP-convention confirm button) that dispatches to `FUN_00164130`
+(selection 1) or `FUN_00163d40` (selection 0). **Tried extending
+`PS2X_PAD_FORCE` to also hold Circle (`0x6008`) and ran another 150s
+test: `m8` never left `0x163d80`** -- the menu did not register the held
+Circle press, even though the exact same accessor (`FUN_00154e10(0)`,
+reading a per-port struct at `0x36C690`) is what both this menu and the
+earlier splash-advance check use, and the earlier check *did* respond to
+a held button. The cause is not yet traced -- candidates include an
+edge-vs-level distinction between the two checks, a periodic pad-cache
+updater that isn't running (or is gated) during this specific menu state,
+or the literal bit values (`0x80080`/`0x20020`/`0x2000`) not mapping 1:1
+onto `PS2X_PAD_FORCE`'s raw hardware bits the way assumed. Not resolved
+this session -- next step if pursuing gates 4-6 further is to find what
+writes `0x36C690`'s port-0 struct and confirm it is actually being
+updated with the forced value while this specific menu's poll fn is
+active (a live dump of that struct, gated on `m8==0x163d80`, would
+settle it directly).
+
+Both menu options were confirmed (by direct decompile, not yet by live
+test) to fall straight through into the memory-card status-check RPC
+path described in BB (`FUN_00150120`/`FUN_001502b0`, which issue a SIF
+RPC via the generic `FUN_0010c068` call-and-wait helper -- confirmed by a
+`sceMcUdCheckNewCard RPC faild\n` string literal at `0x3259e0` referenced
+from a sibling function, `FUN_0011a8b8`, that calls the same RPC helper
+with function number `0x35`). This is strong static evidence for what
+gate 6 actually is (a real `sceMcUdCheckNewCard`-style SIF RPC to the
+already-80%-loaded `MCMAN`/`MCSERV` IOP modules) but it has not yet been
+exercised live, since the menu-input blocker above (not gate 6 itself)
+is what's currently preventing that code from ever running.
+
+**BD (2026-12-27): correction to BC -- the processed pad cache
+(`0x36C690`) is confirmed always zero, even with `PS2X_PAD_FORCE` set, so
+`FUN_001631f0`'s bitmask check is almost certainly NOT how `PS2X_PAD_FORCE`
+actually unblocks gate 3.** Added a live dump of `0x36C690` (port 0,
+offset 0 -- the exact word `FUN_00154e10(0)` returns) gated on the
+manager's poll fn being the title menu (`FUN_00163d80`): across 14
+samples with `PS2X_PAD_FORCE=0x6008` (Start+Cross+Circle) held the whole
+run, `menuPad0=0x0` every time. Since `FUN_001631f0` (the splash-advance
+step gate 3's A/B test in BC credited to the pad check) reads the exact
+same cache via the exact same accessor, it cannot have been satisfied by
+a held button either -- the real mechanism by which `PS2X_PAD_FORCE`
+unblocks gate 3 is still unknown; the A/B result in BC (necessary,
+confirmed by testing) stands, but the causal path through
+`FUN_001631f0`'s own bitmask claimed there does not. Likely explanations
+not yet checked: `PS2X_PAD_FORCE` may affect a different, lower-level
+raw pad read elsewhere in the boot sequence (changing some earlier,
+indirect condition) rather than this processed cache at all, or the
+timer/stream-completion branch (`FUN_001592d0` returning `-1`) may be
+what actually fires, with its own timing somehow dependent on whatever
+`PS2X_PAD_FORCE` changes upstream.
+
+**This also means `0x36C690` never receiving real input is a second,
+separate, more important finding**: if this cache is what a real human
+player's controller input would also need to reach (via whatever the
+genuine updater -- not found yet -- is supposed to do), the title menu
+would stay permanently unresponsive for anyone, not just this automated
+test. Finding that updater and confirming whether it's missing, broken,
+or simply hasn't been reached yet in this build is now the key open
+question for actually clearing gates 4-6, separate from and more
+fundamental than the memory-card RPC path described in BB. Scoping this
+properly (finding `0x36C690`'s writer, likely a PADMAN-RPC-backed or
+`sceReadPad`-style polling routine) is substantial new work, left for the
+next investigation pass rather than rushed here.

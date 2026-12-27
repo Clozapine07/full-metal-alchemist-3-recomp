@@ -137,3 +137,10 @@ range doesn't flood stderr.
   resource's own id, to rule in/out a misread catalog entry as the cause
   (it came back all-zero, but those specific fields turned out unused by
   this resource type, so this was a dead end, not the fix).
+- `PS2X_GATE3_DUMP=1` additionally dumps `0x32B6D8`'s target scene-state
+  byte (`nmgr`/`sceneState`, mostly unused -- that global turned out to
+  be a generic transient pointer, not splash-specific) and, when the
+  manager's poll fn is the title menu (0x163d80), the raw port-0 input
+  cache word at 0x36C690 (`menuPad0`) used to check whether
+  PS2X_PAD_FORCE's value reaches the menu's own pad accessor (it does
+  not -- see PROJECT_STATE.md §9.59 BD).
