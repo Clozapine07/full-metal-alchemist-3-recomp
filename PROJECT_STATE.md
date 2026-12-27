@@ -6680,3 +6680,20 @@ This resolves CC's open question ("why does it loop back") and BU/BV-BZ's
 underlying investigation thread. Next: continue pulsing Cross (not Circle)
 past this point and dump further frames to see if this leads into
 controllable 3D gameplay.
+
+**CH (2026-12-27): confirmed forward motion past the character splash --
+884 new addresses with Cross held, and a visually distinct transition
+frame.** Re-ran with `PS2X_PAD_FORCE=0x4008` (Cross) and `PS2X_FIRSTSEEN=1`
+for 400s: **884 distinct newly-executed addresses** (more than CB/CC's 867
+with Circle), with a large new cluster in `0x272xxx`-`0x27dxxx` and
+`0x145xxx`/`0x14exxx`/`0x14fxxx`/`0x1616c0`/`0x22e464` -- consistent with a
+new scene's setup/teardown code, not a repeat of the earlier menu cluster.
+No crash in 400s. A `PS2X_FRAME_DUMP` at VSync tick 6000 (shortly after the
+character-splash frame from CG) captured
+`docs/media/milestone_splash_transition_2026-12-27.png`: the same title
+banner, but **the character portraits have faded out** against a plain
+white background -- a genuine transition/fade state, visually distinct
+from both the save-slot menu (CF) and the character splash (CG), further
+confirming the game is advancing through real scene transitions rather
+than looping. Still working toward a frame inside controllable 3D
+gameplay.
