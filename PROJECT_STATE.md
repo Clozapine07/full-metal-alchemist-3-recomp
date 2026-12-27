@@ -5880,3 +5880,33 @@ at `0x3242C0` around index `0x1a`-`0x1c` for a pattern, and find where
 New diagnostic: `PS2X_ACTIVESLOT_DUMP=1` now also dumps the active entry's
 own volume-ramp fields (`cur18`/`target1c`/`steps20`/`scale24`) alongside
 `activeId`/`activeStatus`/`activePoll8`/`active400`.
+
+**AY (2026-12-27): `FUN_0015a040` is the universal, designed terminal state
+for this resource chain, not a dead end specific to our instance.**
+Decompiled `FUN_0015a0a0` (the step immediately before it): it checks only
+the *first* stream buffer (`entry+0x50`) via `FUN_001322d0`, and once
+available, triggers playback (`FUN_00152a70`) and unconditionally installs
+`FUN_0015a040` as the poll fn — there is no branch here that ever leads to
+`FUN_00159730`'s stereo/dual-buffer path. That means `FUN_00159730` and its
+ready-bit setters belong to an unrelated resource type/caller entirely,
+not a "second buffer never arrives" bug in this same chain. Also confirmed
+the jump table at `0x3242C0` is ordinary, correct compiled data (a linear
+run of consecutive ids `0x7d5..0x7e3` for indices `0x10..0x1e`, then `0`,
+then `-1`) — `idx58=0x1b -> tableVal=0x7e0` is not an off-by-one artifact.
+
+This means: **the splash's case-1 wait is checking a readiness bit that
+this specific resource kind (a one-shot/background audio voice) never
+sets by design.** Either the splash is waiting on the wrong resource/
+condition due to a bug upstream of the jump table (in whatever decides
+`object+0x58`'s value in the first place — not yet traced), or the
+catalog/descriptor data read for this resource (the extra fields threaded
+through `FUN_0015e920` -> `FUN_00159d70`'s fixed constants `0x327a28`/
+`0x5040` and the per-entry fields at `psGpffff8638`'s table row) is being
+parsed differently than the real game intends, causing it to take the
+mono/one-shot path when it should take the stereo/ready-reporting path.
+Next: decode what `0x327a28` and `0x5040` represent (likely a handler-
+table pointer and a flags/format word) and what the per-catalog-entry
+fields at the `psGpffff8638` table actually encode for entry `0x7e0`, to
+determine whether the recomp is misreading this resource's own type/flags
+from game data, or whether `object+0x58`'s setter (not yet found) is
+itself picking the wrong catalog id.
