@@ -6404,3 +6404,38 @@ wrong candidate address so far per BR, is still unresolved). This is a
 genuine, verified bug fix in its own right regardless of whether it fully
 unblocks `0x22e000` -- any code path that checks this RPC's status word was
 silently seeing every successful CD read as a failure before this fix.
+
+**BU (2026-12-27): found why `0x22e000`/`0x22e290` never advances regardless
+of input or elapsed time -- confirmed via a 400-second run that it is a true
+steady state, not merely slow.** `FUN_0022e290` (the handler active at
+`m8=0x22e290`, reached en route to `0x22e000`) checks `param_1[2]==0` (offset
+`+8`) to decide whether to even look at pad input at all, and otherwise falls
+through to decrementing a countdown at `param_1[0xb]` (offset `+0x2c`).
+`FUN_00161240` (the handler-switch primitive used everywhere in this
+dispatch, including by this whole `0x22exxx` family) writes new poll-fn
+pointers to `[iGpffff8664]+8` -- and `iGpffff8664` resolves to the same
+`mgr` (`0x488f00`) this session's diagnostics have used throughout (never
+observed to hold any other value). A live dump of `mgr`'s own raw words
+(`+0x00` through `+0x2c`) while `m8` is `0x22e790`/`0x22e290`/`0x22e000`
+shows `+8` tracking the active poll fn exactly (as expected) but `+0`/`+4`
+permanently `0` and `+0x2c` permanently `0x1000100` (not a small countdown) --
+meaning **either `param_1` for this handler family isn't `mgr` despite
+`FUN_00161240`'s own write target, or `mgr`'s `+8` field serves two
+conflicting purposes here** (the dispatch's own "current handler" pointer,
+which is never `0`, versus `FUN_0022e290`'s own `param_1[2]==0` gate, which
+would then never pass). Either reading explains the permanent stall:
+`0x1000100` as the countdown field would need literal days of real time to
+decrement past `<1`, and the `param_1[2]==0` gate -- if `param_1` really is
+`mgr` -- can structurally never be true while a handler is executing.
+
+This is not yet fully resolved -- the real object `FUN_0022e290` and its
+siblings expect as `param_1` has not been conclusively identified, only
+narrowed to "not plain `mgr` in the way earlier `0x22axxx`/`0x163xxx` handlers
+use it, despite sharing the same `FUN_00161240` dispatch primitive". Next
+session should either instrument `FUN_00161240`'s own call site to capture
+the live `a0` register argument used when entering `0x22e290`/`0x22e000`
+directly (settling the object identity conclusively), or decompile
+`FUN_0022e580`/`FUN_0022e630`/`FUN_0022e6b0` (the siblings this family
+transitions through) for more context. This is a separate, narrower puzzle
+from the CDVD fix (BS) and the gate 1-4 confirmation (BM/BN/BQ), which both
+stand as verified, unrelated progress regardless of how this resolves.
