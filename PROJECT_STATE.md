@@ -6257,3 +6257,35 @@ This closes out the BF-BL thread: gates 4-6 are not blocked by any pad/IOP/
 SIO2 defect. The remaining open items are (1) dialing in an automated-test
 input pattern that can exercise the real menu-confirm edge reliably, and (2)
 once past the menu, exercising the real memory-card RPC path found in BB.
+
+**BN (2026-12-27): GATE 4 UNBLOCKED -- confirmed the title menu responds to
+real edge-triggered input and dispatches to a new game state.** With
+`PS2X_PAD_FORCE_PULSE=5` (a 20s warm-up hold, then toggling Circle
+press/release every 5 real seconds -- `PS2X_PAD_FORCE_PULSE_WARMUP` overrides
+the warm-up), a live run shows:
+
+- `tick=600-1200`: manager poll fn is the title menu (`m8=0x163d80`), gate 3
+  still holding (`m30=0x589a00`).
+- `tick=1800-2400`: manager poll fn changes to `m8=0x3071c0` with a **new**
+  scene manager spawned (`nmgr=0x49903c`, `sceneState=0`) -- the menu
+  confirmed and dispatched into a new game state, exactly as BB's decompile
+  of `FUN_00163d80`/`FUN_00161240` predicted it would.
+- `tick=3000` onward: settles into `m8=0x22a5b0` (the same poll fn seen
+  pre-gate-3, likely an attract-mode/demo loop this particular menu option
+  leads into) with `m30` back to `0x0`.
+
+This is unambiguous proof the full pad/IOP/SIO2/RPC pipeline (confirmed
+healthy in BM) genuinely drives real menu navigation once given a correctly
+edge-triggered press -- not just a passive "the cache populates" check.
+**Gate 4 (menu navigation) is now confirmed working for simulated input; real
+controller/keyboard input through the normal `hostPadButtons()` path needs no
+further runtime changes.**
+
+Open question for next session: which of the menu's two options did this
+default (no D-pad toggle, immediate Circle) selection pick -- `FUN_00164130`
+or `FUN_00163d40` (BB) -- since the post-confirm path lands in what looks like
+an attract/demo loop (`0x22a5b0`) rather than continuing forward. Toggling
+Up/Down briefly during the warm-up before the first Circle release, or
+decompiling both target functions directly, would settle which option is
+"start/continue" versus "demo"/"attract", and is the next concrete step
+toward actually exercising gate 6's memory-card RPC path (BB) end to end.
