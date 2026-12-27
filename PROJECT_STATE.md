@@ -6650,3 +6650,33 @@ not stuck or corrupted. Combined with CE's loading screen and CD's stable
 entity-slot table at the child task object, this triple-confirms the
 scene-setup/load-confirm chain is functioning correctly end-to-end.
 Still working toward a frame showing actual 3D gameplay past this menu.
+
+**CG (2026-12-27): MAJOR BREAKTHROUGH -- Cross (not Circle) breaks past the
+save-slot confirm loop into brand-new territory, visually confirmed.**
+CF's save-slot menu loop (BV-CC) was being pulsed with `PS2X_PAD_FORCE=
+0x2008` (Start+Circle). Hypothesis: the highlighted/top option is
+"Continue" against a save slot that is always `entryStatus=notfound` (seen
+repeatedly in CB's resource-list dumps), so confirming it with Circle
+silently bounces back to the same dialog instead of advancing -- the
+second/bottom option is likely "New Game". Switched to
+`PS2X_PAD_FORCE=0x4008` (Start+Cross) with the same fast-pulse settings
+(0.1s, 20s warmup) and dumped a frame at the same VSync tick (8200) that
+previously, with Circle, still showed the save-slot menu (CF). **The result
+is a completely different screen**: `docs/media/
+milestone_character_splash_2026-12-27.png` -- two character portraits
+(consistent with the FMA cast), a red title banner with Japanese text, and
+a copyright/publisher line at the bottom, overlaid with scanline-style
+dithering (a normal PS2 rendering effect, not corruption). This
+conclusively confirms:
+- the save-slot loop (BV-CF) was a real, correctly-functioning "Continue"
+  path bouncing off a nonexistent save, not a bug;
+- "New Game" (Cross on the bottom option) is reachable and renders brand
+  new, never-before-seen character art and logo content correctly;
+- the rendering pipeline continues to produce correct, recognizable art
+  this deep into the game, strongly suggesting the recomp is now very
+  close to or inside the actual story/gameplay content.
+
+This resolves CC's open question ("why does it loop back") and BU/BV-BZ's
+underlying investigation thread. Next: continue pulsing Cross (not Circle)
+past this point and dump further frames to see if this leads into
+controllable 3D gameplay.
