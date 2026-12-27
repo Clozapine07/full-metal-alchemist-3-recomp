@@ -6716,3 +6716,27 @@ to tell transition-frame fade from genuine sparse 3D geometry. Next step:
 dump several frames in quick succession around this tick (e.g. every 200
 ticks) to see whether this resolves into a recognizable scene or continues
 toward one.
+
+**CJ (2026-12-27): the "Cross held continuously" strategy causes an
+over-skip cycle, not forward progress -- fixed with a new pulse-end
+control.** Added `PS2X_FRAME_DUMP=<start>,<every>,<count>,<prefix>` (dumps
+a whole sequence of frames from one run instead of one per run) and used
+it to capture 29 frames across a 950s run (ticks 5800-14200, every 300
+ticks). The sequence shows a clear **repeating cycle**: save-slot menu
+(CF) -> confirm -> character splash (CG) -> splash fades to near-black
+(which is what CI's "mostly black, sparse lines" frame actually was --
+not a new scene, just the splash's own fade-out) -> loops back to the
+save-slot menu again. Holding Cross continuously (via
+`PS2X_PAD_FORCE_PULSE`) likely also dismisses a prompt *after* the splash
+that should be left alone (e.g. the splash's own "press to continue"),
+bouncing back to the title/save-slot flow instead of advancing into real
+content.
+
+Added `PS2X_PAD_FORCE_PULSE_END=<seconds>` to `Pad.cpp`'s `hostPadButtons()`:
+stops the forced input entirely (all buttons released) after that many
+real seconds past the warm-up, so a run can press briefly to clear a known
+gate (the save-slot confirm) and then go hands-off, letting any subsequent
+scripted sequence play out without being interrupted by continued button
+mashing. Next: run with `PS2X_PAD_FORCE_PULSE_END` set to a few seconds
+(just enough to clear the save-slot confirm) and see if the splash
+advances into new content instead of cycling back.
