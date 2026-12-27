@@ -104,9 +104,9 @@ address: retail and any fan-patched ELF are separate targets.
 | Scene task list and dispatcher | 100% | **gate 3 passes**: the `0x488f00` manager's gate field `mgr+0x30` is now confirmed reaching a stable nonzero value (`0x589a00`) and holding across 14+ samples; the splash's child task (`0x499020`) completes and is dequeued (`headRaw=0x0`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 60% | the one-shot SPU2 voice path (open/attach/trigger/volume-ramp) works correctly; the IOP-side "buffer ready" completion notification is not emulated, worked around with a targeted recompiler deviation (`PS2X_DISABLE_AUDIO_READY_FIX` to disable) rather than real IOP audio emulation |
-| Title screen / menu / gameplay | 20% | a real two-option title menu (`FUN_00163d80`) is reached and confirmed by decompile, funneling into a real memory-card RPC path; but its own pad-input cache never populates (the pad port never finishes opening), so it cannot yet be navigated by real or forced input |
+| Title screen / menu / gameplay | 25% | a real two-option title menu (`FUN_00163d80`) is reached and confirmed by decompile, funneling into a real memory-card RPC path; the pad/IOP/SIO2 input pipeline is confirmed fully correct end to end (§9.59 BM) -- it just needs a tuned edge-triggered automated input pattern (real controller input should already work) to actually navigate it and exercise the memory-card RPC path |
 
-Rough overall: **about 44%** of a boot-to-title bring-up. The EE side runs
+Rough overall: **about 45%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup, and the
 opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
 reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
@@ -264,20 +264,30 @@ was only bypassed here for an unattended diagnostic run — though note
 real input past this point is itself still blocked (see the next
 paragraph). See `PROJECT_STATE.md` §9.59 BA/BE for the full writeup.
 
-**Gates 4-6 scoping (§9.59 BB-BE):** the manager's post-gate-3 poll fn
+**Gates 4-6 scoping (§9.59 BB-BM):** the manager's post-gate-3 poll fn
 (`FUN_00163d80`) is a genuine two-option title menu (Circle confirms)
 that dispatches straight into a real memory-card status RPC
 (`FUN_00150120`/`FUN_001502b0`, confirmed via a `sceMcUdCheckNewCard`
-string tied to the same RPC helper) — a solid target for gate 6. But
-**the menu's own processed pad-input cache (`0x36C690`) never gets
-populated, even with the input correctly encoded**: the per-port update
-function that would fill it returns immediately because the pad port
-never finishes opening (`FUN_00118bb8`, the real `scePadPortOpen`
-equivalent, depends on a SIF RPC call to the real PADMAN module that
-isn't yet confirmed to complete). This is a separate, more fundamental
-blocker than the memory-card path — it would also block a real human
-player's controller input, not just this automated test — and is the
-next thing to trace.
+string tied to the same RPC helper) — a solid target for gate 6.
+
+An earlier write-up (BF-BK) reported the menu's processed pad-input
+cache (`0x36C690`) as never populating and traced it through several
+layers (port-open state, SIO2 mode negotiation, pad type) looking for a
+pipeline defect — **none was found; the whole pad/IOP/SIO2/RPC pipeline
+is confirmed correct.** `0x36C690` is a rising-edge "newly pressed this
+frame" register (`(+0x48 this-frame) & ~(+0x4C last-frame)`), not a
+held-button-state register, so `PS2X_PAD_FORCE`'s constantly-held mask
+never produces a fresh edge — the menu's edge-triggered confirm is
+correct behavior, not a bug, and a real controller press/release would
+work fine. See `PROJECT_STATE.md` §9.59 BM for the full trace. A new
+`PS2X_PAD_FORCE_PULSE=<seconds>` option makes the forced mask toggle
+press/release on a wall-clock period so automated tests can exercise
+this; its timing against gate 3's own negotiation window still needs
+tuning (a too-short period re-triggers part of the negotiation and
+regresses gate 3 itself). This is a test-harness gap only — **gates 4-6
+are not blocked by any real runtime defect**, just by not yet having a
+tuned automated input pattern to drive the menu and exercise the
+memory-card RPC path end to end.
 
 **§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
