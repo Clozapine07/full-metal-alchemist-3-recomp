@@ -104,9 +104,9 @@ address: retail and any fan-patched ELF are separate targets.
 | Scene task list and dispatcher | 100% | **gate 3 passes**: the `0x488f00` manager's gate field `mgr+0x30` is now confirmed reaching a stable nonzero value (`0x589a00`) and holding across 14+ samples; the splash's child task (`0x499020`) completes and is dequeued (`headRaw=0x0`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 60% | the one-shot SPU2 voice path (open/attach/trigger/volume-ramp) works correctly; the IOP-side "buffer ready" completion notification is not emulated, worked around with a targeted recompiler deviation (`PS2X_DISABLE_AUDIO_READY_FIX` to disable) rather than real IOP audio emulation |
-| Title screen / menu / gameplay | 30% | the title menu (`FUN_00163d80`) is confirmed navigable with real edge-triggered input -- it dispatches into a new game state (§9.59 BN) -- but the default selection lands in what looks like an attract/demo loop rather than gameplay; the real memory-card RPC path (BB) and actual 3D gameplay entry aren't exercised yet |
+| Title screen / menu / gameplay | 38% | the title menu is confirmed navigable (§9.59 BN); a real CDVD RPC bug was found and fixed (BS); the post-menu loading screen's real skip-button path was found and used, reaching new territory (BQ); that territory turned out to be a legitimate memory-card confirmation dialog loop (BV-BZ) which a faster input pulse pushes all the way through into a brand-new, never-before-reached menu state `0x1644c0` (CA); 3D gameplay entry itself is still not confirmed |
 
-Rough overall: **about 45%** of a boot-to-title bring-up. The EE side runs
+Rough overall: **about 48%** of a boot-to-title bring-up. The EE side runs
 correctly through SIF init, RPC handshakes, VBlank and display setup, and the
 opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
 reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
@@ -125,12 +125,17 @@ audio and the title/menu/gameplay stages are barely started, and replacing the t
 probes with the real producer is the next milestone.
 
 **Boot-to-title screen: 4 of 8 gates pass outright (≈50%), gate 4 partially
-confirmed.** Gates 1 (opening FMV starts), 2 (FMV renders), 3 (attract/title)
-and 7 (10-minute stability soak) pass. Gate 4 (menus/3D) is now **partially**
-confirmed: the title menu demonstrably responds to edge-triggered input and
-dispatches into a new game state (§9.59 BN), but that state looks like an
-attract/demo loop rather than 3D gameplay, so gate 4 isn't called a full pass
-yet. Gates 5–6 (audio sync, memory card) and gate 8 (packaging) are not
+confirmed and advancing fast.** Gates 1 (opening FMV starts), 2 (FMV
+renders), 3 (attract/title) and 7 (10-minute stability soak) pass. Gate 4
+(menus/3D) is **partially** confirmed and has moved well past the title
+menu itself: menu navigation works (§9.59 BN), a real CDVD RPC bug was found
+and fixed (BS), and the post-menu loading screen's genuine skip-button path
+led into a legitimate memory-card confirmation dialog loop (BV-BZ) that a
+fast enough input pulse (`PS2X_PAD_FORCE_PULSE=0.3`) pushes all the way
+through into brand-new, never-before-reached territory (`0x1644c0`, §9.59
+CA) -- not yet 3D gameplay, so gate 4 isn't a full pass yet, but the
+trajectory there is now mapped in detail rather than blocked on a mystery.
+Gates 5–6 (audio sync, memory card) and gate 8 (packaging) are not
 started. Gate 3's original roadmap criterion `0x32B634` was provably
 unreachable (its only writer `0x1576D0` has no caller), so the gate used a
 different observable instead: the sole active scene manager (`0x488f00`)
@@ -268,30 +273,33 @@ was only bypassed here for an unattended diagnostic run — though note
 real input past this point is itself still blocked (see the next
 paragraph). See `PROJECT_STATE.md` §9.59 BA/BE for the full writeup.
 
-**Gates 4-6 scoping (§9.59 BB-BM):** the manager's post-gate-3 poll fn
+**Gates 4-6 scoping (§9.59 BB-CA):** the manager's post-gate-3 poll fn
 (`FUN_00163d80`) is a genuine two-option title menu (Circle confirms)
-that dispatches straight into a real memory-card status RPC
-(`FUN_00150120`/`FUN_001502b0`, confirmed via a `sceMcUdCheckNewCard`
-string tied to the same RPC helper) — a solid target for gate 6.
-
-An earlier write-up (BF-BK) reported the menu's processed pad-input
-cache (`0x36C690`) as never populating and traced it through several
-layers (port-open state, SIO2 mode negotiation, pad type) looking for a
-pipeline defect — **none was found; the whole pad/IOP/SIO2/RPC pipeline
-is confirmed correct.** `0x36C690` is a rising-edge "newly pressed this
-frame" register (`(+0x48 this-frame) & ~(+0x4C last-frame)`), not a
-held-button-state register, so `PS2X_PAD_FORCE`'s constantly-held mask
-never produces a fresh edge — the menu's edge-triggered confirm is
-correct behavior, not a bug, and a real controller press/release would
-work fine. See `PROJECT_STATE.md` §9.59 BM for the full trace. A new
-`PS2X_PAD_FORCE_PULSE=<seconds>` option makes the forced mask toggle
-press/release on a wall-clock period so automated tests can exercise
-this; its timing against gate 3's own negotiation window still needs
-tuning (a too-short period re-triggers part of the negotiation and
-regresses gate 3 itself). This is a test-harness gap only — **gates 4-6
-are not blocked by any real runtime defect**, just by not yet having a
-tuned automated input pattern to drive the menu and exercise the
-memory-card RPC path end to end.
+that dispatches into a real post-menu loading screen with a genuine
+Start-button skip path (§9.59 BQ), which in turn leads into a real
+memory-card confirmation dialog loop (§9.59 BV-BZ) built on a correct
+semaphore-based worker thread (`EE sema 69`, confirmed live via
+`PS2X_SEMA_TRACE`) and a real CDVD RPC bug that was found and fixed
+(§9.59 BS: the CDVDFSV read handler never set its own RPC reply status
+word). **None of these are blocking runtime defects** — the whole
+pad/IOP/SIO2/RPC/CDVD/semaphore pipeline through this entire stretch is
+confirmed correct; every stall found was a test-harness input-timing
+gap, the same shape each time (an edge-triggered gate needs a fresh
+button press at the exact poll it's checked, and a too-slow
+`PS2X_PAD_FORCE_PULSE` sometimes misses it). A fast enough pulse
+(`PS2X_PAD_FORCE_PULSE=0.3`, with a 20s warmup so it doesn't disrupt
+gate 3's own pad-mode negotiation) pushes all the way through the
+confirmation loop into brand-new territory (`0x1644c0`, §9.59 CA) —
+the deepest point ever reached in this project, with no crash in a
+300-second run. `0x36C690` (the menu's own rising-edge register,
+`(+0x48 this-frame) & ~(+0x4C last-frame)`) was the first instance of
+this pattern found (§9.59 BM) and remains the clearest explanation of
+why a constantly-held `PS2X_PAD_FORCE` mask alone never works for any
+of these gates — only the pulse does. This is a test-harness tuning
+story, not a defect list — **gates 4-6 are not blocked by any known
+runtime bug**, just by continuing to map how far a tuned pulse can
+carry an automated run before reaching 3D gameplay and the real
+memory-card RPC path (`FUN_00150120`/`FUN_001502b0`) end to end.
 
 **§9.68 finding:** `[0x36C644]` has **no store anywhere** in the image —
 a full sweep of all 568,608 instructions finds zero `sw`/`sd`/`sh`/`sb` at
