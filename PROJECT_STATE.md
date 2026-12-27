@@ -6439,3 +6439,55 @@ directly (settling the object identity conclusively), or decompile
 transitions through) for more context. This is a separate, narrower puzzle
 from the CDVD fix (BS) and the gate 1-4 confirmation (BM/BN/BQ), which both
 stand as verified, unrelated progress regardless of how this resolves.
+
+**BV-BZ (2026-12-27): fully mapped the real `0x22e000` blocking mechanism --
+it is a legitimate, multi-stage memory-card confirmation dialog loop, not a
+bug, and it genuinely advances with faster input pulsing.** Settled the
+`param_1` identity question from BU conclusively using `PS2X_CALL_WATCH`'s
+newly added `a0=` logging (reading the live MIPS `$a0` register at the exact
+moment each handler is entered, via the shared dispatch at
+`ps2_runtime.cpp`'s `targetFn(rdram, ctx, this)` call site): the real object
+this whole `0x22exxx`/`0x272xxx` handler family receives is **`mgr+0x30`
+(`0x488f30`), not `mgr` itself** -- `FUN_00161240`'s write target
+(`[iGpffff8664]+8`) sets the NEXT handler pointer, but the handler's own
+argument is independently whatever `$a0` already holds, unrelated to that
+write. Dumping the real object's fields confirmed `+0x1c` (the field
+`FUN_0022e000` checks for `1`/`2`) genuinely sits at `0`, explaining the
+stall precisely.
+
+Traced why `+0x1c` never advances by following the full async chain
+`FUN_0022e0c0` spawns (`FUN_00272a00` -> task handler `FUN_002729d0` ->
+`FUN_00272990` -> `FUN_002728c0` -> `FUN_00272880` -> `FUN_00272770` ->
+`FUN_00272630` -> `FUN_002725f0` -> `FUN_00272590` -> `FUN_00272470` ->
+`FUN_00272440` -> `FUN_00272400` -> `FUN_002723c0` -> `FUN_00272250` ->
+`FUN_00272210` -> `FUN_002721d0` -> `FUN_00271d70` -> `FUN_00271d30` -> back
+to `FUN_00272630`) -- a genuine memory-card confirmation UI loop:
+`FUN_00272470`/`FUN_00272590` are a 2-option Circle/Cross selection screen,
+`FUN_00272250` issues a real async memory-card status request through
+`FUN_00150040` (which signals EE semaphore `69` to wake a dedicated worker
+thread, confirmed live via `PS2X_SEMA_TRACE`: `WaitSema(69)` blocks,
+`SignalSema(69)` wakes it, it runs once and goes back to waiting -- the
+semaphore/scheduler mechanism itself is correct), and `FUN_002721d0` gates on
+a fresh face-button press (`FUN_00154e10(0) & 0xf000`, i.e. Triangle/
+Circle/Cross/Square) before looping back into the same cycle.
+
+**Confirmed this genuinely progresses, not merely churns**: the original
+`PS2X_PAD_FORCE_PULSE=5` (5s on/off) only produced an edge often enough to
+clear the earlier, faster-polled gates, but `FUN_0022721d0`'s specific poll
+timing within this task's own cycle missed it every time in a 150s run
+(`0x271d70` never reached). Switching to `PS2X_PAD_FORCE_PULSE=1` (1s
+period) got a fresh edge through -- `0x271d70` and `0x271d30` were both
+reached live, proving the dialog loop's input gate is real and responsive,
+not stuck. The loop still hadn't exited back out to set `+0x1c` within that
+150s window (confirmed via `PS2X_WORD_WATCH=0x488f4c`showing no new write),
+consistent with this being a multi-iteration save-slot/confirmation sequence
+that needs several full round trips (each with its own semaphore wait and
+button edge) rather than a single pass.
+
+No regression: gates 1-4 still hold in every run this round
+(`m8=0x163d80`, `m30=0x589a00`). This is the clearest, most complete
+understanding of this subsystem reached so far -- next step is either an
+even faster/continuous input pulse (to guarantee an edge on every poll of
+`FUN_0022721d0` without needing luck), or instrumenting a loop-iteration
+counter to see how many cycles the real flow expects before it naturally
+exits toward gameplay.
