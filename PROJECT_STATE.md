@@ -6822,3 +6822,29 @@ summary of this session's verified, durable gains:
   pass -- left for a future session, with reusable tooling
   (`PS2X_PAD_FORCE_PULSE_END`, `PS2X_PAD_FORCE_PULSE_RESUME`, multi-frame
   `PS2X_FRAME_DUMP`) now in place to continue it.
+
+**CO (2026-12-27): added deterministic tick-based input scripting
+(`PS2X_PAD_SCRIPT`), tested multiple strategies -- all still converge on
+the same plateau.** Added `g_ps2CurrentVSyncTick` (a global atomic,
+mirrored from `ps2_runtime.cpp`'s own tick computation) and
+`PS2X_PAD_SCRIPT=<tick>:<mask>[,<tick>:<mask>...]` to `Pad.cpp`, giving
+fully reproducible, tick-exact (not wall-clock-drift-prone) input control.
+Tested: (1) a scripted sequence -- press through the known gates, go
+silent through the whole splash duration, then probe with isolated brief
+presses for a "continue" prompt; (2) continuous pulsing with Down added
+to the mask (`0x4048`, explicitly navigating to the second/"New Game"
+save-slot option before each confirm). Both still land on the same
+~884-885-address plateau and the same cycle of visual states (loading
+bar, save-slot menu -- now sometimes showing both options highlighted,
+confirming Down *is* read differently -- character splash, fade). No
+crash in any of these runs (1100-1200s each).
+
+This rules out both "wrong button" and "over/under-skip timing" as the
+sole explanation; the remaining plausible causes are either (a) a design
+limitation in how far an automated input harness without a real memory
+card save file can get through this flow, or (b) a confirm sequence this
+session hasn't tried (e.g. a specific multi-button chord, or L1/R1/L2/R2
+page-switch, or the stick axes which no diagnostic here has touched).
+`PS2X_PAD_SCRIPT` is a solid, reusable tool for whichever of these a
+future session investigates next -- it removes wall-clock nondeterminism
+entirely from the picture.
