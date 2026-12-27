@@ -6697,3 +6697,22 @@ from both the save-slot menu (CF) and the character splash (CG), further
 confirming the game is advancing through real scene transitions rather
 than looping. Still working toward a frame inside controllable 3D
 gameplay.
+
+**CI (2026-12-27): pushed to VSync tick 13000 (~950s wall-clock with Cross
+held) -- a third, visually distinct frame, mostly black with sparse thin
+diagonal lines, no crash.** Continuing past CH's second loading screen
+(`docs/media/milestone_second_loading_2026-12-27.png`, tick 9500), a frame
+dump at tick 13000 (`docs/media/milestone_dark_transition_2026-12-27.png`)
+shows a near-black frame with a few faint dashed/solid diagonal line
+fragments -- consistent with either a fade-to-black scene transition or the
+very early, sparsely-lit frames of a new (possibly 3D) scene. This is a
+third visually distinct state beyond the save-slot menu (CF), character
+splash (CG) and second loading screen (CH), continuing to rule out a
+stuck/looping state at this depth. Stable for 950+ seconds, no crash. The
+exact nature of this frame (transition vs. actual in-scene content) is not
+yet determined -- would need either a sequence of closely-spaced frame
+dumps around this tick, or `PS2X_GATE3_DUMP`/`PS2X_FIRSTSEEN` correlation,
+to tell transition-frame fade from genuine sparse 3D geometry. Next step:
+dump several frames in quick succession around this tick (e.g. every 200
+ticks) to see whether this resolves into a recognizable scene or continues
+toward one.
