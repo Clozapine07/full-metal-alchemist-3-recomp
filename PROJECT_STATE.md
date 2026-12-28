@@ -7307,3 +7307,29 @@ not finished in this session. Start with semaphore id 3 (maxCount=255, the large
 a generic event/command queue) or id 69 (matches a historically well-understood signaller shape),
 using `PS2X_SEMA_TRACE=1` to log every `SignalSema`/`WaitSema` call and find the real signaller's
 address and gating condition for THIS run's instance.
+
+**CX continued 6 (2026-12-28): correction to CX continued 4/5 -- most "blocked" threads are the
+known-healthy idle cycle, not a new deadlock.** A full `PS2X_SEMA_TRACE=1` run shows threads
+2/3/4/6/7/10 blocking at `pc=0x109d28/0x127690/0x125db8/0x1314c0/0x1323f8/0x14fa54` -- addresses
+that match the vblank/worker/main frame-sync chain this file already documented as healthy way
+earlier (§9.49: "Healthy (cycling): thread 1 sema 28 (main, pc 0x1275a4), thread 3 sema 27
+(vblank...)"). A single-moment snapshot catching several threads mid-wait between vblank signals
+is exactly what a normally-idling game looks like, not a deadlock -- semaphore ids are also
+reused constantly (threads 5 and 8 alone cycle through hundreds of sequential one-shot ids at
+`pc=0x10c218`, an allocate-wait-signal-discard pattern, not stuck waits). So CX continued 4/5's
+"8 blocked semaphores" framing overstated it: most of that is ordinary idle-frame waiting.
+
+**What's still genuinely anomalous: thread 1 is Dormant, not just waiting.** Dormant means it
+already ran to completion and exited -- it is not coming back on its own, ever, regardless of
+any semaphore. If thread 1 was the task that drove the dialogue object into state `0x1900` in
+the first place, its exit was likely intentional (a one-shot "set up this dialogue" job that's
+supposed to hand off ongoing per-frame responsibility to something else). That "something else"
+is not one of the threads caught waiting in this snapshot either, since none of their block
+sites are anywhere near `0x182c40`/`0x2c6e10`/`0x184040` (the functions this whole CX trace has
+been following). **So the real per-frame dialogue-advance check -- if it exists at all as
+ongoing work -- is not running on any of these 10 tracked EE threads during the stuck period.**
+That either means it genuinely never gets re-invoked (the no-op handler really is the last word,
+and whatever was *supposed* to re-invoke entry_002c6e10 died with thread 1), or it runs through
+a path this session's instrumentation hasn't been pointed at yet (a C2/VU0 callback, an interrupt
+handler, or similar). Both are real, scoped hypotheses for next time; neither is resolvable
+quickly without Ghidra's xrefs on `entry_002c6e10` and on whatever thread 1's entry point was.
