@@ -7469,3 +7469,43 @@ after that point, confirmed three independent ways. The shortest remaining path 
 `entry_002c5478`'s source for `$v0`'s value, check if that address is the same `mgr` structure
 (0x488f00) already investigated in CX continued 2, and if so, finally confirm or rule out the very
 first hypothesis this whole chain started from.
+
+### 9.59 CX continued 10 -- self-correction: entry_002c5100 was a false lead, manual jump-table tracing hit its limit
+
+**A. Correction.** CX continued 9 part E proposed reading `entry_002c5478` to find `$v0`'s origin,
+which led backward through a chain of 16-byte case-stub files (`entry_002c53a8` through
+`entry_002c5478`) to what looked like a real function prologue at `entry_002c5100` (genuine
+`addiu $sp,-0x10` / `sd $ra` prologue, calls `FUN_00184040` with a *third* distinct selector,
+`a1=0x5D0`). **This was a misattribution.** `entry_002c5100`'s own documented address range
+(0x2c5100-0x2c51c0) and its own internal branch targets (0x2C51D0 through 0x2C52D8) never reach
+anywhere near 0x2c53a8-0x2c5480 -- it is a separate, unrelated function that happens to sit
+nearby in the address space, not the function that falls through into the 0x2c5480 tail where
+thread 1's last sample landed. Confirmed independently: `PS2X_BRANCH_WATCH=0x2c5100` over an
+11,520-tick run recorded **zero hits** -- it is never called at all in this run, direct or
+indirect, which is itself consistent with it being unrelated rather than evidence of anything
+about CX.
+
+**B. Why this happened.** The recompiler splits one logical MIPS function into many small
+`entry_0x...cpp` files at every internal resumption point (after each call) *and* at every
+address reachable from elsewhere, so physical proximity and ascending addresses are not reliable
+evidence that a sequence of files belongs to the same original function or jump table. Manually
+walking file-by-file by address, as CX continued 7-9 did successfully for the shorter
+`entry_002c6e10`/`FUN_00184040` chain, does not scale safely to a jump table this large (the real
+one feeding `entry_002c5480` is still unidentified, having walked back at least 9 case-stub files
+without reaching a real prologue) -- past a certain size the risk of attributing a nearby-but-
+unrelated function as part of the chain becomes real, as this entry demonstrates.
+
+**C. What still stands, unaffected by this correction.** Everything in CX continued 7 and 8 (the
+`entry_002c6e10`/`FUN_00184040` call chain, proven one-shot by direct `CALL_WATCH`/`BRANCH_WATCH`
+evidence, and the 900 s run ruling out pacing) and CX continued 9 parts A-C (the vblank ISR
+verified as live `iSignalSema` forever, thread 3 confirmed as its target, thread 3's own body
+read and identified as generic infrastructure) are all independently confirmed by direct runtime
+tracing, not by address-proximity guessing, and are unaffected.
+
+**D. Where this leaves the "what is `entry_002c5480`'s true caller" question.** Still open, and
+should be answered with `PS2X_BRANCH_WATCH` on candidate real-looking prologues one at a time
+(verifying each candidate's *own* documented address range and internal branch targets actually
+reach the target *before* trusting it, unlike this entry), or -- far more reliably -- with
+Ghidra's `get_function_by_address`/`get_xrefs_to` once the backend is reachable again, which was
+unavailable for the entirety of this session. **Recommend next session try Ghidra first before
+any further manual chunk-walking on this specific question.**
