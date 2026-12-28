@@ -7170,3 +7170,45 @@ a dedicated input-event callback that this dispatcher never calls directly, the 
 back in CV/CW. Next: locate what other code writes to the dialogue object (struct `0x321900`,
 the table entry backing state 25) or calls through a *different* field on it -- that's the real
 advance-the-dialogue path, not a blind button sweep on this handler.
+
+**CX continued (2026-12-28): exhaustive button/combo sweep is negative; traced one level deeper
+into a second, independent state-check dispatcher.** Tested every standard button (Cross,
+Circle, Triangle, Square, Start, L1, R1), a multi-thousand-tick sustained Cross hold, and five
+combinations (Select, L2+R2, Cross+Select, Circle+Cross, Cross+Square+Start) -- all land on the
+identical 1381-address ceiling and identical final PC (`0x2c54f0`), confirming button input
+genuinely has no effect on this state through any input path tested. Also checked whether this
+is the same "missing IOP completion notification" bug family as AZ/CT/CU/CW: a full resource-
+ready-list trace (`PS2X_RESLIST_FULL_TRACE`) across the dialogue period shows no new resource
+ever goes unready during or after the dialogue appears -- both tracked resources (id 0x1, 0x2)
+reach stable "ready" states by tick 8273, well before the dialogue settles, so this is not
+another stuck-resource bug.
+
+Traced one level deeper: `entry_00182c40` (the dispatcher confirmed under CW/CX) is not the only
+state-check logic touching this object. A second function, `entry_002c6e10`, is called earlier
+in the same tick (via `FUN_00184040(s0, 0x630)` returning the checked object, which may or may
+not be the same instance) and explicitly enumerates a SEQUENCE of state values: `0x1900` through
+`0x190B`, each branching to its own handler -- a classic step-by-step dialogue/cutscene state
+machine. Critically, state `0x1900` (the live value, confirmed via the `(state>>8)&0xFF == 25 =
+0x19` index match from CX) branches to the function's own tail (effectively a no-op), exactly
+mirroring what the first dispatcher's own idx-25 handler does. So *two independent dispatch
+mechanisms* both treat 0x1900 as "nothing to do here" -- the actual 0x1900 -> 0x1901 transition
+that would kick off the sequence is written by a THIRD piece of code neither of these call
+directly. `FUN_00184040` (the function that resolves the checked object for the second
+dispatcher) is a large, deeply-labeled 1923-line routine; it calls ~20 named subfunctions,
+and grepping for the known PADMAN pad-buffer address (`0x488c40`, confirmed live from earlier
+sessions) finds no direct literal reference in any of the three functions examined here --
+expected, since pad-buffer access is almost certainly `$gp`-relative, which static grep for the
+address literal cannot catch (the exact gp-relative-load bug that caused the CW/correction-2
+detour earlier tonight is a cautionary precedent here: don't re-derive a gp-relative address by
+hand without cross-checking an existing known-good one).
+
+**Handoff for continuation:** the Ghidra MCP backend was unavailable for this entire session
+(every call failed with `BACKEND_UNAVAILABLE`); its `get_xrefs_to`/`get_function_xrefs` tools
+would very quickly settle this by listing every caller of `entry_002c6e10` and every store to
+the dialogue object's `+0xC` field. Until it's available, the next static step is reading
+`FUN_00184040` in full (or at least its call sites to the ~20 subfunctions listed) looking for
+either a direct `0x1909`-style literal write to an object's `+0xC`, or a call chain that reaches
+known pad-read code. A live-memory approach is also open: add a short-lived diagnostic that
+watches the dialogue object's `+0xC` field directly (once its exact live address is confirmed,
+e.g. via the same `0x488f00`-style object the mgr list already tracks) and logs the instant it
+changes, which would at least narrow the search tick-by-tick even without static xrefs.
