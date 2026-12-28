@@ -483,46 +483,31 @@ body extends past it and that failure disappears.
 | IOP module loading (SIO2MAN / PADMAN / MCMAN / MCSERV / LIBSD / MUSDVD) | done — LOADFILE loads all nine disc IRX, servers register |
 | VBlank IRQ + multi-thread scheduling | done — VBlank IRQ fires; 9 `CreateThread` calls, 10 live threads, 0 exits over a 120 s soak |
 | SIO2 pad detect/config (PADMAN) | done — DualShock 2 enters config mode, PADMAN leaves `DISCONN`, Circle reaches the pad buffer |
-| Display / GS init | in progress — GsPutIMR, GsSetCrt, 640x448 frames uploading; the intro state parks at `0x1644c0` before any GS write |
-| Disc I/O, audio, title/menu, gameplay | in progress — CDVD HLE reads/search for boot files; title not reached |
+| Display / GS init | done — GsPutIMR, GsSetCrt, 640x448 frames uploading with real rendered content |
+| Title/menu/save-slot confirm dialog | done — root-caused and fixed a stuck child-task node (§9.59 CW) blocking mgr's own scheduler; the save-slot confirm screen no longer dead-ends |
+| In-game dialogue rendering + audio | done — first genuine dialogue/text box renders (gold border, bottom-right) with real background music playing, past the save-slot screen |
+| Dialogue advance / further gameplay | in progress — the dialogue's idle state handler is a confirmed no-op (§9.59 CX); tracing what other code transitions it out of state 25 is the active blocker |
 
-**Current wall.** A PCSX2 reference run (user-supplied ISO + PS2 BIOS) settled two
-questions. (1) The real console boots and renders the entire opening — animated
-title logo, FMV, real-time 3D, subtitled narration — so the black screen is
-recomp-specific and `g634` (`0x32b634`) genuinely = 1 on hardware. (2) The recomp
-is **not** deadlocked: its main loop cycles every frame (frame-sync sema signalled
-273× over 25 s). The logic runs but never advances to a drawing scene (`gif=0`
-throughout) because a **priority-0 command-dispatcher thread** (`0x109ce0`) was
-being rejected at create time with `KE_ILLEGAL_PRIORITY` — the scheduler only
-allowed priorities `1..127`, but PS2 allows `0..127` (ps2sdk `MAX_PRIORITY 128`;
-the exec/main thread uses prio 0). Allowing prio 0 (patch `0002`) is **verified**:
-the recomp now runs all 10 guest threads and the dispatcher executes.
+**Current wall.** The earlier priority-0 thread, sema-trace and intro-state-machine
+walls described in previous revisions of this section are resolved — see
+[PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX). In
+short: the game's generic manager scheduler (`FUN_001612c0`) only advances a
+manager's state once that manager's child-task list is genuinely empty; a
+type-0x110 task node was never unlinked by our IOP stand-in and sat permanently at
+the list head, blocking the save-slot confirm dialog forever. Unlinking that node
+after a timeout (§9.59 CW, on by default) lets `mgr` break through a dead-end loop
+that every prior session had exhaustively mapped and never escaped, into genuinely
+new code — the game renders an actual dialogue/text box (gold border, bottom-right
+of frame) with real background music playing, the first non-blank, non-splash
+visual content this project has produced.
 
-The remaining blocker (refined by live PCSX2 debug): interrupt delivery is **fine**
-— vblank/SIF/VIF handlers fire and the vblank → worker → main frame-sync chain is
-healthy, so the never-signalled semas (3/32/53/69) are command/event semas posted
-by vtable-dispatched game code that never runs, not a missing interrupt. A full
-`PS2X_SEMA_TRACE` map (§9.92) confirms it: 461 semaphores created, 3834 signals,
-and sema 69 — the worker thread 10 waits on — has exactly one store (`0x151698`)
-and seven `WaitSema` loads in the whole ELF, with no `iSignalSema` anywhere that
-could post it. Thread 10's job producer is the movie-player step
-`FUN_00271C10`, which is never dispatched. The intro
-state machine is now traced end to end (`0x164710 → 0x1646d0 → 0x164670 →
-0x164640 → 0x1645d0 ×3 → 0x164530 → 0x1644c0`, where it parks) and the stall is
-one instruction: `0x1644c0` tests `[0x36C690] & 0x2000`, and `0x36C690` is
-`[0x36C688] & ~[0x36C68C]` computed by `0x154f90`, which runs every frame but can
-never raise the bit because `0x157330` resets the channel while
-`(0x32B634 & 0x32B638) == 0`. Two env-gated probes (`PS2X_FORCE_G634`,
-`PS2X_FORCE_QUEUE_RELOAD`) are both negative, so the trigger is upstream of the
-intro state machine. A differential build of `exoteric33/ps2-native-recomp`
-compiles and renders (5.1M GS primitives, GIF path 2 active) up to the
-memory-card prompt, which confirms the disc and the renderer and gives a
-rendering reference, but it does not reach the FMV either. Two fronts:
-**(a)** the recomp produces no display output (`displayFbp`=0) and never shows the
-opening FMV the real console plays — a display/GS or IPU/FMV gap, earlier and
-likely primary; **(b)** `g634` gates the 3D scene system, written only at the
-FMV→3D transition by an indirect store, to be captured via a memory breakpoint left
-armed on `0x32b634` in the reference.
+The now-active blocker: the dialogue sits in a confirmed idle state (§9.59 CX) —
+its own per-tick handler (`0x2c54f0`) is a bare `jr $ra`, so no button input is
+read there at all (verified: Cross, Circle, Triangle, Square, Start, L1 and R1 each
+tested, including a sustained multi-thousand-tick hold, with zero effect). Whatever
+advances the dialogue must write a new value directly into the dialogue object's
+own state field from a different code path entirely — the active search is for
+that write site, not for the right button.
 
 ### Runtime fixes carried as local patches (`tools/patches/`)
 
