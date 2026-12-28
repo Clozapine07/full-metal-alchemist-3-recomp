@@ -6920,3 +6920,23 @@ boot, never again.** Three findings this session:
    tick-for-tick against the visual frame dumps the way `mgr` now has
    been.
 
+
+**CR (2026-12-28): mgr's `0x22e790` state does NOT advance on its own --
+confirmed input-driven, not a stuck timer/animation.** Tested a run that
+pressed through the first full outer lap (ticks 1-~3500, confirmed by
+`PS2X_MGR_STATE_TRACE`) then went completely silent
+(`PS2X_PAD_FORCE_PULSE_END=240`, no resume) for the remaining ~650s. `mgr`
+froze at `m8=0x22e790` the instant input stopped and never changed again
+for the rest of the run -- ruling out "it just needs more wall-clock time"
+and confirming each step of the known 9-state cycle genuinely requires a
+fresh edge-triggered press to advance, with no self-driven timer that
+would eventually break the cycle open on idle. The cycle is being driven
+correctly by continuous input; it simply always returns to its own start
+(`0x22e000`) rather than ever branching outward. Checked `sceMc*` memory
+card calls via the existing `[MC]` RUNTIME_LOG tag across every run this
+session (mgrstate1, childtask1, e8d0check): zero calls logged -- the game
+has not yet reached any memory-card query in this loop, ruling out
+unformatted/missing-save-data as the CURRENT blocker (it would be a real
+latent issue if this loop ever got past the point of querying it, but
+it's not what's holding us here now). Testing L1+Cross+Start next
+(untried shoulder-button chord, per CO's open list).
