@@ -7378,3 +7378,35 @@ or IOP-side logic the `PS2X_SIF_IOP_STANDIN` stand-in doesn't model -- which nee
 xrefs (unavailable all session) or new instrumentation on VU0/interrupt dispatch, not on EE
 thread code. **Next session: try (1) first since it is nearly free to test, then pursue (2) only
 if a long run still never advances.**
+
+### 9.59 CX continued 8 -- ruled out pacing: a 900s/50k-tick run proves it's a real stall, not a slow timer
+
+**A. Test.** Ran the same baseline (`PS2X_SIF_IOP_STANDIN=1`, pad script
+`50:0x4008,700:0x0`, `PS2X_DISABLE_CONFIRM_PATH_FIX=1`) for a full 900 seconds / 50,160+ ticks
+with no crash (`longwait1.err/.out`), to test CX continued 7's cheapest remaining hypothesis:
+that the dialogue advance is just paced to a longer real-world clock than any earlier ~230s
+probe covered.
+
+**B. Result: ruled out.** `pc=0x2c54f0 ra=0x182c7c` from roughly tick 11,000 all the way to
+tick 50,160 -- over 4x longer than any probe run this session, with zero change. More telling:
+the path-2 GIF packet counter (`p2`) is also flat at `140138` for that entire stretch -- not just
+the dialogue dispatcher, but the render submission path itself stops making forward progress.
+This is not a dialogue-specific stall; the whole EE side of the game goes idle together, which
+matches CX continued 4/5's thread/semaphore dump (all 10 tracked threads Dormant or waiting,
+`runningThreadId=0`) exactly, and now rules out "just needs more wall-clock time" definitively --
+50,000 ticks at the game's own pace is more than enough for any normal animation or dialogue-box
+timer to resolve on real hardware.
+
+**C. Where this leaves CX, concretely.** The three live hypotheses going into this entry are
+down to one real path: nothing on the 10 tracked EE threads drives this forward, by direct
+evidence now (not absence of evidence) three separate ways (call-chain tracing, thread/semaphore
+snapshot, and this long-duration run). The remaining explanation is that whatever's supposed to
+wake the game back up lives outside EE-thread execution entirely -- most likely an interrupt
+handler (DMAC/INTC/VU0-sync) or IOP-side logic that `PS2X_SIF_IOP_STANDIN`'s stand-in doesn't
+model, since the stand-in only covers the boot handshake, not every runtime IOP service the game
+might lean on later (pad polling callbacks routed through SIO2MAN, audio-driven cue callbacks
+through LIBSD, etc.). **Next session's shortest path: instrument interrupt/DMAC dispatch itself
+(not EE thread code) to see whether any IRQ fires at all after the stall point, and if real
+pad-input bytes ever reach wherever SIO2MAN's IOP stand-in is supposed to deliver them** -- this
+is a fundamentally different trace target than anything tried in CX continued 1-7, all of which
+only watched EE-side code.
