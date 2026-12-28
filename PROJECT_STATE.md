@@ -7130,3 +7130,24 @@ neither has shown any sign of being wrong when combined; CV's trigger condition
 naturally, so CV won't fire in the same run. Next: decompile the new `0x166xxx`
 code region and the dialogue-box renderer to understand what's being displayed and
 whether this is a real story/cutscene sequence or another intermediate menu.
+
+**CW correction (2026-12-28): the childTaskUnlinkFix was silently gated behind a diagnostic
+flag, not on by default as documented.** The fix's cursor/head/count computation and the unlink
+logic itself were accidentally nested entirely inside `if (getenv(PS2X_TASKLIST_0x110_TRACE))` --
+a diagnostic-only env var nobody would set in a normal run -- so outside of the exact test
+session that discovered the bug, the fix never actually ran. Caught via a follow-up run
+(`dialogueadv1`, `PS2X_TASKLIST_0x110_TRACE` NOT set) that showed zero `[childTaskUnlinkFix]`
+log lines despite otherwise-identical setup to the breakthrough run. Fixed: split the block so
+the cursor/head/count computation and the fix itself always run (gated only by
+`PS2X_DISABLE_CHILDTASK_UNLINK_FIX`, matching the documented behavior), and only the
+`std::cerr` trace print stays behind `PS2X_TASKLIST_0x110_TRACE`. Rebuilt and reverified twice
+(`dialogueadv2`, `cwverify1`): the fix now fires reliably every run (confirmed unlink log line
+present both times), mgr reproduces the exact same breakthrough sequence into the dialogue-box
+state every time (1381 firstseen addresses, bit-for-bit consistent with the original
+`unlinkfix1` discovery run), and the longest verification run (`cwverify1`, 900s/~53000 ticks)
+shows the EE program counter itself progressing further still, settling at `0x2c54f0` (a new
+region past the `0x166xxx` family) with zero crashes. This is now a solid, deterministic,
+default-on fix. Next: decompile `0x2c54f0` and the `0x166xxx` family to understand the
+dialogue-box renderer and what -- if anything -- the game is actually waiting on to advance
+past it (likely a real player input read, which our pad-script approach should already be able
+to drive once the right button/tick combination is identified).
