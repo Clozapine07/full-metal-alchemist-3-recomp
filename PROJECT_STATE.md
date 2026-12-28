@@ -7151,3 +7151,22 @@ default-on fix. Next: decompile `0x2c54f0` and the `0x166xxx` family to understa
 dialogue-box renderer and what -- if anything -- the game is actually waiting on to advance
 past it (likely a real player input read, which our pad-script approach should already be able
 to drive once the right button/tick combination is identified).
+
+**CX (2026-12-28): the dialogue-box "stuck" PC (0x2c54f0) is confirmed to be a genuine idle
+state, not an unresolved input check** -- tested whether Cross, Circle, Triangle, Square,
+Start, L1 or R1 (each held ~60 ticks, well after mgr settles into this state) would advance
+the dialogue text; none did, across two clean probe runs (`probecircle2`, `probetriangle`,
+`probemulti2`), all landing on identical 1381-address coverage and identical final PC. Root
+cause found by reading the ELF directly: `entry_00182c40` (the generic per-tick dispatcher
+mgr's object uses, confirmed earlier under CW) indexes a 32-entry function-pointer table at
+absolute `0x313860` by `(*(s0+0xC) >> 8) & 0xFF` (the object's own state byte). Index 25's
+entry resolves (through one more level of indirection, `+0x20` on the table's struct pointer)
+to handler `0x2c54f0` -- which decompiles to a single `jr $ra`, i.e. this state's own per-tick
+handler does *nothing*. This means state 25 is a deliberate idle/wait state whose own handler
+never inspects input or anything else; whatever advances the dialogue must write a *new* value
+into the object's state field (`*(s0+0xC)`) from an entirely different code path -- most likely
+a dedicated input-event callback that this dispatcher never calls directly, the way
+`FUN_001612c0`/`entry_0022a590` turned out to be a separate path from `FUN_0022a5b0`'s own loop
+back in CV/CW. Next: locate what other code writes to the dialogue object (struct `0x321900`,
+the table entry backing state 25) or calls through a *different* field on it -- that's the real
+advance-the-dialogue path, not a blind button sweep on this handler.
