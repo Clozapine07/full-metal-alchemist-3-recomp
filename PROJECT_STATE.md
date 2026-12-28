@@ -2123,23 +2123,44 @@ runtime or via the PCSX2 reference (real boot's task-creation order).
 | 4c | VBlank IRQ + multi-thread scheduling | 97% | 10 guest threads live (prio-0 dispatcher 0x109ce0 now creates, patch 0002); thread 4 blocks on `WaitSema(0x1f)`/`WaitSema(0x20)` because DMAC cause 1 and INTC cause 0 are never dispatched (§9.81) |
 | 4d | IOP module loading (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MOD*/MUSDVD) | 85% | all nine disc IRX load/start; real RPC servers registered; PADMAN completes the DS2 detect/config handshake |
 | 4e | Display / GS init | 100% | **PASS** - frame uploads with `black_frames=0`, `host_fps≈54`, `dispfbp` alternating 0/`0xe0`; Square Enix logo renders (§9.107) |
-| 5 | Disc / file I/O, audio, title/menu, gameplay | 10% | CDVD HLE search/read serving boot files; MUSDVD stream active; title not reached |
+| 5 | Disc / file I/O, audio, title/menu, gameplay | 55% | title/menu/save-slot confirm dialog cleared (§9.59 CW); in-game dialogue box renders with real audio; dialogue-advance mechanism is the active blocker (§9.59 CX) |
 
-**Rough overall: ~45% of boot-to-title bring-up.**
+**Rough overall: ~70% of boot-to-first-real-gameplay-content bring-up.**
 
 **Gate 1 (opening boot FMV starts and renders): PASS** with
 `PS2X_FORCE_CHAN_STATUS=0x2080 PS2X_FORCE_SEMA69=1` (§9.107). Confirmed visually by
 the user seeing the Square Enix logo, and independently by `[perf]` reporting
 `black_frames=0` with a non-zero host frame rate.
 
+**Gate 2 (past the save-slot confirm dead end into real dialogue content): PASS**
+with `PS2X_DISABLE_CHILDTASK_UNLINK_FIX` unset (on by default, §9.59 CW). A stuck
+type-0x110 task node permanently blocked the game's own generic manager scheduler
+(`FUN_001612c0`) from ever calling the save-slot confirm callback; unlinking it
+after a timeout lets `mgr` advance past a loop every prior session had exhaustively
+mapped and never escaped. The game now renders a genuine dialogue/text box (gold
+border, bottom-right) with real background music playing -- confirmed
+reproducible across multiple independent runs, zero crashes.
+
 ## 11. Active blocker
 
-**Gate 1 is closed (§9.107).** The opening boot FMV starts and renders: the Square
-Enix logo is visible, `[perf]` reports `black_frames=0` with `host_fps≈54`, and
-`dispfbp` alternates between 0 and `0xe0`. It is reached with two env-gated probes,
-`PS2X_FORCE_CHAN_STATUS=0x2080` and `PS2X_FORCE_SEMA69=1`; the remaining work is to
-replace those probes with the real producer so the boot path needs no environment
-variables.
+**Gate 2 is closed (§9.59 CW).** See above.
+
+**Gate 3 (advance past the first dialogue box) is the current active blocker
+(§9.59 CX).** The dialogue sits in a confirmed idle state whose own per-tick
+handler (`0x2c54f0`) is a bare `jr $ra` -- it never reads input. An exhaustive
+sweep (every standard button, a multi-thousand-tick sustained hold, five
+combinations) has zero effect. A second, independent state-check dispatcher
+(`entry_002c6e10`, reached via `FUN_00184040`) confirms the live state value
+(`0x1900`) is the start of a 12-step sequence (`0x1900`..`0x190B`) but also treats
+`0x1900` as a no-op -- the real `0x1900 -> 0x1901` transition is written by a third
+code path neither dispatcher calls directly, not yet located. The Ghidra MCP
+backend has been unavailable for the entire session; its xref tools would likely
+settle this quickly once it's back. See §9.59 CX for the full trace and handoff
+notes for continuing without it.
+
+**Everything below this point (§9.80 onward, Gate 1 and its predecessors) is
+historical** and retained for the audit trail; it is superseded by the boot-to-
+dialogue work above.
 
 The historical blocker below (§9.80-§9.82) is retained for the audit trail. It is no
 longer the active blocker: the SIF completion stand-in `PS2X_SIF_IOP_STANDIN=1` and
