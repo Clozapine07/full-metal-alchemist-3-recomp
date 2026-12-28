@@ -7036,3 +7036,45 @@ wait. The fix itself is being kept (env-gated,
 safe, real improvement over the status quo (a genuinely missing IOP
 notification, now supplied) regardless of whether it alone clears this
 specific menu stall.
+
+**CV (2026-12-28): root cause fully identified -- `mgr`'s own poll-function
+pointer (`m8`, absolute `0x488f08`, confirmed to literally be the `+8`
+"poll fn" field of the manager-list layout `PS2X_MGRLIST_DUMP` already
+documented) gets stuck on `FUN_0022a5b0`, which registers a confirm/decline
+callback pair and never advances itself; only one of those two callbacks
+ever rewrites the poll pointer to move mgr forward, and neither ever fires
+naturally.** Decompiled the full chain: `FUN_0022a5b0` calls
+`FUN_00161090(0x110)`, which walks a list headed by `*(uint32_t*)0x32CA20`
+(an address I first mis-derived as 0x235a70/0x235a80 due to a sign-extension
+slip on the `addiu` immediates -- corrected to the real values, 0x22A590/
+0x22A580, confirmed against `config/fma3.csv`'s own function-boundary list).
+This list -- the "type-0x110 task list" -- is confirmed EMPTY (`head=0x0`)
+for an entire 600s/~30000-tick run (`PS2X_TASKLIST_0x110_TRACE`, new this
+session), so `FUN_0022a5b0` always takes the same branch: register
+`entry_0022a590` (confirm) and `entry_0022a580` (decline) as the manager's
+own completion callbacks via `FUN_00161220` (writes them into the manager
+struct at `0x32CA0C+0xC/+0x10`, sets its state byte `+0x2F` to 2), then
+return. A full `PS2X_TRACE_CALLS=1` run confirms `FUN_0022a5b0` itself is
+genuinely re-invoked by the generic scheduler every poll cycle (~559 times
+in 60s) -- this is mgr's own poll function, called like any other, not a
+one-shot setup; it just never rewrites its own poll pointer. Decompiled
+both registered callbacks: `entry_0022a580` (decline) is a tail-jump into
+`FUN_0022e8f0`, confirmed via live trace (`reslistfix_skip1`) to be exactly
+what fires the instant Start/skip is pressed (`m8: 0x22a5b0 -> 0x22e880` at
+tick 1102) -- this is the already-exhaustively-proven dead-end 9-state
+confirm-dialog loop. `entry_0022a590` (confirm) calls `FUN_00161160`, which
+walks the SAME 0x32CA20 list marking every node's own `+0x18` byte >= 2 --
+a no-op on an empty list, consistent with this path never having been
+reached by anything in the project's history (every prior strategy either
+presses skip, which takes the decline branch immediately, or presses
+nothing, which the callback requires a real external trigger neither
+provides).
+
+**Fix (candidate, not yet tested): force mgr's poll pointer directly to
+`0x22a590` (confirm) after a timeout sitting at `0x22a5b0`, instead of
+`0x22a580` (the proven-dead decline path)** -- the same AZ/CT pattern
+(single 32-bit memory write after N stalled ticks), but this is the first
+time the CONFIRM branch has ever been exercised in this project's history,
+since every previous strategy only ever reached the decline branch (via
+skip) or reached neither (via silence). This could lead to a genuinely new
+program state distinct from the already-exhausted 9-state loop.
