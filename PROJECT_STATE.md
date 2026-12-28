@@ -6961,3 +6961,42 @@ gameplay directly, sidestepping the save-slot loop entirely). Testing
 clear the title screen's own gate, then release everything and never
 press again for the rest of a 900s run, letting the loading screen's
 `FUN_001592d0` resource check resolve naturally if it ever will.
+
+**CT (2026-12-28): CONFIRMED -- the loading screen's real (non-skip)
+completion path genuinely never fires; likely the SAME category of
+missing-IOP-notification bug as the audio fix (§9.59 AZ), but on a
+DIFFERENT status bit.** The `naturalload1` test (CS) -- press Start+Cross
+only briefly (ticks 50-700) to clear the title screen, then release
+everything and never press again -- ran the full 900s/~40700 ticks with
+`mgr` frozen at `0x22a5b0` the entire time (19 state transitions total,
+the same as every other run up to this exact point, then nothing further
+for ~39000 ticks). 719 distinct addresses reached (matching the earlier
+"Cross-alone-without-Start" count from the previous session exactly),
+confirming this is a hard, permanent stall, not a slow-but-working path --
+no crash, stable, just stuck.
+
+Decompiled `FUN_001592d0` (the real completion check `FUN_001631f0` --
+BQ's loading-screen loop -- calls as its PATH 1, alongside the Start-skip
+PATH 2): it walks the SAME resource-ready list at `0x32B660` that
+`FUN_0015e8d0` (§9.59 CP) and the existing `PS2X_DISABLE_AUDIO_READY_FIX`
+(§9.59 AZ) both use, but checks a DIFFERENT status bit -- `node+0x10 &
+0x10`, not `& 2`. The existing audio fix only ever forces bit `0x2`; it
+has never touched bit `0x10`. This is almost certainly the SAME root
+cause as AZ (a real IOP-side completion notification our
+`PS2X_SIF_IOP_STANDIN` doesn't drive), but for whatever resource this
+specific loading-screen instance is waiting on (passed as
+`*(taskStruct+0x34)`, not a fixed id), and it has never been touched by
+any existing fix because every prior run always included Start in the
+forced mask, so PATH 2 (skip) always fired first and this real wait was
+never left running long enough (or ever, now that it's isolated) to
+notice it never resolves.
+
+Added `PS2X_RESLIST_FULL_TRACE` (every-tick, change-only dump of every
+node in the `0x32B660` list, both bit 2 and bit 0x10) to check empirically
+whether bit `0x10` is EVER set for any resource across a full stuck run --
+if not, extending the AZ-style timeout-based fix to also force bit 0x10
+(not just bit 2) is a concrete, surgical candidate fix that could let the
+loading screen complete via its real path instead of relying on the skip
+button forever. This is a more promising lever than any further input
+experiment: a one-bit timeout fix, directly analogous to a fix already
+shipped and verified (AZ), rather than another button/timing permutation.
