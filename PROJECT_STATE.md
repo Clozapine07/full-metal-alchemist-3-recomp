@@ -7259,3 +7259,32 @@ root: find whatever pointer field on `mgr` (0x488f00) or the child-task node (0x
 CW's fix unlinks) references the live dialogue instance directly, rather than searching for the
 state value itself. That pointer, once found, would both confirm which of the 83 addresses is
 live and -- more usefully -- show what code writes to it.
+
+**CX continued 4 (2026-12-28): the "stuck handler" was a stale debug sample, not a live loop --
+the whole EE CPU is parked at steady state.** `PS2X_BRANCH_WATCH=0x182c40` caught zero hits
+across a 13800-tick run even though `[run:tick]`'s sampled pc/ra stayed frozen at
+`0x2c54f0`/`0x182c7c` the entire time. Since every indirect transfer goes through
+`dispatchGuestBranch` (the only such helper in `ee_scheduler`/`ps2_runtime.h`), a genuinely
+repeating call would have tripped the watch. Dumping every EE thread's status/pc/waitReason via
+the scheduler's own snapshot (gated on the sampled debug pc actually reaching `0x2c54f0`, not a
+fixed tick, to dodge real-time run-to-run jitter) settled it, reproducibly across two separate
+runs: **all 10 tracked EE threads are either Dormant (thread holding `pc=0x2c54f0`/`ra=0x182c7c`,
+status=5 -- it already exited) or Waiting on a semaphore that is never signaled (threads 2-10,
+semaphore ids 3/27/29/35/41/55/57/69, every one at count=0 with exactly one waiter)**, and
+`runningThreadId=0` -- no thread is actually scheduled. So `0x2c54f0`/`0x182c7c` in every prior
+sample was a frozen leftover from whenever that thread last ran, not a tight loop re-polling a
+no-op handler every tick as CX assumed -- the per-tick `[run:tick]` sampling just never saw
+anything else because nothing EE-side is running to overwrite it.
+
+This likely is NOT itself a bug: PS2 games commonly run their main/idle loop on an unlisted
+"thread 0" that polls pad input directly and isn't present in this scheduler's 1-10 id range,
+while numbered worker threads (audio, VU0, scene-specific tasks) sleep until their own work
+shows up. If that idle loop is what actually reads pad state, this finding folds back into the
+already-exhaustive CX input sweep (every button, every combo, a sustained hold -- all negative)
+rather than opening a new one: the real blocker is still "whatever decides to write `0x1901`
+never does," just confirmed now to live outside the 10 tracked EE threads entirely, in code this
+session has no visibility into without Ghidra. Recommending this specific sub-thread be picked
+up once the Ghidra MCP backend is reachable again -- a `get_xrefs_to` on `entry_002c6e10` or on
+stores to any dialogue-object's `+0xC` would most likely settle it in one call, where blind
+memory scanning and runtime instrumentation (this session's whole toolbox without it) have now
+been pushed about as far as they reasonably go.
