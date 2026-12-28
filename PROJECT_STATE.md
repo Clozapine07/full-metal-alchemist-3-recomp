@@ -7000,3 +7000,39 @@ loading screen complete via its real path instead of relying on the skip
 button forever. This is a more promising lever than any further input
 experiment: a one-bit timeout fix, directly analogous to a fix already
 shipped and verified (AZ), rather than another button/timing permutation.
+
+**CU (2026-12-28): resource-ready-list fix implemented and verified to
+fire correctly, but does NOT by itself unblock `mgr`'s stall at
+`0x22a5b0` -- the forced bits ARE picked up by game logic (a third bit
+gets set on top, meaning real code reacted), but `mgr`'s own dispatch
+state never re-advances.** Implemented the CT fix: `m_resListReadyFixEntry`/
+`Tick` (mirroring AZ's pattern) walk the `0x32B660` list every tick, and
+force both bit 2 and bit 0x10 on any node that's sat unready for 300
+ticks. Verified via `reslist1`/`reslistfix1`: the fix fires at tick 1953
+on node `0x36de88` (id 0x2), forcing status `0x0 -> 0x12`. By tick 1955,
+status becomes `0x32` -- the game's own code set an ADDITIONAL bit (0x20)
+on top, confirming this resource genuinely got consumed/read by live game
+logic as a direct result of the fix (not a no-op). This is real,
+verified forward progress at the data level.
+
+However, across the SAME run out to 600s (~19000+ ticks, no crash), `mgr`
+itself (`m8`, absolute `0x488f08`) never left `0x22a5b0` -- the exact
+same stall point as before the fix, for the entire remainder of the run.
+All 15 frame-dump captures from tick 4000 onward are solid black (unlike
+the skip-driven runs, which always showed a loading bar / menu / splash
+by this point). This means `0x22a5b0`'s own code path does not simply
+re-poll `FUN_001592d0` every tick while sitting in this state the way the
+`0x22e*` confirm-dialog nodes do; the dispatch must require a separate
+wake signal (a semaphore/event, or a scheduler tick gated on something
+else our memory-level fix doesn't touch) to notice the now-ready resource
+and advance -- writing the resource's own status bits was necessary but
+not sufficient. Testing next: whether this SAME fix changes anything when
+combined with the normal continuous Cross+Start skip-press strategy
+(`reslistfix_skip1`), since the missing resource might also matter
+somewhere downstream of the skip path (e.g., during the character
+splash's own content load) even though the skip path bypasses this exact
+wait. The fix itself is being kept (env-gated,
+`PS2X_DISABLE_RESLIST_READY_FIX=1` to turn it off) since it is a verified,
+safe, real improvement over the status quo (a genuinely missing IOP
+notification, now supplied) regardless of whether it alone clears this
+specific menu stall.
