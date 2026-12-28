@@ -7233,3 +7233,29 @@ known pad-read code. A live-memory approach is also open: add a short-lived diag
 watches the dialogue object's `+0xC` field directly (once its exact live address is confirmed,
 e.g. via the same `0x488f00`-style object the mgr list already tracks) and logs the instant it
 changes, which would at least narrow the search tick-by-tick even without static xrefs.
+
+**CX continued 3 (2026-12-28): live-memory scan narrows the search but does not isolate a
+single object; documenting the technique and its limit for next time.** Two corrections to
+earlier CX notes first: (1) `mgr+0xC` (the address my own CX-continued note proposed as the
+dialogue's state field, reasoning from `$s0 == mgr` because `m8` happened to match) is NOT it --
+watched live, it settles at `0x0` for the entire stuck period, never `0x1900`-range, so `$s0` in
+`entry_00182c40` is some other object, not `mgr`. (2) A full-RDRAM scan for any 32-bit-aligned
+word whose low 16 bits fall in `[0x1900, 0x190B]` (the exact sequence `entry_002c6e10` checks)
+found 138 hits, all inside `0x1300000`-`0x1bb0000` -- initially assumed to be embedded code
+constants, but that range is itself part of the dynamic heap (confirmed: narrowing the scan to
+`>=0x300000` changed nothing, since every hit was already above it). Diffing an early scan
+(tick 500, before the confirm dialog) against the late one (tick 8600, well into the stuck
+dialogue) still leaves 83 addresses that are new. This strongly suggests the state value
+`0x1900` is a per-instance "idle" value shared by a whole POOL of dialogue-page-style objects
+(most likely one pre-allocated per line/page of this scene's script, the great majority
+inactive), not a single unique live object -- so neither a value scan nor an early/late diff
+can isolate "the" object by content alone.
+
+**What would actually settle this:** a real xref tool (Ghidra's `get_xrefs_to`/`get_function_xrefs`,
+still unavailable all session) listing every caller of `entry_002c6e10` or every store to an
+object's `+0xC` field would immediately narrow this from 83 candidates to the handful of call
+sites that matter. Short of that, the next worthwhile move is tracing *backward* from a known
+root: find whatever pointer field on `mgr` (0x488f00) or the child-task node (0x49903c, the one
+CW's fix unlinks) references the live dialogue instance directly, rather than searching for the
+state value itself. That pointer, once found, would both confirm which of the 83 addresses is
+live and -- more usefully -- show what code writes to it.
