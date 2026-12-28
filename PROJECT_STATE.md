@@ -6848,3 +6848,75 @@ page-switch, or the stick axes which no diagnostic here has touched).
 `PS2X_PAD_SCRIPT` is a solid, reusable tool for whichever of these a
 future session investigates next -- it removes wall-clock nondeterminism
 entirely from the picture.
+
+**CP-CQ (2026-12-28): the resource-ready-list wait is NOT the blocker
+(ruled out); the real-IOP emulator (non-standin) stalls far earlier
+(ruled out); and `mgr`'s own state machine is now proven to visit the
+scene-setup code (`0x306xxx`/`0x22a6xx`) exactly ONCE, during initial
+boot, never again.** Three findings this session:
+
+1. **`FUN_0015e8d0`'s resource-ready-list wait (called from
+   `0x306de4`/`0x306f2c`) is not currently blocking anything.** Added
+   `PS2X_E8D0_TRACE` (independent of the coarse 600-tick `GATE3_DUMP`
+   sampling) to log every change to `iGpffff861c` (the "resource id
+   currently awaited", absolute `0x32B68C`) and its ready state, found by
+   walking the linked list at `iGpffff85f0` (absolute `0x32B660`,
+   matching node by its `+0xc` id field, ready bit at `+0x10 & 2`, same
+   pattern the existing `PS2X_DISABLE_AUDIO_READY_FIX` (§9.59 AZ) already
+   forces for one hardcoded audio-voice slot). Over a full 1200s run it
+   changed only 3 times total: target `0x0`→`0x1` at tick 664 (not
+   ready), then ready at tick 785 -- and stayed ready for the rest of
+   the run. This resource (id 1) is not what's gating forward progress.
+2. **The real (non-standin) IOP emulator is a strictly worse path for
+   getting this far, not a fix.** Ran 600s with
+   `PS2X_SIF_IOP_STANDIN` unset (full `ps2xIOP` MIPS CPU + real IRX
+   modules): the EE permanently freezes at `pc=0x1001a0` (a spin-wait)
+   within the first ~80 `[firstseen]` lines, mid-`sceSifSetDma` setup,
+   never reaching the title screen at all. The stand-in remains
+   necessary; this was a bounded, verified negative result, not a lead.
+3. **Added `PS2X_MGR_STATE_TRACE`** (every-tick, change-only log of
+   `mgr`'s `m8` state field, absolute `0x488f08`, with the EE pc sampled
+   at the moment of each change) and ran the proven Cross+Start
+   continuous-pulse strategy for 600s (273 state changes recorded). The
+   full sequence shows `mgr` passing through
+   `0x1647e0 -> ... -> 0x3071c0 -> 0x22a660 -> 0x22a5b0 -> 0x22e880 ->
+   0x22e840 -> 0x22e790` exactly ONCE, during the initial boot/warm-up
+   window (ticks 31-1778, before any confirm input has had much effect)
+   -- this is the one-time scene-setup pass that produces the loading
+   screen and (via the code read in CL/CP) the character-splash art.
+   From tick 2139 onward, for the remaining 27000+ ticks of the run,
+   `mgr` **never leaves the `0x22e*` family again**: it cycles among
+   exactly nine states
+   (`0x22e000, 0x22e800, 0x22e790, 0x22e6b0, 0x22e670, 0x22e290, 0x22e220,
+   0x22e1d0, 0x22e0c0`, with an occasional detour through `0x22e490`),
+   alternating a tight 4-state inner loop (`...6b0<->670<->290<->790...`,
+   the confirm-dialog's own blink/re-check) with a full outer lap back to
+   `0x22e000` roughly every 1000-2500 ticks. It **never again** touches
+   `0x3071c0`/`0x22a660`/`0x22a5b0` or any `0x306xxx` address, no matter
+   how many outer laps it completes.
+
+   **This reframes the whole investigation.** The loading screen (CE),
+   save-slot menu (CF) and character splash (CG) frame dumps earlier in
+   this project were captured at VSync ticks (2900, 5300, 8200) that,
+   per this trace, all fall **after** `mgr`'s one-and-only pass through
+   the scene-setup code and **within** its subsequent permanent `0x22e*`
+   cycling -- meaning the character-splash *visual* (CG) is being
+   rendered by something already resident from that one-time setup pass
+   (most plausibly the same child-task object at `0x499070`, §9.59 CD,
+   which is a separate object from `mgr` and was never covered by this
+   trace), not re-triggered by `mgr` revisiting `0x306xxx` on each
+   subsequent Cross press as earlier sessions (including this one, before
+   this correction) assumed. Repeatedly pressing Cross/Start is driving
+   `mgr`'s own confirm-dialog blink loop, which is necessary to reach
+   each outer lap, but hitting confirm again does **not** make `mgr`
+   re-enter the scene-setup code it already ran once -- so no input
+   timing or button combination on `mgr`'s own dialog can be the lever
+   that advances past the splash. The real next lever is almost
+   certainly the **separate child-task object at `0x499070`**: its own
+   state/poll-fn needs tracing with the same every-tick, change-only
+   technique now proven useful here (`PS2X_E8D0_TRACE`,
+   `PS2X_MGR_STATE_TRACE`), since `GATE3_DUMP`'s existing 6-word dump of
+   it (§9.59 CD) was only ever sampled coarsely and was never correlated
+   tick-for-tick against the visual frame dumps the way `mgr` now has
+   been.
+
