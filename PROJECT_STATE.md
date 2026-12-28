@@ -7410,3 +7410,62 @@ through LIBSD, etc.). **Next session's shortest path: instrument interrupt/DMAC 
 pad-input bytes ever reach wherever SIO2MAN's IOP stand-in is supposed to deliver them** -- this
 is a fundamentally different trace target than anything tried in CX continued 1-7, all of which
 only watched EE-side code.
+
+### 9.59 CX continued 9 -- the vblank heartbeat identified and verified; "frozen pc" reframed
+
+**A. The vblank ISR, read from source, is literally `iSignalSema`.** `FUN_001275e8` (the one
+IRQ handler still firing every frame at steady state, per CX continued 8) is four real
+instructions: check `a0==2`, and if so call `func_109010(a0 = *(0x3346C4))` then `sync`/`ei`/
+return. `func_109010` is the recompiler's own named function `iSignalSema_0x109010.cpp` --
+this ISR's entire job, every single vblank forever, is `iSignalSema(*(0x3346C4))`.
+
+**B. Confirmed live: that address holds the ID of the exact semaphore thread 3 waits on.** Added
+a one-line read of `*(0x3346C4)` to the existing `PS2X_THREAD_DUMP` diagnostic
+(`ps2_runtime.cpp`, next to the thread/sema snapshot) and reran it: `vblankSignalSemaId=27`,
+matching `thread=3 ... waitId=27` in the same snapshot exactly. This proves, directly rather than
+by inference, that **the engine's core per-frame heartbeat is genuinely alive and correctly wired
+** -- it is not a dead or misconfigured ISR; thread 3 really is woken every single frame.
+
+**C. Thread 3 itself is generic infrastructure, not dialogue logic.** Read `FUN_00127620`
+(thread 3's full body, previously only partially read) in full: it calls `CreateSema`, stores the
+new sema's id at `0x3346C4` (so the ISR above knows what to signal), registers itself as the
+cause=2 INTC handler via `AddIntcHandler`, then loops forever: `WaitSema` on its own sema, then
+walks a dynamic linked list calling `ReferSemaStatus`/`SignalSema` on each node's own semaphore id.
+This is a generic "pool of registered semaphores, poll and re-signal on change" watchdog --
+exactly the same shape CX continued 5/6 already suspected for the high-churn thread 5/8 pattern --
+not anything dialogue-specific. It explains why so many unrelated semaphore ids show up waited on
+at the same few PCs across this investigation: this one generic mechanism services all of them.
+
+**D. The "frozen pc=0x2c54f0" is not a literal infinite loop -- it's thread 1's last sample
+before Dormant.** Reading `entry_002c5480` (0x2c5480-0x2c5500, the function whose range contains
+that address) shows a small leaf utility: it reads/masks/writes flag bits at offsets `+0x35C` and
+`+0x35D` of an object pointed to by `$v0` (bits 0, 4 and 7 get set on both bytes), then returns
+normally at `0x2c54dc` back to `ra=0x182c7c`. `0x2c54f0` itself is dead padding *after* that real
+return (three NOPs, an unreachable second `jr $ra`, two more NOPs) -- control flow never actually
+reaches it. The honest reading is that `m_debugPc`'s periodic sample simply captured thread 1's
+last real position before it went Dormant and stopped updating, not that the CPU is spinning on
+a `jr $ra` forever. This doesn't change CX's conclusion (thread 1 is still genuinely Dormant,
+still never re-entered), but it corrects the mental model from "stuck in a loop" to "ran to
+completion and exited" -- which matches `EeThreadStatus::Dormant` exactly.
+
+**E. What `entry_002c5480` does is plausibly relevant, but unconfirmed.** Setting status-flag
+bits (possibly "waiting for input" / "idle") on an object right before the owning thread exits is
+exactly the shape a well-designed event-driven dialogue system would use: the thread marks its
+object "idle, event-driven from here" and hands off monitoring to something else, by design, not
+by bug. Tried to confirm *which* object by logging `$v0` at the call site, but `PS2X_BRANCH_WATCH`
+only instruments actual MIPS branches/jumps and this function is entered by plain fallthrough from
+the previous chunk (`entry_002c5478`) -- invisible to it, the same blind spot the existing
+`PS2X_SRC_WATCH` comment already documents for computed dispatch. **Next session: either watch
+the last instruction of `entry_002c5478` directly with `PS2X_SRC_WATCH`, or just read
+`entry_002c5478`'s source to see what it sets `$v0` to before falling through -- a static read,
+not a new runtime trace, and probably resolves this in one step.**
+
+**F. Where CX stands overall after nine addenda.** The engine's low-level machinery (IRQ dispatch,
+semaphore signal/wait, the generic pool watchdog) is proven healthy and running correctly forever.
+The specific thread that used to drive the dialogue (thread 1) ran to completion, flagged some
+object's status bits, and exited by design or bug -- genuinely unclear which without identifying
+that object. Nothing this session has instrumented ever re-invokes `entry_002c6e10`/`FUN_00184040`
+after that point, confirmed three independent ways. The shortest remaining path is static: read
+`entry_002c5478`'s source for `$v0`'s value, check if that address is the same `mgr` structure
+(0x488f00) already investigated in CX continued 2, and if so, finally confirm or rule out the very
+first hypothesis this whole chain started from.
