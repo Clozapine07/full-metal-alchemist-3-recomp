@@ -486,7 +486,7 @@ body extends past it and that failure disappears.
 | Display / GS init | done — GsPutIMR, GsSetCrt, 640x448 frames uploading with real rendered content |
 | Title/menu/save-slot confirm dialog | done — root-caused and fixed a stuck child-task node (§9.59 CW) blocking mgr's own scheduler; the save-slot confirm screen no longer dead-ends |
 | In-game dialogue rendering + audio | done — first genuine dialogue/text box renders (gold border, bottom-right) with real background music playing, past the save-slot screen |
-| Dialogue advance / further gameplay | in progress — the dialogue's idle state handler is a confirmed no-op (§9.59 CX); tracing what other code transitions it out of state 25 is the active blocker |
+| Dialogue advance / further gameplay | in progress — idle handler confirmed no-op and all EE threads confirmed parked at steady state (§9.59 CX); needs Ghidra xrefs to find the real write site |
 
 **Current wall.** The earlier priority-0 thread, sema-trace and intro-state-machine
 walls described in previous revisions of this section are resolved — see
@@ -503,11 +503,16 @@ visual content this project has produced.
 
 The now-active blocker: the dialogue sits in a confirmed idle state (§9.59 CX) —
 its own per-tick handler (`0x2c54f0`) is a bare `jr $ra`, so no button input is
-read there at all (verified: Cross, Circle, Triangle, Square, Start, L1 and R1 each
-tested, including a sustained multi-thousand-tick hold, with zero effect). Whatever
-advances the dialogue must write a new value directly into the dialogue object's
-own state field from a different code path entirely — the active search is for
-that write site, not for the right button.
+read there at all (verified: every standard button plus five combinations and a
+sustained multi-thousand-tick hold, all with zero effect). A deeper check (§9.59 CX
+continued 4) found that at steady state all 10 tracked EE threads are either
+Dormant or parked on a semaphore that's never signaled, with none actually
+running — so the handler isn't even being re-polled, the debug trace was just
+showing its last live value. The real pad-input read, if there is one, likely
+happens on an untracked idle/main thread outside this session's current
+visibility. Pinning down the real write site needs either the Ghidra MCP backend
+(unavailable all session) or a different tracing approach than this session's
+memory-scan and runtime-instrumentation toolbox has been able to provide so far.
 
 ### Runtime fixes carried as local patches (`tools/patches/`)
 
