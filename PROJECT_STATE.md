@@ -7333,3 +7333,48 @@ and whatever was *supposed* to re-invoke entry_002c6e10 died with thread 1), or 
 a path this session's instrumentation hasn't been pointed at yet (a C2/VU0 callback, an interrupt
 handler, or similar). Both are real, scoped hypotheses for next time; neither is resolvable
 quickly without Ghidra's xrefs on `entry_002c6e10` and on whatever thread 1's entry point was.
+
+### 9.59 CX continued 7 -- call chain confirmed, and the whole subsystem is one-shot, not per-tick
+
+**A. The exact call chain, confirmed by direct instrumentation (not inference).**
+`entry_002c6e10`'s first two instructions (read in full this time, not just its tail) are
+`jal func_184040` with `a1=0x630` in the delay slot; it stores the return in `$v0` and the very
+next instruction is `lhu $a0, 0xC($v0)` -- the value compared against the `0x1900..0x190B`
+constant table is `*(FUN_00184040(selfPtr, 0x630) + 0xC)`, not a raw field on some findable
+global. `PS2X_CALL_WATCH=0x184040` also caught `entry_002c6e10` itself being called FROM INSIDE
+`FUN_00184040` (`src=0x184950`, well within FUN_00184040's own 0x184040-0x186xxx range) -- the two
+functions are mutually re-entrant: FUN_00184040 is a large internal state machine, one of whose
+internal cases calls `entry_002c6e10`, which immediately calls back into FUN_00184040's top with
+a fixed selector (`a1=0x630`) to resolve a sub-object and sanity-check its state. `a0` is a
+constant stack address (`0x1fbff00`/`0x1fbff10`, this thread's own frame) across every layer, not
+a heap pointer -- the "self" context this whole chain operates on lives on the calling thread's
+stack, which is exactly why the RDRAM-wide scan for `0x1900`-range values (CX continued 3) found
+dozens of coincidental matches but never the real one: the real value is likely written fresh to
+a stack slot each entry, not parked in a stable heap location an address-based scan can catch.
+
+**B. The whole chain is one-shot, not per-tick.** `PS2X_BRANCH_WATCH=0x184040
+PS2X_BRANCH_WATCH_MAX=40` over an 11,400-tick run (`branchwatch184040b.err/.out`) recorded exactly
+**8 total hits**, all in the first few hundred ticks of boot/setup (2 from unrelated call sites
+`0x194230`/`0x18a4f0`, 6 from `entry_002c6e10`'s own call back into it), then **zero** for the
+remaining ~11,000 ticks with the run never crashing and `[run:tick]` staying pinned at
+`pc=0x2c54f0 ra=0x182c7c` throughout. This is not a missed trace (the cap was raised to 40 and
+still undershot) -- `FUN_00184040`/`entry_002c6e10` genuinely only run during initial setup and
+are never re-entered afterward, for any reason, confirming (a third independent way, after
+BRANCH_WATCH-on-0x182c40 and the thread/sema dump) that this entire investigated call chain is
+not the live per-tick dispatcher this session has been looking for.
+
+**C. Where this leaves CX.** Every function this session's instrumentation named as a candidate
+for "the per-tick dialogue-advance check" (`entry_00182c40`, `entry_002c6e10`, `FUN_00184040`) is
+now proven, by direct call-site tracing rather than absence-of-evidence, to run once during setup
+and never again while the EE sits at steady state. Combined with CX continued 4/5's finding that
+all 10 tracked EE threads are Dormant or parked on ordinary/healthy semaphores with
+`runningThreadId=0`, the honest conclusion is that **no code this session can see is driving the
+dialogue forward on any tracked EE thread**. The remaining live hypotheses, neither resolvable by
+more blind instrumentation: (1) advance is genuinely timer/animation-paced on a much longer
+real-world clock than any probe this session has run (every probe so far capped at 230-280 s /
+~11-14k ticks; a single much longer run, 900 s+, would settle this cheaply); (2) advance is driven
+by a path outside the 10 tracked EE threads entirely -- an interrupt handler, VU0/VIF microcode,
+or IOP-side logic the `PS2X_SIF_IOP_STANDIN` stand-in doesn't model -- which needs either Ghidra
+xrefs (unavailable all session) or new instrumentation on VU0/interrupt dispatch, not on EE
+thread code. **Next session: try (1) first since it is nearly free to test, then pursue (2) only
+if a long run still never advances.**
