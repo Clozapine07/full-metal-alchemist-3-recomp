@@ -6940,3 +6940,24 @@ unformatted/missing-save-data as the CURRENT blocker (it would be a real
 latent issue if this loop ever got past the point of querying it, but
 it's not what's holding us here now). Testing L1+Cross+Start next
 (untried shoulder-button chord, per CO's open list).
+
+**CS (2026-12-28): new test direction (user-prompted) -- the loading
+screen has a SECOND, never-tried completion path: the real resource load
+finishing naturally, not just the Start-button skip (BQ) this entire
+project has been forcing continuously since BQ.** Re-read BQ's own
+decompile of `FUN_001631f0`: it has two ways out -- (1) `FUN_001592d0`
+returning -1 (the real target resource finishes loading, found in the
+`0x32B660` resource-ready list), or (2) a skip button (Start) pressed.
+Every single input strategy this whole project (continuous pulse,
+tick-scripted, L1/R1 chords, Down combinations) has included Start in the
+forced mask, meaning path (1) has never once been allowed to resolve on
+its own -- we have always been taking the skip shortcut through the
+loading screen, every time, and it is possible the skip path and the
+real-load path lead to DIFFERENT subsequent program states (the skip may
+be intended for a quick "already seen this" re-entry flow, while the
+real load completing naturally could route into character creation or
+gameplay directly, sidestepping the save-slot loop entirely). Testing
+`PS2X_PAD_SCRIPT=50:0x4008,700:0x0` -- press Start+Cross only briefly to
+clear the title screen's own gate, then release everything and never
+press again for the rest of a 900s run, letting the loading screen's
+`FUN_001592d0` resource check resolve naturally if it ever will.
