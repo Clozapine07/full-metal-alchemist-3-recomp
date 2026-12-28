@@ -7288,3 +7288,22 @@ up once the Ghidra MCP backend is reachable again -- a `get_xrefs_to` on `entry_
 stores to any dialogue-object's `+0xC` would most likely settle it in one call, where blind
 memory scanning and runtime instrumentation (this session's whole toolbox without it) have now
 been pushed about as far as they reasonably go.
+
+**CX continued 5 (2026-12-28): the right next technique is already proven, just not yet applied
+to these 8 semaphores.** The 8 blocked semaphores from CX continued 4 (ids 3/27/29/35/41/55/57/69
+in that one snapshot -- semaphore ids are reused as they're created/destroyed over a long run, so
+these are NOT the same instances as any same-numbered sema discussed earlier in this file, e.g.
+§9.101-9.105's sema 69 was the unrelated intro-state-machine wall, long since resolved via
+`PS2X_FORCE_CHAN_STATUS`/`PS2X_FORCE_SEMA69`). That resolution is exactly the playbook for this
+new set: for each blocked thread, find what's supposed to signal its semaphore, find why that
+signaller is never reached (almost always a state-query that never returns the one value that
+unlocks it, per §9.101E's "circular dependency" pattern), then force or fix that query the same
+way CW unlinked the stuck child-task node. `PS2X_SEMA_TRACE`, `PS2X_WORD_WATCH`, `PS2X_RANGE_WATCH`
+and `EeScheduler::makeReady`'s own trace (all used in §9.101-9.105) are the right tools, already
+built, already proven against this exact shape of bug four separate times tonight and historically
+(AZ, CT/CU, CW, and the whole Gate-1 intro chain). This is real, scoped, mechanical work -- one
+semaphore at a time, each likely its own multi-step trace like §9.101-9.105 -- not a dead end, just
+not finished in this session. Start with semaphore id 3 (maxCount=255, the largest pool, so likely
+a generic event/command queue) or id 69 (matches a historically well-understood signaller shape),
+using `PS2X_SEMA_TRACE=1` to log every `SignalSema`/`WaitSema` call and find the real signaller's
+address and gating condition for THIS run's instance.
