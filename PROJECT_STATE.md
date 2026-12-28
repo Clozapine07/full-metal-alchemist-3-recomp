@@ -7078,3 +7078,55 @@ time the CONFIRM branch has ever been exercised in this project's history,
 since every previous strategy only ever reached the decline branch (via
 skip) or reached neither (via silence). This could lead to a genuinely new
 program state distinct from the already-exhausted 9-state loop.
+
+**CW (2026-12-28): BREAKTHROUGH -- genuine in-game dialogue/text-box content rendered
+for the first time in this project's history, past the save-slot confirm-dialog
+dead end that every prior session exhausted.** Root cause fully corrected (see CV
+above, which had the right shape but a wrong address): my own derivation of the
+"type-0x110 task manager" address had a plain subtraction error (`gp - 0x799C`
+computed as `0x32CA0C` instead of the correct `0x32B6D4`), which made an entire
+diagnostic (`PS2X_TASKLIST_0x110_TRACE`) silently check the wrong, always-zero
+memory the whole time and report a false "list always empty" result. Corrected by
+cross-checking against the independently-verified `PS2X_MGRLIST_DUMP` address
+(`0x32B6D0`, proven correct since it already produces sane output): `gp-0x79A0 =
+0x32B6D0` confirms `gp = 0x333070` was right, but `gp-0x799C = 0x32B6D4`, not
+`0x32CA0C`. Address 0x32B6D4 is a "current manager being processed" cursor
+variable belonging to `FUN_001612c0`, the generic manager scheduler (confirmed via
+`PS2X_TRACE_CALLS` to run 2610 times/60s) that walks the SAME list mgr belongs to
+(0x32B6D0) and -- per its own decompiled logic -- only invokes a manager's
+registered "confirm" callback once that manager's own child-task list (`mgr+0x14`)
+is completely empty. With the corrected address, `PS2X_TASKLIST_0x110_TRACE`
+showed the REAL child list is NOT empty: a node at `0x49903c` (type 0x110) sits at
+the list head and is NEVER removed by anything in the IOP stand-in, permanently
+blocking the scheduler's own empty-check -- this is the exact same "missing IOP
+completion notification" bug category as AZ and CT/CU, but it is what was actually
+gating the whole save-slot stall, not either of those two.
+
+**Fix: `PS2X_DISABLE_CHILDTASK_UNLINK_FIX` (on by default) directly unlinks this
+stuck node from `mgr+0x14` after it has sat there for 300 ticks**, the narrowest
+equivalent of what a real completion handler would do. Tested with CV's manual
+poll-pointer force DISABLED (`PS2X_DISABLE_CONFIRM_PATH_FIX=1`) to observe natural
+dispatch alone: the unlink fired at tick 1746, and `mgr` immediately broke out of
+the previously-exhaustively-proven 9-state confirm-dialog loop, passing through
+TWO never-before-seen states (`0x22e630`, `0x22e5c0`) and then into a completely
+new code region (`0x166xxx`), settling at `0x166360` for the remainder of a
+900s/~40700-tick run with zero crashes. Address coverage nearly doubled versus any
+prior run: **1381 distinct instructions reached, vs. 727 (the previous ceiling,
+from CV's manual-force test) and 719 (the original stuck-loop baseline)**. Frame
+dumps from this run show **genuine rendered dialogue-box content** -- an ornate
+gold-text box with a border and underline, bottom-right of frame -- the first
+non-blank, non-splash visual this project has ever produced past the save-slot
+screen. Screenshot saved at `milestone_dialogue_box.png` (raw PPM:
+`milestone_dialogue_box_raw.ppm`).
+
+CV's manual confirm-path force (`PS2X_DISABLE_CONFIRM_PATH_FIX`) is now redundant
+given CW's unlink fix lets the game take its own natural path (which turned out to
+be the DECLINE branch, `entry_0022a580`, not the confirm branch -- `mgr` still went
+`0x22a5b0 -> 0x22e880` as before, but this time, with the real blocker removed,
+continued PAST the old dead end instead of looping forever) -- left both fixes
+enabled by default since they target different, independently-verified bugs and
+neither has shown any sign of being wrong when combined; CV's trigger condition
+(`m8 stuck == 0x22a5b0`) simply no longer applies once CW lets mgr advance past it
+naturally, so CV won't fire in the same run. Next: decompile the new `0x166xxx`
+code region and the dialogue-box renderer to understand what's being displayed and
+whether this is a real story/cutscene sequence or another intermediate menu.
