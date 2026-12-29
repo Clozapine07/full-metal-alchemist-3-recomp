@@ -9441,3 +9441,31 @@ instruction stream, that's strong evidence for (1); if they look like non-code g
 byte-identical to the original (meaning the diff tool itself is wrong), that points to (2).
 Until that check runs, do not treat this cluster as either "found the gameplay content" or
 "confirmed a tooling bug" -- it is explicitly undecided.
+
+**AJ. Resolves AH/AI's open question against the tool: `PS2X_SELF_RAM_DIFF` has a real bug and
+produced a false positive. The 0x300-stride "cluster" is retracted -- it is not an overlay load,
+not an entity array, and not any other game behavior; it never actually changed.** Added
+`PS2X_RAW_BYTE_DUMP=<addr>:<len>:<tick1>[,<tick2>,...]` (plain byte dump, no diffing) and sampled
+64 bytes at `0x20d680` at five points across the exact same run shape (same pad script,
+`activeThreads=10`, no crash): ticks 7000, 10000, 12000, 15000, and 18000. **All five dumps are
+byte-for-byte identical.** This directly contradicts section AH, which used
+`PS2X_SELF_RAM_DIFF=7000:18000` -- the identical two tick values -- and reported this exact
+address range as one of the largest changed contiguous runs. Since a plain, unconditional byte
+dump at the same two ticks shows no change at all, `PS2X_SELF_RAM_DIFF`'s comparison logic itself
+is wrong, not the game. (Root cause not yet isolated tonight -- candidates for a future round:
+the `snap1` capture/compare timing relative to other tick-gated blocks sharing the same
+`PS2_IF_AGRESSIVE_LOGS` scope, or a more mundane indexing slip in the run-coalescing loop. Do not
+reuse `PS2X_SELF_RAM_DIFF`'s output as evidence of anything until this is fixed and re-validated
+against a known-stable control address the way this section just did.)
+
+**Net effect on sections AG-AI:** AG's finding (the `0x32B6D0` manager list never exceeds one
+node) is unaffected -- that used the long-standing, independently-trusted `PS2X_MGRLIST_DUMP`,
+not the new buggy tool. AH and AI's "0x300-stride cluster" and the overlay-streaming hypothesis
+built on it are both retracted; they were chasing a tool bug, not a real signal. The actual
+gameplay-entity-location question AG opened (if real entities exist at all, where are they
+tracked) remains exactly as open as it was after AG -- no progress, no regress. Recommendation
+for the next round: fix `PS2X_SELF_RAM_DIFF`'s bug (compare against a known-stable control
+address first, the way this section did, before trusting any of its output), or abandon it in
+favor of resuming the live-PCSX2 diff approach (`tools/pine_diff.py`) once the user is next
+playing, since that tooling's batching/diffing logic was independently verified byte-correct
+earlier today (section Z) in a way this new in-process tool was not.
