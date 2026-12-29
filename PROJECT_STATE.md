@@ -8040,3 +8040,50 @@ path) is itself dead or unwired. The next concrete, tractable step is tracing wh
 the live per-tick call graph during the stall actually calls a pad-read function at all -- if nothing
 does, (2) is confirmed and the real gap is upstream of this whole investigation, in whatever should
 be calling `scePadRead` and forwarding its result into this object.
+
+### 9.59 CX continued 22 -- neither pad syscall is ever called, not just during the stall but for the entire run; CX continued 21's "zero effect" now has a clean, more fundamental explanation
+
+**A. `PS2X_PAD_CALLS`'s original 32-call cap was hiding the real answer.** It only ever showed
+the first 32 calls total, so if those happened early in boot it couldn't say anything about the
+stall period. Fixed in `Pad.cpp`: both `scePadRead` and `scePad2Read` (the classic libpad and
+newer libpad2 socket APIs -- this game could plausibly use either) now log a tick-stamped line
+every 300 ticks, uncapped, for the whole run.
+
+**B. Result: zero calls to either API, for the entire run, tick 0 through 12600+ (not just the
+stall window).** Not one `[pad:read]` or `[pad2:read]` line appears anywhere. This means CX
+continued 21's "ten scripted presses, zero effect" finding has a cleaner, more fundamental
+explanation than "the dialogue state machine doesn't listen to input": **the game's own code
+never calls either pad-read syscall at all, at any point this far into execution, so the
+`PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` override (which only patches these two syscalls' return data)
+had nothing to intercept in the first place.** The override mechanism was never going to affect
+anything -- not because input is irrelevant to the dialogue, but because nothing in this run ever
+asks for input through either instrumented path.
+
+**C. This also resolves an apparent inconsistency with Gate 2.** Milestone 5's own description
+says the save-slot confirm dialog was "cleared" -- but re-reading that entry (§9.59 CW) shows the
+actual mechanism was unlinking a stuck type-`0x110` task node from the generic manager scheduler,
+*not* a button press being read and acted on. Re-reading the confirm-path-fix block
+(`PS2X_DISABLE_CONFIRM_PATH_FIX`, `ps2_runtime.cpp` ~line 4763) tells the same story from a
+different angle: it exists specifically because the real confirm callback
+(`entry_0022a590`) has *never* been reached naturally -- every prior successful run took the
+decline-callback dead end instead. **Every gate this recomp has passed through so far, boot
+through the save-slot confirm, was crossed via a mechanical/forced bypass, never via genuine
+player-input-driven progress.** Tonight's finding (zero pad syscalls, ever) is the other half of
+the same picture: this recomp has apparently never reached a point in execution where the game's
+own code tries to read a controller at all.
+
+**D. Reframes the investigation.** The open question is no longer "why doesn't `node+0x90` bit
+`0x20` respond to input" -- it's "why does this game never call `scePadRead`/`scePad2Read`, this
+far into boot, when a real PS2 running this disc obviously does." Two live possibilities: (1) pad
+reading is itself gated behind something this recomp's boot path never satisfies (in the same
+family as the SIF/IOP completion gaps `PS2X_SIF_IOP_STANDIN` already papers over) -- i.e. whatever
+code should be issuing the read call never runs because an earlier condition it depends on is
+false; or (2) this particular build of the game reads pad state through a mechanism that bypasses
+both named syscalls entirely -- a raw IOP RPC call under a different/unstubbed syscall number, or
+a shared-memory buffer the IOP continuously DMAs into that the EE peeks at directly without ever
+issuing a per-frame "read" call. **Next step: check whether any PADMAN-registered RPC server is
+invoked at all during this run** (this file already documents PADMAN completing its IRX
+load/start handshake at milestone 4d), and separately, check Ghidra for any xref to the raw
+syscall numbers for `scePadRead`/`scePad2Read` from guest code reachable in this execution window,
+to determine whether the guest ELF calls them at all versus simply never reaching that code path
+yet.
