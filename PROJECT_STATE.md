@@ -9411,3 +9411,33 @@ check whether the MIPS instruction stream plausibly continues coherently all the
 start -- a real function's disassembly won't look like garbage or like a repeating struct-shaped
 pattern; data misidentified as code often will. Do not reuse this cluster as a "found gameplay
 entity array" claim until that check is done.
+
+**AI. Correction to AH: the disassembly settles it -- `FUN_0020d620`'s boundary is correct, this
+is genuine code, not misidentified data. The real question is now why it ever changes at runtime,
+and the leading hypothesis is a legitimate overlay/code-streaming mechanism, not a bug.**
+Disassembled `0x20d620` via Ghidra (142 real MIPS/EE instructions). The exact bytes at the
+diff-hit offset decode cleanly and match the earlier decompile precisely: `0x20d680 lui v0,0x2d8`
+/ `0x20d688 ori a0,v0,0x6` / `0x20d68c ori a1,v0,0x5` reconstruct the decompile's
+`FUN_001ac560(0x2d80006, 0x2d80005, 4, ...)` call exactly. The whole instruction stream through
+`0x20d720` (well past the `0x300`-stride cluster's first slot) is coherent, valid code with no
+hint of garbage or data-shaped repetition. **Hypothesis (a) from section AH is ruled out.**
+
+This leaves the data genuinely puzzling in a different way: these are real instruction bytes, at
+an address inside the ELF's own static load image (`0x20d688 < 0x36F000`, the end of the
+`PT_LOAD` segment per the README's ELF table) -- not heap/BSS -- and yet `PS2X_SELF_RAM_DIFF`
+shows them changing between tick 7000 and tick 18000 in this session's own `ps2EntryRunner`
+process. Two explanations remain plausible, genuine hypotheses, not guesses to act on without
+more evidence: (1) **a legitimate overlay/code-streaming system** -- PS2 titles routinely DMA a
+new chunk of code+data over a reused address range as the player moves between areas, to fit
+inside 32MB; if the intro-to-gameplay handoff (sections AA-AG) triggers exactly this kind of
+area-load, finding it would be a genuinely exciting, positive signal that the recomp is
+progressing into new game content, not stuck; or (2) a bug in this session's own new
+`PS2X_SELF_RAM_DIFF` tool itself (an off-by-something in the snapshot/compare logic) producing
+false positives on a region that never actually changes. **Next, concrete, cheap check for a
+future round:** add a raw-byte dump (not just a diff) of `0x20d620-0x20d720` at tick 18000 from
+the live process, and feed those exact bytes back through Ghidra's disassembler (or manually
+decode a few MIPS opcodes by hand) -- if they decode as a *different*, equally coherent
+instruction stream, that's strong evidence for (1); if they look like non-code garbage or are
+byte-identical to the original (meaning the diff tool itself is wrong), that points to (2).
+Until that check runs, do not treat this cluster as either "found the gameplay content" or
+"confirmed a tooling bug" -- it is explicitly undecided.
