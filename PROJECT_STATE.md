@@ -9836,11 +9836,42 @@ reached via this round's live-state pad-release fix) -- the static identical-acr
 result means the game is genuinely holding at this screen, not transitioning through it, so this
 is a real stable checkpoint to resume investigation from.
 
-**Next, concretely:** (1) this is now the furthest confirmed-reproducible point in the game --
-resume the dialogue-advance thread (the real `+0xC` write, `FUN_002c68a0`'s caller, etc.) starting
-from this state rather than the old `0x2c54f0` plateau, since `mgr` itself has moved on from the
-save-slot/confirm dead end entirely; (2) investigate why the name-tag text renders garbled/noisy --
-could be a texture-upload timing issue worth its own check, or simply this capture tool's own PPM
-dump reading VRAM mid-upload; (3) `entry_00182c40` is now a bound Ghidra Function (done this round
-via the GUI's "Create Function" action) -- the same should be done for the caller of
-`FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
+**Identified exactly what `mgr`'s new settling point (`0x166360`) is, and why `PS2X_FORCE_NODE90_BIT20`
+has no effect on it.** `FUN_00166360` (bound Ghidra Function, `0x166360`-`0x16684b`) is a
+sub-state-machine dispatcher (`switch` on a `short` at `param_1+4`) whose case 0 calls
+`FUN_00166120` -- **the exact function CX continued 15/16 already named as the "phase-0 gate."**
+Decompiled `FUN_00166120` in full: its first check (`*(byte*)(param_1+0x90)` tested against
+**bit `0x08`**, not `0x20` -- confirmed by the actual shift amount in the decompile, `<<0x3c`
+(60), which isolates bit 3 of the byte once promoted to a 64-bit sign check, not bit 5) causes an
+*early return* (state -> 3) if set, bypassing everything after it -- including the *actual*
+`0x20`-bit check, which only happens deeper inside the `sVar1 == 0` sub-branch (confirmed via a
+different shift, `<<0x3a` = 58, correctly isolating bit 5/`0x20`). So forcing bit `0x20` can only
+matter if execution already reaches that specific sub-branch; **confirmed it currently doesn't**
+by testing it (`repro_check10`, same pad-release config plus `PS2X_FORCE_NODE90_BIT20=1`): the
+captured frames hashed byte-identical to `repro_check9`'s (no force), and `mgr`'s own poll-pointer
+trace settled at the identical tick (9864 vs. 10085/10134 -- consistent, not coincidence) -- the
+bit-20 force had zero observable effect. Likely cause: `PS2X_FORCE_NODE90_BIT20` forces bit `0x20`
+on the record at `0x32B6D0` (confirmed by its own code to be *mgr itself*, not a different
+record), but `FUN_00166120`'s `param_1` is some other object passed in by whatever calls it --
+possibly `mgr+0x30` (`0x488f30`) per the older BV-BZ note ("the real object is mgr+0x30, not mgr
+itself") for the *confirm-dialog* object specifically, not yet confirmed to be the same object
+`FUN_00166360`/`FUN_00166120` operate on here.
+
+**Added a new one-shot diagnostic, `PS2X_DUMP_166360_OBJECT=1`** (`ps2_runtime.cpp`, right before
+the existing `PS2X_MGRLIST_DUMP` block): the instant `mgr`'s poll fn first reads `0x166360`, dumps
+the live field values `FUN_00166120` actually reads (`+4` sub-state, `+0x76`, `+0x77`, `+0x7a`,
+`+0x90`, `+0x92`, `+0x93`) for *both* candidate base addresses (`mgr`=`0x488f00` and
+`mgr+0x30`=`0x488f30`), to settle empirically which one is the real object and what its actual
+live state is, rather than guessing further. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with `PS2X_DUMP_166360_OBJECT=1` on top of the working pad-release
+config and read the dumped fields -- that tells us directly which base address is real and
+exactly which of `FUN_00166120`'s early-return gates (bit `0x08` at `+0x90`, `FUN_002342d0()`,
+bit `0x80` at `+0x92`, bit `0x40` at `+0x93`, or the `+0x7a` byte) is the one actually firing, so
+the next fix targets the right condition instead of a guess; (2) this is now the furthest
+confirmed-reproducible point in the game -- resume the dialogue-advance thread (the real `+0xC`
+write, `FUN_002c68a0`'s caller, etc.) from here once (1) is answered, since `mgr` itself has moved
+on from the save-slot/confirm dead end entirely; (3) `entry_00182c40` is now a bound Ghidra
+Function (done this round via the GUI's "Create Function" action) -- the same should be done for
+the caller of `FUN_002c68a0` once it's located, instead of reading disassembly by hand through
+screenshots.
