@@ -9821,10 +9821,26 @@ condition this file hasn't named yet; not yet determined which. `repro_check8` h
 actually shows on screen -- `repro_check9`, same config plus `PS2X_FRAME_DUMP=10200,1500,6,break8`,
 is running now to get one.
 
-**Next, concretely:** (1) check `repro_check9`'s captured frames once it completes -- is this the
-dialogue box again, or new content past it?; (2) if new/further content, this is the actual
-forward-progress path this whole investigation needed, and work should resume chasing the real
-`+0xC` write from here, now that a reliable (if not yet fully understood) way exists to get past
-the confirm dialog; (3) `entry_00182c40` is now a bound Ghidra Function (done this round via the
-GUI's "Create Function" action) -- the same should be done for the caller of `FUN_002c68a0` once
-it's located, instead of reading disassembly by hand through screenshots.
+**`repro_check9`: same config plus `PS2X_FRAME_DUMP`, confirmed visually -- new content, not a
+repeat of the old dialogue box.** Re-ran with frame dumping on top of the exact `repro_check8`
+config; reproduced almost identically (release fired at tick 816 this time vs. 818, settled at
+`0x166360` at tick 10134 vs. 10085 -- consistent, not a fluke). All 6 captured frames
+(`game/break8_0000.ppm` through `_0005.ppm`, spanning ticks 10200-17700) are pixel-identical: a
+mostly-black frame with a stable UI element in the lower-right -- a name-tag/dialogue-box style
+bar with text on it (garbled/noisy in the capture, not legible, but clearly a real UI element, not
+render corruption -- consistent framing/position across all 6 captures rules out a transient
+glitch). Saved as `milestone_mgr_166360_nametag.png` (repo root). **This is new content, not the
+previously-documented `milestone_dialogue_box.png`** (that was reached via the old
+`childTaskUnlinkFix`-only path in a much earlier session; this is a different, further point
+reached via this round's live-state pad-release fix) -- the static identical-across-6-frames
+result means the game is genuinely holding at this screen, not transitioning through it, so this
+is a real stable checkpoint to resume investigation from.
+
+**Next, concretely:** (1) this is now the furthest confirmed-reproducible point in the game --
+resume the dialogue-advance thread (the real `+0xC` write, `FUN_002c68a0`'s caller, etc.) starting
+from this state rather than the old `0x2c54f0` plateau, since `mgr` itself has moved on from the
+save-slot/confirm dead end entirely; (2) investigate why the name-tag text renders garbled/noisy --
+could be a texture-upload timing issue worth its own check, or simply this capture tool's own PPM
+dump reading VRAM mid-upload; (3) `entry_00182c40` is now a bound Ghidra Function (done this round
+via the GUI's "Create Function" action) -- the same should be done for the caller of
+`FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
