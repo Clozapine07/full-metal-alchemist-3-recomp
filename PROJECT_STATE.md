@@ -7998,3 +7998,45 @@ handoff is known to complete.
 `0x166360` handoff observed in every baseline), leaving the lead-up chain completely undisturbed,
 so any effect on `node90`/`sub`/`phase` can be attributed cleanly to input during the actual stall
 rather than to interference with an earlier, unrelated gate.
+
+### 9.59 CX continued 21 -- clean, isolated sweep: input has zero observable effect during the stall; the input hypothesis is now the one that's disconfirmed
+
+**A. Confound successfully isolated.** With every scripted press moved to tick 9600+, the
+lead-up chain is undisturbed this time: `[mgrlist]` shows `poll0x166a40` at tick 8400 and
+`poll0x166360` at tick 9000 -- matching every clean baseline (CX continued 13-19) exactly, unlike
+the confounded run in CX continued 20.
+
+**B. Ten scripted presses, zero effect, across the entire post-handoff window.** Cross, Circle,
+Square, Triangle, Start, Select, R1, L1, Cross+Circle, and Cross+Start were each pressed once
+(40-frame holds) at ticks 9600/10000/10400/10800/11200/11600/12000/12400/12800/13200, followed by
+three long holds (200 frames, ~3.3 s each) of Cross, Circle, and Triangle+Circle+Cross together at
+13600/14000/14400, then three more quick presses through 15600. **`node90` stays `0x0` (bit `0x20`
+never sets), `sub` stays `0`, `phase` stays `0`, `pc` stays pinned at `0x2c54f0`, and `p2` stays
+frozen at exactly `140045` for every single one of these events, with no exception.** This is the
+same frozen signature as every prior unforced baseline -- not one scripted input, short or long,
+single or combo, produced any detectable change anywhere this diagnostic can see.
+
+**C. What this actually settles.** Combined with this file's own original §9.59 CX opening
+finding (`0x2c54f0`, the PC the EE sits at throughout the stall, is a bare `jr $ra` that never
+reads input itself) and tonight's CX continued 15-19 (nothing in `FUN_00166360`'s own case family
+or its lead-up chain can set the bit either), this cleanly-isolated sweep now rules out the
+leading hypothesis from CX continued 19: **input is not reaching this object at all, through any
+path this diagnostic can exercise.** This doesn't mean input is irrelevant to the real game (the
+original 0x2c54f0 freeze point not reading input was already known) -- it means the *search* for a
+live, reachable "set bit 0x20 on button press" code path should stop, because this experiment
+would have caught it if the override mechanism's effect ever reached anywhere relevant, and it did
+not, over sixteen separate press events spanning four different buttons, two combos, and three
+sustained multi-second holds.
+
+**D. Next step.** Since neither the state machine itself, its lead-up chain, nor live input can
+set this bit, the only two possibilities left are: (1) something entirely outside the per-tick
+loop this investigation has been watching -- an IOP-side RPC callback, an audio-completion
+interrupt handler, a DMA-complete callback -- writes it asynchronously and that handler is itself
+never firing in this recomp (an IOP-completion gap, in the same family as the SIF/DMAC/INTC gaps
+`PS2X_SIF_IOP_STANDIN` already had to paper over for boot); or (2) `scePadRead`'s real output
+never reaches this object because whatever code is *supposed* to forward it (distinct from the
+override mechanism used here, which writes pad state directly, not through `scePadRead`'s own
+path) is itself dead or unwired. The next concrete, tractable step is tracing whether anything in
+the live per-tick call graph during the stall actually calls a pad-read function at all -- if nothing
+does, (2) is confirmed and the real gap is upstream of this whole investigation, in whatever should
+be calling `scePadRead` and forwarding its result into this object.
