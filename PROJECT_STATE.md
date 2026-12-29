@@ -10039,12 +10039,30 @@ object for entirely different, function-specific purposes once `mgr`'s poll fn h
 `0x166360`'s own code. Forcing `+4=1` while `0x166b60` (not yet decompiled) owns that field for
 its own purpose corrupts it instead of helping. **Fixed: narrowed the gate to exact-match
 `0x166360` only** -- the one state actually decompiled and understood in this whole investigation
--- rather than the full chain. Rebuilt; not yet run.
+-- rather than the full chain. Rebuilt and ran (`repro_check20`, 500s): **no crash this time,
+`mgr` reaches `0x166360` normally (tick 9788, consistent with every prior successful run), and
+the force takes effect safely** -- `+4=1` persists for the entire rest of the run on `0x488f00`,
+confirmed via the periodic tracer. `+2` still never advances past `0`, and `+0x76`/`+0x77` read
+`0x0` throughout, which doesn't match what the decompiled logic predicts for `sVar1==1` (it should
+set `+0x77=1` on the very first tick it sees that state) -- an open discrepancy, not yet
+explained (possibly a field-size/alignment mismatch in this diagnostic's own reads, or the
+function genuinely isn't reached the way the decompile suggests).
 
-**Next, concretely:** (1) run with the now exact-match-gated `PS2X_FORCE_SUBSTATE4=1` -- this
-should finally be both correct (confirmed address) and safe (exact state match, no cross-function
-field reuse); (2) once a reliable forcing method is confirmed working, go back to finding what
-*naturally* sets `+4`/bit `0x20` of `+0x90` (this investigation's original goal before the
+**Despite that, the rendered frame DID change -- real, new, different content again.** Captured
+frames (`break20_0000..0004.ppm`) are stable/identical across the whole capture window but
+**pixel-different from `milestone_dialogue_prompt_icon.png`**: the button-prompt icon and its
+accompanying text are now gone, leaving only the name-tag box, redrawn with a different style
+(double horizontal lines, gold/red coloring) from before. Saved as
+`milestone_dialogue_nametag_styled.png` (repo root). **This is the furthest-confirmed state yet**
+-- forcing `+4` on the correct, verified object continues to produce genuine forward progress in
+the actual rendered dialogue UI, even though the exact mechanism (`+2`'s own advance) remains
+unexplained.
+
+**Next, concretely:** (1) investigate why `+0x76`/`+0x77` don't change despite `sVar1==1` holding
+every tick -- re-verify the diagnostic's own field offsets/alignment are exactly right, since the
+visual change proves *something* in this code path is executing even if these two specific bytes
+aren't what the trace shows; (2) once `+2` can be made to advance for real, resume the search for
+what *naturally* sets `+4`/bit `0x20` of `+0x90` (this investigation's original goal before the
 base-address detour) so a real fix can replace the forced diagnostic; (3) `entry_00182c40` is now
 a bound Ghidra Function (done earlier this round via the GUI's "Create Function" action) -- the
 same should be done for the caller of `FUN_002c68a0` once it's located, instead of reading
