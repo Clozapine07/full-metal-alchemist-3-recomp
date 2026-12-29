@@ -8135,3 +8135,67 @@ similar wait call, and if so, on which semaphore, using the same live-thread-sta
 (`PS2X_THREAD_DUMP`) already built for this project's earlier boot-stage investigations, extended
 to show the main-loop thread's own wait state specifically rather than only the ones already
 instrumented.
+
+### 9.59 CX continued 24 -- full thread dump taken, and the real pad-read gate found by reading the main loop directly: an SIF RPC call that likely never gets answered
+
+**A. Thread dump result: revises, not confirms, CX continued 23's framing.** `PS2X_THREAD_DUMP`
+during the stall shows `runningThreadId=0`, but no listed kernel thread has id `0` -- the snapshot
+only enumerates threads 1-10 (user-created via `CreateThread`), all of which are `Waiting` (status
+2) or, for thread 1, `Dormant` (status 5; `EeThreadStatus` order is
+`Running,Ready,Waiting,WaitingSuspended,Suspended,Dormant`). The code actually executing belongs
+to an implicit primordial thread the scheduler's own snapshot doesn't enumerate -- i.e. **CX
+continued 23's claim that "the main-loop thread never gets scheduled" was imprecise: there is no
+separate main-loop *kernel* thread to schedule. `FUN_0012caf0` (called once from `entry`, never
+returning) almost certainly *is* this primordial context, and its own call tree descends directly
+into the frozen state**, which the next finding confirms directly.
+
+**B. Read `FUN_0012caf0` in full via Ghidra.** Its tail is one infinite `do { ... } while(true)`
+loop, and the relevant two lines are unconditional and adjacent:
+```
+FUN_00154f10();   // the pad-read chain
+FUN_001612c0();   // the manager scheduler -> ... -> FUN_00166360 (the frozen state machine)
+```
+Since `FUN_001612c0`'s descendant is confirmed running every tick (`PS2X_MGRLIST_DUMP`), and this
+line runs unconditionally just before it in the same loop body, `FUN_00154f10()` -- and therefore
+`scePadRead` -- *should* also run every tick. This directly conflicts with CX continued 22's
+"zero pad syscalls, ever" finding, so the gate has to be inside the call chain itself.
+
+**C. Found it: `FUN_00154f90` (two levels into `FUN_00154f10`) has a one-time-init guard that
+never succeeds, so it returns before ever reaching the real syscall.**
+```
+if ((*(uint *)(param_1 + 0x40) & 1) == 0) {
+    lVar6 = FUN_00118bb8(port, slot, statePtr);
+    if (lVar6 != 1) { return; }             // <-- bails out, EVERY call, forever
+    *(uint *)(param_1 + 0x40) |= 1;          // only reached once FUN_00118bb8 succeeds
+}
+... FUN_00118f08(...) ...                     // the real scePadRead syscall (config/fma3_analyzer.toml:
+                                               //   "scePadRead@0x00118F08") -- never reached
+```
+Because the "already initialized" bit is only ever set *after* a successful call, a single
+failure repeats this exact early return on literally every subsequent call too -- which is
+consistent with CX continued 22's uncapped, tick-stamped probe seeing zero `scePadRead` calls
+across the entire run, not just the stall window.
+
+**D. `FUN_00118bb8` is an SIF RPC call, using this project's own already-identified
+`SIF_CMD_RPC_CALL` constant.** Decompiled in full: it builds an RPC client via
+`FUN_0010b9f0(0x32e400)`, then calls `FUN_0010c068(..., param_4, ..., param_6, ..., 0)`, which
+itself calls `FUN_0010b5d0(0xffffffff8000000a, ...)` -- **`0x8000000a` is the exact `SIF_CMD_RPC_CALL`
+value this file's own much earlier boot-RPC work (§9.x, lines around 582-2291) already identified
+and handled for other RPC clients.** `FUN_0010c068` `CreateSema`s, sends the RPC, `WaitSema`s for
+the reply, then `DeleteSema`s; if the send itself fails it returns an error code without ever
+waiting. `FUN_00118bb8` only returns `1` (success) if this whole round trip succeeds -- **if this
+specific RPC client (`0x32e400`, almost certainly the PADMAN pad-port-open RPC, distinct from
+whatever client milestone 4d's "DS2 detect/config handshake" already covers) never gets bound or
+never gets answered under `PS2X_SIF_IOP_STANDIN`, this is exactly the gate that keeps `scePadRead`
+from ever being reached -- which would explain the *entire* dialogue-advance investigation
+(CX continued 11-23) as a downstream symptom of one upstream IOP-completion gap, in the same
+family as every other SIF/IOP gap this recomp has had to paper over at boot.**
+
+**E. Next step, the clearest and most concrete of the whole session.** Trace what RPC client/
+server `0x32e400` actually is (its registered function number, compared against PADMAN's already-
+documented bind in milestone 4d), and check live via the existing `sceSifSetDma`/RPC tracing this
+file's own boot work already built whether this specific call ever completes under
+`PS2X_SIF_IOP_STANDIN`, or whether it's a distinct RPC client the stand-in doesn't yet answer. If
+confirmed, the fix is extending `PS2X_SIF_IOP_STANDIN` (or a dedicated, narrower stand-in) to also
+answer this specific pad-port-open RPC -- which, if correct, would be the first fix in this whole
+investigation that could plausibly unblock Gate 3 directly, rather than another narrowing step.
