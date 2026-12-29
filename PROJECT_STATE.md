@@ -9310,3 +9310,35 @@ this specific script (Cross/Start mash) has nothing further to teach about the i
 Next step for finding the real dialogue system remains the live PCSX2 memory-diff approach
 (tooling built this session, opportunistic on the user's play sessions), not more pad-script
 tuning against this already-idle node.
+
+**AF. Closing the multi-session bit-0x08 search: case `0xE`'s inline logic (the one item section
+M left unchecked) does NOT set it either -- the entire `FUN_00166360` case-family dispatcher has
+now been exhaustively read and contains no bit-0x08 setter anywhere.** Decompiled
+`FUN_00166360` in full via Ghidra. Case `0xE`'s inline code (no separate function -- it's inline
+in the dispatcher itself, states 0/1/2 via `node+4`) only ever touches `+0x93` (clears bit `0x10`)
+and calls `FUN_00161220` (install next poll handler), `FUN_00161090(0x2050)` (event-queue check,
+same primitive as the already-ruled-out `FUN_00165920` path), and `FUN_001e3020`; it never reads
+or writes `+0x90` at all. Combined with sections H-M (every other case handler already checked),
+**the complete case-handler family (cases 0-0xE, all ~15 of them) has now been read start to
+finish and none of them ever sets bit 0x08 of the raw head node's own `+0x90`.**
+
+**This, combined with today's live PCSX2 ground truth (section AA -- this exact node is
+completely idle during real in-game NPC dialogue, button presses included), closes the question
+left open since CX continued 15 with a clean, well-supported conclusion: bit 0x08 is very likely
+either (a) set by code entirely outside this object's own state-machine case family -- i.e. some
+other subsystem pokes `node+0x90` directly rather than going through any of `FUN_00166120`
+through `FUN_00164ac0`/case `0xE` -- or (b) genuinely dead/unreachable in this specific title's
+content, a leftover mechanism from whatever earlier game in this engine family originated the
+code. Given today's reframe that this whole node is the one-time intro-exit task (not general
+dialogue), (b) is now the more likely explanation: the bit-0x08 "end this scene" trigger may
+simply never be exercised by this game's actual intro content, regardless of input.**
+
+**Recommendation to any future round picking this up:** do not re-read the case-handler family
+again (exhaustively done, sections H-M + AF) or re-litigate bit-08-vs-0x20 (settled, section K).
+If general in-game dialogue turns out to need recomp fixes, it is almost certainly a *separate*
+object/state-machine from this one and needs its own fresh live-hardware correlation (tooling
+ready: `tools/pine_diff.py`/`pine_isolate.py`). **Process note for future sessions: this file is
+9300+ lines with an extremely detailed multi-session history under the "CX continued 15-33"
+heading that a context-compaction summary can easily fail to surface -- always run
+`grep -n "^### \|^\*\*[A-Z]\."` over the whole file before assuming where an investigation's
+frontier actually is, rather than trusting a carried-forward summary alone.**
