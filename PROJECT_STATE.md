@@ -9626,3 +9626,114 @@ AK/AM already closed. Both named blockers (Ghidra GUI access for ~18-19 unbounde
 live PCSX2 at the dialogue screen) remain the only two ways forward on the dialogue-advance thread,
 reconfirmed live rather than assumed stale. No code changed this round; this entry exists so a
 future session doesn't re-spend time re-deriving the same two negative checks.
+
+**AN correction, same session: the "live PCSX2 needed" half of AN's conclusion above is wrong --
+this project already has a working, on-by-default, fully headless path to the stuck dialogue box,
+documented in the much older CW/CX sections of this same file (`§9.59` proper, before "CX
+continued") and simply not connected to AK-AN's framing.** Re-reading that older stretch (the
+`BQ`-`CX` lettered run, 2026-12-27/28) found: `childTaskUnlinkFix` (on by default, env-gated off
+via `PS2X_DISABLE_CHILDTASK_UNLINK_FIX`, still present and unchanged in `ps2_runtime.cpp`) unlinks
+a permanently-stuck type-`0x110` child-task node after 300 ticks, which is what let `mgr` break out
+of the save-slot/confirm-dialog dead end (BV-CM) into a real, rendered, in-game dialogue box --
+screenshot already on disk (`milestone_dialogue_box.png`, `game/scene_dialogueadv4_*.ppm`), reached
+purely via `PS2X_PAD_FORCE`/`PS2X_PAD_SCRIPT` pad injection in the standalone recomp process, no
+PCSX2 involved. AK-AN's own target -- the `entry_002c6e10`/`FUN_00184040`/state-`0x1900`-`0x190B`
+object -- is this exact same dialogue box, not a separate, PCSX2-only target; CX/CX-continued-1-11
+already did the first round of static tracing on it before Ghidra went down for that stretch and
+the investigation (reasonably, at the time) pivoted to the unrelated `0x488f00` intro-exit node
+that CX continued 15-33/AA-AM spent this whole session on. **So the real standing blocker was never
+"we need PCSX2 or computer-use" -- it was "re-read this file's own older BQ-CX section before
+assuming no headless repro exists."** Correcting this for the record rather than leaving AN's wrong
+half standing.
+
+**Independent cross-check of CX's own dispatch-table derivation (no new finding, but confirms CX's
+numbers rather than second-guessing them from a worse starting point).** Read raw bytes at
+`0x313860` (the 32-entry per-tick dispatch table `entry_00182c40` indexes by `(*(s0+0xC)>>8)&0xFF`)
+and at table slot 25 (`0x313860+25*4 = 0x3138c4`, value `0x00321900`) directly via the Ghidra
+bridge. Slot 25 is a null-terminated 7-entry array (`0x2c6e10, 0x2c6df0, 0x2c68a0, 0x2c5680,
+0x2c5630, 0x2c5610, 0x2c5500, 0`), and the 9th word past its base (`+0x20`, one slot past the
+null terminator) is `0x002c54f0` -- exactly the handler CX reported ("index 25's entry resolves,
+through +0x20 on the table's struct pointer, to handler 0x2c54f0, a single jr $ra"). This matches
+CX's own finding independently; no correction needed to that part of the chain, and manual
+hex-arithmetic re-derivation past this point was deliberately abandoned (this project has been
+burned by exactly this kind of by-hand address math before -- CW's own correction, CX continued
+30 -- and `entry_00182c40` itself is not a Ghidra-bounded Function, so there is no decompiler
+cross-check available for anything deeper than this one data-table read without the same
+unbounded-region problem AK/AM already hit).
+
+**Re-run of the `childTaskUnlinkFix` repro this round did NOT reproduce the dialogue box --
+status downgraded from "confirmed working" to "unconfirmed, needs CV's confirm-path fix
+re-checked."** Two probes: `repro_check` (invalidated by a malformed 2-field
+`PS2X_FRAME_DUMP` value -- `strtoul` silently fails on the non-numeric 2nd field, so the dump used
+the default `frame_dump` prefix and never actually fired this run) and `repro_check2` (correct
+4-field `PS2X_FRAME_DUMP=8600,2000,5,repro_check2`, plus `PS2X_MGR_STATE_TRACE=1`). `repro_check2`
+shows `mgr` reaching `0x22a5b0` at tick 1695, then transitioning only 16 ticks later (tick 1711) to
+`0x22e880` -- the **decline** branch (`entry_0022a580`), not the 300+-tick stall needed for
+`childTaskUnlinkFix`'s own head-change timer to arm. The full 106-line state trace shows `mgr`
+cycling the same 9 states CP-CQ characterized as the pre-fix dead-end loop, and **zero**
+`[childTaskUnlinkFix]` log lines, despite `PS2X_DISABLE_CHILDTASK_UNLINK_FIX` not being set. CW's
+own breakthrough-run writeup explicitly set `PS2X_DISABLE_CONFIRM_PATH_FIX=1` ("to observe natural
+dispatch alone") -- `repro_check`/`repro_check2` did not set that var, which is the likely actual
+discrepancy; CV's separate confirm-path fix (`ps2_runtime.cpp` ~4938-4990, not yet read past the
+`grep` hit) may force `mgr` down a path that never lets the type-`0x110` node sit stuck long enough.
+**Open, unresolved: read `PS2X_DISABLE_CONFIRM_PATH_FIX`'s full logic and re-run with it set to
+match CW's own documented conditions before trusting the headless repro again.**
+
+**This round's Ghidra-GUI work (`mcp__computer-use__*` tools became available this session,
+unblocking direct interactive access instead of the read-only HTTP bridge alone).** Launched
+Ghidra's real GUI (`tools\ghidra\ghidra_12.2_PUBLIC\ghidraRun.bat` with `JAVA_HOME` set; the
+previous bridge-only process had died, confirmed via `Get-Process javaw` showing none running and
+`curl` to port 8080 refusing before relaunch) and drove it directly via `request_full_control` +
+`Go To` (address `0x182c40`). This gives verbatim, ground-truth disassembly of `entry_00182c40`
+(the per-tick dispatcher AK/AM/CX could never get a decompile or disassembly of, since it is not a
+Ghidra-bounded Function -- reached only via `b`/computed jump, confirmed again this round:
+`decompile_function?address=0x182c40` still returns `FUNCTION_NOT_FOUND`). Exact listing read from
+the GUI (not re-derived by hand):
+```
+LAB_00182c40:                      ; XREF: 00182c2c (unconditional branch)
+00182c40  jal   FUN_001aa210
+00182c44  move  a0,s0             ; delay slot: a0 = s0 (the object itself)
+00182c48  lhu   v1,0xc(s0)        ; v1 = the dialogue object's +0xC halfword
+00182c4c  lui   v0,0x31
+00182c50  addiu v0,v0,0x3860      ; v0 = 0x313860 (dispatch table base)
+00182c54  sra   v1,v1,8           ; v1 = high byte of +0xC (arithmetic shift)
+00182c58  andi  v1,v1,0xff
+00182c5c  sll   v1,v1,0x2         ; word index -> byte offset
+00182c60  addu  v0,v0,v1          ; v0 = &table[category]
+00182c64  lw    v0,0x0(v0)        ; v0 = table[category]            (slot 25 = 0x321900, confirmed)
+00182c68  lw    v0,0x20(v0)       ; v0 = *(table[category] + 0x20)  (the "+0x20 indirection" CX found)
+00182c6c  beq   v0,zero,LAB_00182c80
+00182c70  nop
+00182c74  jalr  v0                ; call the resolved per-tick handler
+00182c78  move  a0,s0
+00182c7c  nop
+```
+This is an exact, GUI-verified match for CX's prior claim and this round's own independent
+raw-byte re-derivation (both already in this file above) -- no correction needed, just now backed
+by a real disassembly instead of hand-decoded hex.
+
+**New this round: `FUN_001aa210` (called unconditionally, every tick, BEFORE the table dispatch --
+not gated on category at all) decompiled and ruled out as the `+0xC` writer.** It reads `+0xC`
+(`(*(ushort*)(param_1+0xc) & 0xff00)` as one of several equality checks) but never writes it; it
+only reads an input/button-state field at `+0x10c` and a few flags (`+0x35c`, `+0x40e`) to
+conditionally reset-or-increment an idle/AFK-style counter at `+0x552`, capped at 10000. Not the
+mechanism. Ruled out, not guessed.
+
+**New this round: the dispatch table's per-category struct has at least two distinct callback
+slots, not one.** `xrefs_to(0x313860)` (the table base) returns 7 real callers beyond the
+`0182xxxx` dispatcher cluster: `FUN_0017f3d0`, `FUN_0017dd40`, `FUN_0017d480` (two call sites),
+`FUN_0017d600`, `FUN_0017d690`, `FUN_00184910`. Decompiled `FUN_0017d480`: it is a cursor/selection
+-changed notifier (`param_2`/`param_3` read like menu cursor X/Y, clamped `<3 -> 0`) that calls
+`table[category] + 0x1c` (not `+0x20`) when either coordinate changes -- confirming the per-category
+struct has a `+0x1c` "cursor move" callback distinct from the `+0x20` "per-tick state" callback
+already traced. Still does not touch `+0xC` itself. The remaining 5 untraced callers
+(`FUN_0017f3d0`, `FUN_0017dd40`, `FUN_0017d600`, `FUN_0017d690`, `FUN_00184910`) are the next
+concrete, non-speculative leads for finding where `+0xC` is actually written -- not yet checked.
+
+**Next, concretely:** (1) read `PS2X_DISABLE_CONFIRM_PATH_FIX`'s code and re-run the repro with it
+set, to get the headless dialogue-box repro back to a confirmed-working state; (2) decompile the
+5 still-untraced `0x313860` callers above, looking specifically for a direct or computed write to
+offset `0xC` on the same object type; (3) now that the Ghidra GUI itself is interactively
+controllable, use its own "Create Function" action on `entry_00182c40` and the other ~17-18
+previously-unbounded regions so the HTTP bridge's `decompile_function`/`get_function_xrefs` work on
+them directly, instead of reading disassembly screenshot-by-screenshot.
