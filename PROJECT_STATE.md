@@ -8087,3 +8087,51 @@ load/start handshake at milestone 4d), and separately, check Ghidra for any xref
 syscall numbers for `scePadRead`/`scePad2Read` from guest code reachable in this execution window,
 to determine whether the guest ELF calls them at all versus simply never reaching that code path
 yet.
+
+### 9.59 CX continued 23 -- found the real call chain to scePadRead; it's the main loop itself, and it appears to never get scheduled during the stall
+
+**A. The guest ELF genuinely does call `scePadRead` -- traced the whole chain via `get_xrefs_to`.**
+`config/fma3_analyzer.toml` maps `scePadRead@0x118F08`. Its one caller is `FUN_00154f90`, called
+unconditionally from `FUN_00154f10`, called unconditionally from `FUN_0012caf0`. **`FUN_0012caf0`
+has exactly one caller: `entry` (`0x100008`) at `0x1001B8`** -- this is the exact CRT boot call
+site this file's own original, much older §9.80 boot documentation already recorded ("The CRT
+`0x10012C` calls `0x12CAF0` at `0x1001B8`"). `FUN_0012caf0` is the game's main per-frame loop,
+called once from the CRT and never returning, and it is the *only* code path to `scePadRead`.
+
+**B. It is conspicuously absent from every clean stuck-baseline PC sample.** CX continued 20's
+confounded sweep run showed `pc` cycling through a small set of addresses Ghidra confirms are all
+inside `FUN_0012caf0`'s own body (`0x0012caf0`-`0x0012cf23`) -- but every clean baseline all night
+(CX continued 13-19, 21, this entry's own `padcalls_probe2`) shows `pc` pinned at `0x2c54f0`,
+never once inside `0x12caf0`'s range. Given this recomp's cooperative EE-thread model only ever
+executes one context at a time, this is a real, falsifiable claim: **the thread that owns the
+main loop (and the only reachable path to pad input) does not get scheduled at all during the
+clean stall, while whatever thread drives `FUN_00166360`'s scene state machine evidently does.**
+
+**C. Why the confounded sweep run differed, now explained rather than just observed.** CX
+continued 20's early button presses must have disrupted something upstream enough to let the
+main-loop thread get scheduled at least some of the time (consistent with `p2`/`dma` climbing
+there, unlike the frozen baseline) -- at the cost of knocking the scene driver off its normal
+progression (stuck at `0x22e000` instead of reaching `0x166360`). That run's "pc isn't frozen"
+observation wasn't evidence of forward progress after all; it was evidence that disturbing the
+pre-handoff chain changes *which thread gets CPU time*, which is itself a clue about scheduling,
+not about dialogue advancement.
+
+**D. This reframes the whole CX investigation once more, and ties it to this project's own
+standing, pre-CX diagnosis.** This project's own memory/notes (outside this file, from earlier
+boot-root-cause work) already flagged "unsignaled event semas" as the next thread to pull after
+the priority-0 scheduler fix landed. Tonight's finding is the same shape at a later point in
+execution: a thread (here, the main loop) that should run every frame and should be the one
+reading pad input appears to simply never get its turn while the scene-driver thread holds the
+CPU. If the scene-driver thread never yields, blocks on, or signals whatever the scheduler needs
+to give the main-loop thread another turn, no amount of forcing bits inside the scene object
+(CX continued 15-19) or injecting pad data into the syscall stubs (CX continued 21-22) could ever
+matter, because the code that would read and act on that data is never running in the first
+place.
+
+**E. Next step.** Identify which of the 10 live EE threads owns `FUN_0012caf0`'s loop (likely the
+one created earliest/first, consistent with "called once from `entry`"), and what it's doing /
+blocked on during the stall -- most directly, check whether it's sitting in a `WaitSema` or
+similar wait call, and if so, on which semaphore, using the same live-thread-state diagnostics
+(`PS2X_THREAD_DUMP`) already built for this project's earlier boot-stage investigations, extended
+to show the main-loop thread's own wait state specifically rather than only the ones already
+instrumented.
