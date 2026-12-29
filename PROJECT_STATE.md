@@ -9914,10 +9914,42 @@ attempt at advancing past the icon should NOT use any pad input at all while sit
 state machine is actually waiting on, consistent with how the `FUN_002c68a0`/`0x22a5b0` plateau
 was eventually understood.
 
-**Next, concretely:** (1) `entry_00182c40` is now a bound Ghidra Function (done this round via
-the GUI's "Create Function" action) -- the same should be done for the caller of `FUN_002c68a0`
-once it's located, instead of reading disassembly by hand through screenshots; (2) fully
-decompile the rest of `FUN_00166360`'s switch (only `FUN_00166120`/case 0 read so far) and
-`FUN_00165d90`/case 1, to find the real non-input condition this state machine is gated on,
-following the `PS2X_FORCE_NODE90_BIT20` precedent (force the bit, verify by rendered content, not
-just code-path) once a real candidate bit/field is identified.
+**Full decompile of `FUN_00166360` obtained and read.** It's a do/while loop that keeps
+re-entering `switch(*(short*)(iVar6+2))` (13 cases, 0-0xd) as long as the active case's handler
+returns non-zero, so a single call can chain through several cases in one tick; it stops (returns
+0) once a handler reports "nothing more to do this tick." `FUN_00166120` (case 0) itself has its
+own sub-state at `+4` that climbs 0 -> 1 -> 2 across *multiple ticks* before finally setting
+`+2=1` (handing off to case 1, `FUN_00165d90`) once `FUN_00136d80()==0 && +0x77!=0`. This means a
+one-shot dump at the first tick mgr reads `0x166360` can never show this progression -- added
+`PS2X_TRACE_166360_PROGRESS` (periodic, every 300 ticks) to watch it over the whole run instead.
+
+**Ran the periodic tracer (`repro_check14`, 500s): found the bit-20 force is NOT actually working
+on `FUN_00166120`'s real object at all.** `+2` and `+4` on the `mgr` candidate (`0x488f00`) stay
+at `0` for the entire ~17700-tick trace, despite `+0x90` being forced every tick -- flatly
+contradicting the bit-math analysis (bit `0x20` forced should set `+4=1` immediately). Traced the
+contradiction to its root: **decompiled `FUN_00161560`** (the manager-registration function
+`PS2X_MGRLIST_DUMP`'s own layout comment cites) and found it **returns `allocBase + 0xc`** to its
+caller, while the list head it links (`piGpffff8660`, the chain `0x32B6D0` ultimately points
+into) stores the **unadjusted** `allocBase`. So walking the list (as `PS2X_MGRLIST_DUMP` and every
+address this investigation has used do) gives the raw allocation base, but the actual object
+pointer handed to consumers -- almost certainly what `FUN_00166360`/`FUN_00166120` receive as
+their own `param_1` -- is `allocBase + 0xc`. **Every field offset used in this entire thread
+(`+0x90`, `+0x92`, `+0x93`, `+2`, `+4`, `+0x76`, `+0x77`, `+0x7a`, etc.) was computed against the
+wrong base the whole time.** The "new rendered content" from section AU's force was real (frames
+did change), but can't have been caused by the mechanism believed at the time -- more likely a
+side effect of corrupting some other field that happens to live at `mgr+0x90` coincidentally, not
+the dialogue object's own real `+0x90`.
+
+Added the corrected candidate (`mgr+0xc` = `0x488f0c`, with field offsets applied from there) to
+both `PS2X_FORCE_NODE90_BIT20` (forces `+0x90` on all three addresses now: `0x488f00`, `0x488f30`,
+`0x488f0c`) and `PS2X_TRACE_166360_PROGRESS` (now prints both the `mgr` and `mgr+0xc` bases side
+by side). Rebuilt; not yet run.
+
+**Next, concretely:** (1) run the corrected tracer -- if `mgr+0xc`'s `+2`/`+4` actually advance
+over time now, that confirms `0x488f0c` as the real object and the dialogue-advance mechanism can
+finally be traced on the right memory; if it still doesn't move, the object isn't `mgr`-derived at
+all and `param_1` needs to be found by disassembling the actual call site (the `jalr` through
+`mgr+8`) to see what register truly holds it, rather than guessing further from list-walking
+code; (2) `entry_00182c40` is now a bound Ghidra Function (done earlier this round via the GUI's
+"Create Function" action) -- the same should be done for the caller of `FUN_002c68a0` once it's
+located, instead of reading disassembly by hand through screenshots.
