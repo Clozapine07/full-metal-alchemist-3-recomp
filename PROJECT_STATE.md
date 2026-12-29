@@ -9469,3 +9469,53 @@ address first, the way this section did, before trusting any of its output), or 
 favor of resuming the live-PCSX2 diff approach (`tools/pine_diff.py`) once the user is next
 playing, since that tooling's batching/diffing logic was independently verified byte-correct
 earlier today (section Z) in a way this new in-process tool was not.
+
+**AK (2026-12-29): full static sweep for the dialogue-advance write (`object+0xC: 0x1900 ->
+0x1901`) comes back negative -- ruling out the "simple inline increment" hypothesis, not closing
+the search.** Ghidra's GUI+HTTP bridge (`127.0.0.1:8080`) was reachable again this round despite
+the MCP connector itself still reporting `CONNECTION_CLOSED` -- confirmed via `program_info` and
+used for everything below. First pulled `xrefs_to(FUN_00184040)` (the function CX continued 7
+identified as mutually re-entrant with `entry_002c6e10`): 39 callers, 21 resolve to named
+`FUN_...` functions (all unrelated setup/load routines on inspection), 18 are call sites inside
+regions Ghidra has never bounded as a Function (the same "entry_XXXXXXXX" shape documented since
+CW/CV) and so can't be decompiled or disassembled through the bridge's normal endpoints.
+
+Rather than hand-decode MIPS one instruction at a time, wrote a small R5900 word decoder
+(`tools/` scratch, not checked in) and used the bridge's `read_memory` (capped at 4096
+bytes/call) to pull and decode every instruction word across the whole mapped static region
+(`0x100000`-`0x32b480`, confirmed by binary-searching the Ghidra image's own mapped/unmapped
+boundary -- 568,608 words total). Two sweeps:
+
+1. **Literal `li reg,0x1901` (addiu/ori with rs=zero) followed within 12 instructions by a
+   store of that same register to offset `0xC`:** zero hits anywhere in the whole mapped region.
+   Rules out the dialogue state being set via a single direct literal-then-store, the simplest
+   possible implementation.
+2. **Broader: any `lhu/lh/lw reg, 0xC(base)` followed by `addiu reg,reg,{1..4}` followed by a
+   store of that register back to `0xC(base)` (a generic "read field at +0xC, increment, write
+   back" shape, matching what an actual state-advance would need if it increments rather than
+   sets an absolute value):** 4 hits total. Checked every one via `decompile_function`:
+   - `0x15b4dc`/`FUN_0015b4c0`: a generic linked-list node lookup-by-id that bumps a refcount
+     (`piVar1[3]`) at that node's own `+0xC` -- a registration/refcount list, not dialogue state.
+   - `0x2c2890`: inside an unbounded region (no Ghidra function), same shape as the 18 unresolved
+     callers above; not independently checkable through the bridge, left open.
+   - `0x2c2890`'s sibling `0x2cbb30`/`FUN_002cb800`: a footstep/dust-trail particle-and-sound
+     effect state machine (`param_1[1]` cycling 0-3, computing foot-plant positions via
+     `FUN_001248c8`/spawning via `FUN_002cd000`, playing a footstep sound via `FUN_0017c020`)
+     that happens to keep its own 0-3 step counter at `param_1[3]`, i.e. `+0xC` -- confirmed
+     unrelated to text/dialogue by full decompile read, not just by address proximity.
+
+**Conclusion: this rules out the whole class of "inline literal or increment write to +0xC"
+implementations across every instruction in the game's mapped code, not just near the known
+dispatcher call sites.** Whatever actually advances the dialogue object's state is either (a)
+written through an indirect/computed store (a function-pointer callback resolved at runtime, the
+same shape CX continued 4-6 already found for the audio-ready case, AZ, and CT/CU) rather than a
+static instruction this kind of sweep can see, or (b) lives in one of the 18-19 Ghidra-unbounded
+regions this bridge can't decompile without manually defining a Function there first (not
+attempted this round -- no `create_function`-equivalent endpoint is exposed by the bridge; would
+need the Ghidra GUI's own Window menu by hand). Static analysis via this bridge has now been
+pushed about as far as it reasonably goes on this specific question, consistent with the
+project's own standing conclusion from CX continued 4-7. **Next, best step: live-diff
+`tools/pine_diff.py` against the real dialogue object's `+0xC` field the moment the user's PCSX2
+session is actually sitting at the stuck dialogue-box screen** (confirmed reachable again this
+session -- PINE on `127.0.0.1:28011` responded live, but the tracked addresses read back as
+unallocated, meaning the session was at boot/title, not yet at the target screen, when checked).
