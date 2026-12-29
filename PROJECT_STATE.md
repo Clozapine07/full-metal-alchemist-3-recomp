@@ -9981,13 +9981,38 @@ tick 0** -- `PS2X_FORCE_NODE90_BIT20` happened to not crash doing this (probably
 `+0x90` byte write is more survivable than corrupting a `+4` field something else reads as an
 index/pointer), but that was luck, not a safe pattern to repeat.
 
-**Next, concretely:** (1) re-run with the now-gated `PS2X_FORCE_SUBSTATE4=1` (plus the existing
-working pad-release config) and compare rendered frames against
-`milestone_dialogue_prompt_icon.png` -- if a candidate shows new content, that pins down the real
-base and this becomes the primary lever going forward instead of the `+0x90` bit route; if none
-do either, the object is likely not `mgr`-derived at all, and `param_1` needs to be found by
-disassembling the actual call site (the `jalr` through `mgr+8`) to see what register truly holds
-it, rather than guessing further from list-walking/registration code; (2) `entry_00182c40` is now
-a bound Ghidra Function (done earlier this round via the GUI's "Create Function" action) -- the
-same should be done for the caller of `FUN_002c68a0` once it's located, instead of reading
+**Re-ran the now-gated force (`repro_check17`): crashed again** -- same symptom as before (a
+`[guest-branch:missing-target]` JALR through garbage, this time `0x40000000` instead of
+`0xc0000000`), this time from inside the gated chain itself (at `0x166b60`, one of the states the
+gate explicitly allows). Both crashes trace through the identical call site, `0x161394`. **Root
+cause finally found properly, by disassembling the crash site instead of guessing further:**
+`0x161394` is inside `FUN_00161240` -- the same function `FUN_00166850` calls as
+`FUN_00161240(0x166360)`. Disassembled `FUN_00161240` directly: it's a 3-instruction stub --
+`lw v1,-0x799c(gp); jr ra; sw a0,0x8(v1)` -- i.e. `(*(uint32_t*)(gp-0x799c))[+8] = a0`. **This is
+"SetCurrentManagerPollFn", and `gp-0x799c` (gp confirmed `0x333070` from both crash dumps)
+resolves to `0x32B6D4` -- a GLOBAL POINTER VARIABLE holding whichever manager is currently being
+dispatched, not a fixed object address at all.** `0x32B6D4` sits immediately next to `0x32B6D0`
+(`PS2X_MGRLIST_DUMP`'s own documented list-head global) -- almost certainly the second field of
+the same global pair (list head / current-iteration pointer). **This explains every prior
+failure in this whole sub-thread:** `0x488f00`, `0x488f30`, and `0x488f0c` were never confirmed
+object boundaries at all -- two of the three are likely mid-way through unrelated structures, and
+writing to them (even just `+4`) corrupts whatever real data actually lives there, which is
+exactly what crashed both `repro_check16` and `repro_check17`.
+
+**Removed the blind multi-address force entirely** (two crashes from guessed addresses is enough
+justification) and replaced it with a read-only diagnostic, `PS2X_VERIFY_CURROBJ_PTR=1`: every
+300 ticks, if `mgr`'s poll fn is `0x166360`, dereferences `0x32B6D4` live and prints the resulting
+pointer plus `[currObj+8]` (should read back `0x166360` if this is really the dialogue object),
+`+2`, `+4`, and `+0x90` from that address -- verification before any further writes, given two
+crashes already came from skipping this step. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with `PS2X_VERIFY_CURROBJ_PTR=1` and confirm `[currObj+8]==0x166360`
+-- if it matches, `0x32B6D4`'s dereferenced value is the real, authoritative object base, and
+future force diagnostics should read it live each tick rather than guessing fixed addresses; if it
+doesn't match (plausible, since this diagnostic runs at presentation time, possibly after the
+dispatch loop has already moved on to a different manager for that tick), the pointer needs to be
+read *during* the dispatch call itself, which likely means hooking nearer `FUN_00161240` or the
+generic dispatch loop that calls it, not the per-frame presentation path; (2) `entry_00182c40` is
+now a bound Ghidra Function (done earlier this round via the GUI's "Create Function" action) --
+the same should be done for the caller of `FUN_002c68a0` once it's located, instead of reading
 disassembly by hand through screenshots.
