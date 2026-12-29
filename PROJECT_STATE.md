@@ -9365,3 +9365,49 @@ search for other candidate list heads (global pointers walked the same way, `uRa
 mentioned in earlier §9.28/9.33 sections is one unexplored candidate from much earlier in this
 investigation) or resume the live-PCSX2 memory-diff approach to find wherever real gameplay state
 (player position, camera, NPC list) actually lives, since it demonstrably isn't here.
+
+**AH. Built a new, PCSX2-independent full-RAM diff tool (`PS2X_SELF_RAM_DIFF=<tick1>:<tick2>`,
+`ps2_runtime.cpp`); found a striking repeating pattern in the 0x20d688-0x20f814 range, but it
+turns out to overlap a Ghidra-reported function body, so this is left as an open, unresolved
+anomaly rather than a conclusion -- do not treat it as a found "entity array" until the
+contradiction below is actually settled.** Snapshots the whole 32MB guest RAM at two tick points
+inside the SAME process (no PCSX2/live user needed) and diffs them, printing the largest
+contiguous changed regions. Note while implementing: `PS2_IF_AGRESSIVE_LOGS(...)` is a
+function-like macro, and a bare top-level comma inside a template argument
+(`std::pair<uint32_t, uint32_t>`) or a multi-declarator statement (`uint32_t a, b`) gets parsed
+as an extra macro argument -- causes a confusing downstream brace-mismatch error far from the
+real line. Fixed by using two parallel vectors instead of a vector-of-pairs and splitting
+declarators onto separate lines; worth remembering for any future edit inside this macro.
+
+A 400s run (`PS2X_SELF_RAM_DIFF=7000:18000`, same pad script as sections AD-AG, `activeThreads=10`
+held, no crash) found 17848 changed words across 4265 contiguous runs spanning `0x82598` to
+`0x1ffff78`. The smallest runs are dominated by regular, periodic low-address churn (engine/
+matrix-style noise, not useful). The *largest* contiguous runs cluster tightly: roughly eleven
+repeating slots at **exactly 0x300 (768) byte stride**, from `0x20d688` through `0x20f814`, each
+slot showing two adjacent changed sub-blocks (one ~0x84-0xac bytes, immediately followed by one
+~0x6c bytes) -- exactly the shape a fixed-size array of per-object structs would produce if each
+object's position/state fields get touched every frame while the rest of the struct stays static.
+A second, less complete cluster sits around `0x8f6c0-0x95348`.
+
+**The complication.** `xrefs_to` for both cluster-base addresses returns empty (expected --
+documented gp-relative limitation). But `function?address=0x20d688` reports it falls inside
+`FUN_0020d620` (body `0x20d620-0x20d85f`, 568 bytes), and decompiling that function shows
+coherent, real-looking per-object update logic (VU0 quadword position copy via `_lqc2`/`_sqc2`
+into a passed-in object's `+0xb0`/`+0xc0`, a `+0x16c` state machine, a particle/effect spawn call
+via `FUN_00161d00`, and a physics clamp via `FUN_0017bd80` with float constant `70.0`) -- but
+critically, that logic operates on a *parameter* (`param_1`/`iVar6 + offset`), not on the literal
+address `0x20d688` itself. `PS2Memory::getRDRAM()` (confirmed via `ps2_memory.h`) is a plain byte
+buffer the generated C++ functions read/write via `WRITE8`/`READ32`-style macros -- the
+recompiled functions do not execute "from" this buffer, so there is no architectural reason guest
+code couldn't legitimately store ordinary data at an address that was originally part of the
+ELF's own `.text`. **This is NOT resolved tonight -- it is exactly the kind of guess AGENTS.md
+says not to make.** Two live possibilities, both unconfirmed: (a) Ghidra's linear-sweep function
+boundary for `FUN_0020d620` is simply too generous and silently swallowed trailing writable
+data/BSS that sits immediately after a shorter real function (common on stripped binaries with no
+symbols); or (b) this is a genuine overlay/self-modifying-code situation. The cheap, concrete way
+to settle this next round: disassemble (not just decompile) `0x20d620-0x20d85f` byte-for-byte and
+check whether the MIPS instruction stream plausibly continues coherently all the way to
+`0x20d85f`, or breaks down/repeats suspiciously around `+0x68` (`0x20d688`) where the diff hits
+start -- a real function's disassembly won't look like garbage or like a repeating struct-shaped
+pattern; data misidentified as code often will. Do not reuse this cluster as a "found gameplay
+entity array" claim until that check is done.
