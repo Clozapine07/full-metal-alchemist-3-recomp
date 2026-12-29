@@ -8497,3 +8497,49 @@ reaches EE address `0x488c40`/`0x488d80`. Next step: run a longer probe (120s+) 
 `PS2X_IOP_VBLANK_TRACE`/`PS2X_EF_TRACE` diagnostics still enabled to see whether `modeId()`/the
 per-port struct's `+0x70` byte ever actually changes given more real time, before assuming (ii)
 and chasing a wiring gap that might not exist.
+
+### 9.59 CX continued 30 -- major correction: `+0x70` is NOT stuck at 5, it reaches 6 almost immediately; the real gate is one level deeper, at byte `+0x65`
+
+**This retracts the central premise of CX 25-29.** Added `PS2X_PADSTATE_DUMP` (new env-gated
+diagnostic, `ps2_runtime.cpp`, reads the two per-port struct addresses directly out of EE RAM
+every 600 ticks) and ran a 150-second probe -- the longest of the session. Result, from tick 1200
+onward (the very first sample after an initial garbled line at tick 600, overlapping with an
+unrelated `[sceSifSetDma:DESC]` log line) through the full 150s / tick ~8400+:
+```
+port0 +0x70=0x6 +0x71=0x0 +0x72=0x1   (unchanged for the entire rest of the run)
+port1 +0x70=0x0 +0x71=0x0 +0x72=0x2
+```
+**Port 0's `+0x70` is `6`, not the local default `5` CX25/29 assumed was never overwritten.** Direct
+memory inspection beats the earlier inference from reading `FUN_00118bb8`'s init code alone --
+something (almost certainly the real IOP-side SIO2/padman path CX29 confirmed is running
+correctly) overwrites it very early, well before tick 1200, faster than any earlier probe's
+analysis accounted for. Re-reading `FUN_00118f88` with this in hand: `cVar1=+0x70=6`; since
+`cVar1==6`, it checks `+0x71`; `+0x71==0` (not `2`), so the `else` branch keeps `cVar1=6`. **`FUN_00118f88`
+genuinely returns `6` -- satisfying `FUN_00154f90`'s `iVar4==6||iVar4==2` gate.** CX25's hypothesis
+that this specific check was the blocker is wrong; it is satisfied, and has been since very early
+in every run this session.
+
+**B. Re-reading `FUN_00154f90`'s `+0x20==0` branch past that point finds the real next gate.**
+Once `iVar4==6` is true, the function calls `FUN_00119368(port, slot, 1, 0)` (decompiled in CX25)
+and stores the result in `param_1+0x24`:
+```c
+if (param_1+0x24 != 0) {
+    if (param_1+0x24 != 7 && param_1+0x24 != 4) { return; }   // <-- retried every tick, never advances
+    param_1[0x20] = 1;   // handshake only progresses here
+}
+// if param_1+0x24 == 0, falls through without advancing either (silently retries too)
+```
+`FUN_00119368`'s `param_3==1` branch (from CX25's decompile) returns `(*(byte*)(iVar1+0x65)) >> 4`
+unless that byte is exactly `0xf3`, in which case it returns `0` instead. **So the actual gate is
+byte `+0x65` of the same per-port struct: the handshake only advances if `(+0x65 >> 4)` is exactly
+`7` or `4`, and `+0x65` was never included in the `PS2X_PADSTATE_DUMP` probe just run.** This is
+the next, now very precisely bounded, thing to check -- a one-line diagnostic addition, not a
+guess.
+
+**C. This keeps everything genuinely learned in CX 25-29** (the real RPC mechanics, the vblank-
+transfer loop running correctly, the SIO2 DualShock2 model, the real PS2SDK source now known to
+exist in the repo) -- only the specific claim "`+0x70` never changes" is wrong, and it is corrected
+here by direct measurement rather than left standing. Next step: extend `PS2X_PADSTATE_DUMP` to
+also read `+0x65` for both ports and re-probe; if `(+0x65>>4)` is never `7` or `4`, that pins the
+real gate precisely; if it does hit `7`/`4`, trace what happens next in `FUN_00154f90`'s `+0x20==1`
+branch toward the real `FUN_00118f08` (`scePadRead`) call.
