@@ -7613,3 +7613,50 @@ into the same `0x313860` table -- `FUN_0017f3d0`, `FUN_0017dd40`, `FUN_0017d480`
 `FUN_0017d690`, all found via `get_xrefs_to(0x313860)`) is still being invoked every tick during
 the stall at all, which would confirm or rule out "the per-tick checker itself stopped running"
 as a simpler, more direct explanation than any gating flag.
+
+### 9.59 CX continued 13 -- the real active driver during the stall is FUN_00166360, not entry_00182c40 at all
+
+**A. The task-list scheduler, read via Ghidra.** `FUN_001612c0` (Ghidra decompile) is the generic
+manager-task scheduler already named in Gate 2 (§9.59 CW): it walks a singly-linked list (head
+`piGpffff8660`, resolved via the already-confirmed `gp=0x333070` to absolute `0x32B6D0`, matching
+this file's own earlier `0x32B6D0` task-list documentation at line ~1605) and, for each node whose
+state byte (`node+0x2f`) is `1` ("running"), repeatedly calls the node's own poll-function pointer
+(`node+8`) in an inner loop until it returns `0` for this tick.
+
+**B. Measurement, not inference: the existing `PS2X_MGRLIST_DUMP` diagnostic (already built,
+§9.59, no new code needed for this part) walked that exact list live.** A 280 s probe shows
+**exactly one node** in the list throughout the entire run, head/only-entry `0x488f00` (matching
+this file's long-tracked `dlist`/`mgr` object). Its poll-function pointer is not static -- it
+changes over the run: `0x3071c0` (tick 600-1200) -> `0x22e6b0` (tick 2400-7800) -> `0x166850`
+(tick 8400) -> **`0x166360`, settling there from tick 9000 through the end of the probe (tick
+12000+), identical every 600-tick sample** -- i.e. this is the function actually driving the
+single live manager once the game reaches the stuck-dialogue steady state, confirmed by direct
+observation over 3000+ ticks of real stability, not a one-off sample.
+
+**C. This is not `entry_00182c40`, and it fully explains why CX continued 1-7's trace of that
+function and its neighbors was chasing the wrong code the whole time.** Decompiling
+`FUN_00166360` (Ghidra) shows a 14-case (`0`-`0xE`) scene/cutscene state-machine dispatcher:
+reads a 16-bit selector at `node+2`, switches to one of 14 named handlers
+(`FUN_00166120`/`FUN_00165d90`/`FUN_00165920`/`FUN_00164e10`/`FUN_00165c30`/`FUN_001655d0`/
+`FUN_001649b0`/`FUN_00165fe0`/`FUN_00165770`/`FUN_001653a0`/inline case 10/`FUN_00165220`/
+`FUN_00164c50`/`FUN_00164ac0`/inline case 0xE with its own sub-states 0-2), and loops back to
+re-switch immediately if the handler returns non-zero (so one call to this function can walk
+through several of its own sub-states in a single tick before yielding). Several of the literal
+constants it passes to `FUN_00161220` (`0x1648a0`/`0x164830`/`0x164860`/`0x164870`) match this
+file's own `9.58` stream-scene addresses (`0x164ac0`+ cluster, the "stream-SETUP" callers of
+channel API `FUN_001576E0`) almost exactly -- strong circumstantial evidence this dispatcher is
+the game's actual intro/stream-scene driver, i.e. a different and more directly relevant target
+than the dialogue-object entity-factory family CX continued 1-11 spent most of the session on.
+
+**D. Also confirms the earlier "ruled out" gate finding independently.** This same function reads
+`iGpffff867c` (CX continued 12's `dialogueDispatchGate`, confirmed live and non-null at
+`0x488F30`) directly, as one input among several to a counter/cooldown branch -- consistent with
+it being a legitimate, correctly-initialized pointer this code actually uses, not leftover
+garbage.
+
+**E. What's still needed.** The live value at `node+2` (the switch selector) during the stall --
+if it's one specific unchanging case number across the whole stuck period, that pins down exactly
+which of the 14 handlers is the one not completing/advancing, the same way `entry_00182c40`'s
+state-25 "jr ra" no-op pinned down the (wrong) earlier target. `PS2X_MGRLIST_DUMP` has been
+extended (one line, `ps2_runtime.cpp`) to also print this field (`subState`); a probe with the
+rebuilt exe is the immediate next step, not yet run as of this entry.
