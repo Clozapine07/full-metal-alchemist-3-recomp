@@ -9133,3 +9133,37 @@ now that more diagnostics and a slower per-tick watch are active). A longer run 
 in flight with the re-added standalone every-tick `PS2X_BIT08_EDGE_WATCH` to give the handoff
 enough room to occur and finally give a live, non-sample-blind-spot answer to whether bit 0x08 of
 `+0x90` is ever set.
+
+**X. The payoff probe (420s, healthy boot, re-added per-tick bit-0x08 edge-watch) still never
+reached the handoff point -- the bit-08 question remains genuinely untested, not yet answered.**
+`final_probe.err` (19200 ticks / ~420s real time) shows `node90=0xc0` and case index (`sub`) `0`
+for the entire run; `poll` stays on the pre-handoff function (`0x22a590`) throughout, never
+reaching the case-dispatcher (`0x166360`) that every pre-regression probe this session reached by
+tick ~8400-9600. Zero `[bit08-edge]` hits, as expected given the handoff never occurred -- this is
+NOT evidence that bit 0x08 never fires; it's an inconclusive run. (A few interleaved/garbled
+mgrlist lines showing bogus values like `poll0x1fbfc90` or a transient `node90=0x20` at tick 600
+are confirmed artifacts of concurrent, unsynchronized `std::cerr` writes from the `[sceSifSetDma]`
+trace thread racing the mgrlist diagnostic in the SAME real-time window the SIF handshake traffic
+is heaviest -- not real reads. Ignore any mgrlist line that contains a stray `[sceSifSetDma...]`
+fragment mid-line.)
+
+Two consecutive long runs today (300s and 420s), both with a healthy, correctly-flagged boot,
+have now failed to reach the handoff within real-time budgets that comfortably exceeded every
+pre-regression probe's. This raises a real open question for a future round: is the pre-handoff
+phase now taking genuinely longer in wall-clock terms under today's conditions (plausible if
+added tracing/diagnostics -- `PS2X_SIF_IOP_STANDIN`'s own extra bookkeeping, `PS2X_BIT08_EDGE_WATCH`'s
+new every-tick read, or just more `std::cerr` traffic generally -- add enough overhead to shift
+the tick-to-wall-clock ratio), or whether something about the fixed boot path itself behaves
+differently from the pre-regression one in a way that delays (but doesn't block) the handoff. A
+third run is in flight with only `PS2X_SIF_IOP_STANDIN=1 PS2X_MGRLIST_DUMP=1` (no per-tick watch)
+to isolate the tracing-overhead variable.
+
+**Net assessment of the whole CX continued 33 thread (sections N-X):** the static chain is fully
+understood and unchanged -- `FUN_00166120` (case 0) never writes bit 0x20 itself; `FUN_00165920`
+(case 3, reached only via bit 0x08) is the real, confirmed bit-0x20 setter and hands control back
+to case 0; case 0's five exit conditions (bit 0x08, the dead global `uRam0032b7dc`, `+0x92` bit
+0x10, `+0x93`'s bit, `+0x7a`) have never been observed true in ANY probe across the whole session,
+pre- or post-regression. The live per-tick edge-watch meant to close the "is 600-tick sampling
+missing a transient flip" question has not yet gotten a fair run at the actual target condition
+-- that remains the single open item for the next round, now that boot itself is healthy and the
+required env-var set is corrected and documented.
