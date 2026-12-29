@@ -9519,3 +9519,33 @@ project's own standing conclusion from CX continued 4-7. **Next, best step: live
 session is actually sitting at the stuck dialogue-box screen** (confirmed reachable again this
 session -- PINE on `127.0.0.1:28011` responded live, but the tracked addresses read back as
 unallocated, meaning the session was at boot/title, not yet at the target screen, when checked).
+
+**AL (2026-12-29): correction to AJ -- `PS2X_SELF_RAM_DIFF`'s comparison logic was never actually
+broken; the AH cluster simply doesn't reproduce run-to-run, which is a different and more
+important finding than "the tool has a bug."** AJ concluded the tool itself had a real
+comparison-logic defect, reasoning from two *separate* process runs (the original AH run and a
+later raw-byte-dump run) disagreeing. That comparison was confounded: it never ruled out ordinary
+run-to-run nondeterminism as the explanation, only a tool bug. Re-tested properly this round --
+added an inline same-pass control print (snap1's own stored bytes vs the live buffer's bytes at
+`0x20d680`, printed from inside the exact same comparison pass that produces the "changed"
+verdict, so nothing can differ between the two reads) and reran `PS2X_SELF_RAM_DIFF=7000:18000`
+together with `PS2X_RAW_BYTE_DUMP` in **one single process**, with a pad script similar in shape
+to (not byte-identical to) the original AH run's. Result: `[selfdiff:control] snap1` and `live`
+at `0x20d680` are byte-for-byte identical, confirming the diff loop's own comparison logic is
+correct. And more importantly: **the entire 0x300-stride cluster at `0x20d688-0x20f814` is absent
+from this run's changed-region list entirely** -- every region flagged this time is a 4-8 byte
+isolated word (`0x32b1xx`/`0x32b4xx`/`0x360xxx`/`0x3346cc`/`0x488cxx-0x488exx`/`0x1fbffb0`-shaped),
+matching exactly the "ordinary periodic engine/counter noise" category the original AH run already
+set aside as uninteresting -- not the large coherent cluster at all.
+
+**Conclusion: the tool works correctly; the AH cluster was a one-off, non-reproducing artifact of
+that specific run (most likely tied to the exact real-time/pad-input timing of that run, given
+this title's EE execution is evidently not bit-for-bit deterministic across runs with similar but
+not identical input timing), not a stable pattern, not an overlay/code-streaming mechanism, and
+not a found entity array.** AJ's bottom-line advice (don't treat the AH cluster as a real finding)
+was right, but for the wrong reason -- there was no tool bug to fix, so "fix `PS2X_SELF_RAM_DIFF`"
+is removed from the to-do list. The tool itself is now validated via this inline control check and
+safe to reuse for future candidate-hunting, with one standing caveat going forward: **any
+single-run finding from this tool needs a second, independent run before being trusted**, since
+this session has now directly demonstrated the same tick-range diff can look completely different
+between two runs of this title under even similar (not identical) real-time input timing.
