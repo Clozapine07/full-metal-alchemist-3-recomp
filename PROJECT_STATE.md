@@ -9167,3 +9167,17 @@ pre- or post-regression. The live per-tick edge-watch meant to close the "is 600
 missing a transient flip" question has not yet gotten a fair run at the actual target condition
 -- that remains the single open item for the next round, now that boot itself is healthy and the
 required env-var set is corrected and documented.
+
+**Y. Diagnostic overhead ruled out as the cause of the stalled handoff; the "poll" function itself
+turns out not to be a wait loop at all.** A 180s run with only `PS2X_MGRLIST_DUMP=1` (no per-tick
+bit-08 watch, minimal SIF tracing) still never reached the case-dispatcher handoff by tick 10200
+-- same as the heavier-traced 300s/420s runs -- so added instrumentation is NOT why today's runs
+differ from pre-regression ones. Decompiled the actual containing function at the "stuck" poll
+address (`0x22a590` -> `FUN_0022a550`, found via the paginated `/functions` listing since a raw
+offset isn't a function start): it's two unconditional/guarded calls (`FUN_001a6140`,
+`FUN_001b22f0`) that refresh a few cached sub-handles each tick -- routine per-tick upkeep, not a
+wait/poll loop. This means "poll stays the same for N ticks" was never good evidence of a stall by
+itself; the real signal to watch is whether the node ever LEAVES this callback for a different one,
+which still hasn't happened in any post-fix run. Launched a 900s run (far beyond any
+pre-regression probe's real-time budget) with the bit-08 watch restored to settle this with
+maximum real-time headroom rather than guess at the trigger from more static analysis.
