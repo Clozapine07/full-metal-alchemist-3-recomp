@@ -9301,3 +9301,12 @@ system, which needs a live memory-diff against real hardware during an actual NP
 (tooling already built this session: `tools/pine_diff.py`, `tools/pine_isolate.py`,
 `ambient_set.pkl` baseline) -- that effort is ongoing opportunistically whenever the user is
 available to play, and does not block other recomp work.
+
+**AE. Full 600s extended probe completed cleanly, no new state.** Ran to completion with no
+crash, `activeThreads=10` held the entire time, `[run:tick]` reached 34200, `[frame:upload]`
+double-buffered continuously throughout. No new poll/node transitions beyond section AD's
+already-settled idle state -- confirms the recomp is stable under extended synthetic input, but
+this specific script (Cross/Start mash) has nothing further to teach about the intro-exit node.
+Next step for finding the real dialogue system remains the live PCSX2 memory-diff approach
+(tooling built this session, opportunistic on the user's play sessions), not more pad-script
+tuning against this already-idle node.
