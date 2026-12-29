@@ -9549,3 +9549,36 @@ safe to reuse for future candidate-hunting, with one standing caveat going forwa
 single-run finding from this tool needs a second, independent run before being trusted**, since
 this session has now directly demonstrated the same tick-range diff can look completely different
 between two runs of this title under even similar (not identical) real-time input timing.
+
+**AM (2026-12-29): AK's last open candidate (`0x2c2890`, unresolvable through the HTTP bridge's
+normal endpoints because Ghidra never bounded a Function there) is now also ruled out by direct
+manual disassembly -- AK's negative result is fully closed, not partially.** The GhidraMCP HTTP
+bridge exposes no function-creation/disassemble-arbitrary-range endpoint (confirmed by probing
+`create_function`, `make_function`, `disassemble`, `disassemble_range`, and POST to `/function` --
+all either `UNKNOWN_ENDPOINT` or `METHOD_NOT_ALLOWED`), and `computer-use` tools were not
+available this session to drive the Ghidra GUI by hand. Worked around it by reading the raw bytes
+via `read_memory` and decoding them with the same small R5900 word-decoder built for AK's sweep,
+extended with a few more opcodes (`jr`/`jalr`/`addu`/`slt`/`sltu`/`andi`/`slti`) -- a legitimate,
+mechanical static read, not a guess.
+
+The code at `0x2c2890` (`lw v0,12(s0); addiu v0,v0,1; sw v0,12(s0)`, matching the AK hit exactly)
+sits inside a generic per-tick object handler: a counter at `s0+0xC` is incremented every call and
+compared against a limit at `s0+0x10` (a textbook "wait N ticks" gate, yielding via the same
+`FUN_00161800` helper seen gating `FUN_002cb800`'s footstep effect in AK); once the wait expires,
+the function advances a *different* field (`s0+4`) by a fixed step of 3, calls `FUN_0012c6c0` with
+`s0+0`/`s0+4`/`s0+8`, and computes a value via a `0x88888889` reciprocal-multiply (classic
+divide-by-9 idiom) gated on `s0+0xC < 60`, storing the result at `s0+0x18`. This is an animation/
+effect playback object (step-by-3 frame advance, a sub-9 phase computation) with its own generic
+tick counter at `+0xC` -- the same offset as AK's other two false leads, for the third unrelated
+object type in a row. **This confirms `+0xC` is simply a common "elapsed ticks since state entry"
+field used by many unrelated per-object state machines across this engine, not a dialogue-
+specific marker, and there is nothing left to check from this sweep's remaining candidates.**
+
+**AK/AM together close out every lead the full static "+0xC" sweep produced.** Nothing in this
+session's toolbox (Ghidra's bridge, this session's own R5900 decoder, or blind pattern search) can
+narrow the dialogue-advance search further without either (a) the Ghidra GUI itself (to define
+real Functions over the ~18-19 still-unbounded call-site regions `xrefs_to(FUN_00184040)` found,
+which `computer-use` would be needed to drive) or (b) a live PCSX2 session actually sitting at the
+stuck dialogue-box screen for `tools/pine_diff.py` to watch in real time. Recommend picking this
+thread back up via whichever of those two becomes available first, rather than further blind
+static sweeps.
