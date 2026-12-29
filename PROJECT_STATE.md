@@ -10078,12 +10078,47 @@ that would point to this project's own recurring "missing IOP completion notific
 (already proven four times elsewhere in this codebase) rather than anything wrong in
 `FUN_00166120`/`FUN_00166360` themselves. Rebuilt; not yet run.
 
-**Next, concretely:** (1) run with the updated tracer and read `gate136d80`'s live value -- if
-nonzero, that's the real blocker, and the next step is finding what's supposed to clear it (almost
-certainly an IOP/async completion handler, following the established bug-family pattern); if it's
-already `0`, then `+0x77!=0` must be the actual unmet half of the condition, meaning the earlier
-discrepancy (the decompile predicting `+0x77` gets set but the trace showing it stays `0x0`) is
-the real mystery to chase instead; (2) `entry_00182c40` is now a bound Ghidra Function (done
-earlier this round via the GUI's "Create Function" action) -- the same should be done for the
-caller of `FUN_002c68a0` once it's located, instead of reading disassembly by hand through
-screenshots.
+**Ran with `gate136d80` instrumented (`repro_check22`, 500s): it reads `0` the entire run.**
+So `FUN_00136d80()==0` is already satisfied -- the real unmet half of the handoff condition is
+`+0x77!=0`, confirming the earlier discrepancy is the thing to actually chase, not the gate.
+
+**Went straight to the disassembly (not just the decompile) of `FUN_00166120` to settle this
+precisely, since decompiler mismatches have cost two crashes already this window.** Full
+141-instruction listing fetched and read end to end. Confirms the decompile exactly: at `0x1662c0`
+(the `+0x76==0` sub-branch, which is the one taken since `+0x76` reads `0x0`), `jal 0x00136de0`
+(`a0=0xf` in the delay slot) is immediately followed by an *unconditional* `li v0,0x1; sb
+v0,0x77(s0)` at `0x1662c8`-`0x1662cc` -- no branch guards it. So `+0x77` genuinely should become
+`1` on literally the very next instruction after `FUN_00136de0(0xf)` returns, every tick this path
+runs (which, per the trace, is every single tick given `+4=1` and `+0x76=0` hold forever).
+
+**Decompiled `FUN_00136de0` to check for a stall/async-wait bug (this codebase's recurring
+"missing IOP completion notification" pattern) -- ruled out.** It's a trivial 7-line setter with
+no loop, no wait, no call -- `if(param_1==0){uGpffff84c4=0;sGpffff84bc=0;} else if
+(sGpffff84bc!=0){uGpffff84c0=0;uGpffff84c4=param_1;}`, unconditional return either way. It cannot
+block. So the `sb v0,0x77(s0)` right after it is *not* being skipped because the call never
+returns.
+
+**Decompiled `FUN_00165d90` (case 1, where control hands off once `+2` becomes `1`) to check for
+a same-tick revert-to-case-0 path -- found it checks the SAME `+0x90` bit 3 (`0x08`) as case 0's
+own first gate, and if set, transitions to **case 3** (`+2=3; +4=0`), NOT back to case 0.**
+Decompiled case 3 (`FUN_00164e10`) too -- confirmed it does not write `+2` at all; it's a
+completely separate dispatcher reached via `FUN_00161240` (the same "SetCurrentManagerPollFn"
+stub from section BA) for its *own* multi-step init sequence, reusing `+4` for unrelated substates.
+Crucially: if case 1 ever actually ran and took this branch, the tracer would show `+2=3`, not the
+persistent `+2=0` it's shown across every single run this entire investigation. Since it never
+does, the most likely explanation is **`FUN_00166120` itself is not reaching the `sVar1==1`
+sub-branch at all** (or is reaching it but on a *different* copy of memory than what the tracer
+reads) despite `+4` reading `1` externally -- rather than the write happening and being reverted.
+
+Added `+0x90` on the *real* `0x488f00` base to `PS2X_TRACE_166360_PROGRESS` (the existing `+0x90`
+field was only ever on the wrong `mgr+0xc` address) to check the bit-3 condition directly instead
+of continuing to infer it. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with the corrected `+0x90` field and see whether bit `0x08` is set
+on the real base -- this is the fork point: if case 1 truly never fires despite `+4=1`/`+2=0`
+reading stably every tick, that points toward either a double-buffering/synchronization issue
+between this diagnostic's RDRAM view and the game's own (worth comparing against how
+`g_ps2CurrentVSyncTick`/frame-mirroring already works) or a deeper misunderstanding of which
+object `0x488f00` actually is during this specific window; (2) `entry_00182c40` is a bound Ghidra
+Function -- the same should be done for the caller of `FUN_002c68a0` once it's located, instead of
+reading disassembly by hand through screenshots.
