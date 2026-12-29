@@ -8631,3 +8631,97 @@ PCSX2 and this recomp (only heap/runtime addresses can differ), a PCSX2-side bre
 watch on the known-good code addresses already traced here (e.g. `0x118f08`, `0x1196f0`, or the
 scene-driver's node) can reveal what the real binary does that static analysis alone could not
 surface, without having to guess.
+
+### 9.59 CX continued 33 -- the real root cause of the entire pad-input saga: `PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` were dead code, accidentally nested inside an unrelated `PS2X_SIF_WATCH` block; fixed and verified at the raw-byte level and against the CX 15 dialogue gate
+
+**A. Context.** Every pad-input probe from CX continued 15 through CX continued 32 -- dozens of
+runs, spanning multiple sessions -- used `PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` to inject a synthetic
+button press via `ps2_stubs::setPadOverrideState`. None of them ever moved the live button state
+visibly, which drove increasingly deep investigation into `scePadRead`, the SIO2/DualShock2 IOP
+model, and the dialogue gate itself. Two real bugs were found and fixed along the way (see below),
+but neither was sufficient alone, because of a third bug that made the first two's effects
+unobservable: **the entire `PS2X_PAD_PRESS` and `PS2X_PAD_SWEEP` handling blocks in
+`ps2_runtime.cpp` were accidentally nested one brace level too deep, inside an unrelated
+diagnostic block gated on `if (std::getenv("PS2X_SIF_WATCH") != nullptr && (tick % 6u) == 0u)`.**
+`PS2X_SIF_WATCH` (a SIF/boot-handshake completion-queue watcher, unrelated to pad input) was never
+set in any pad probe this entire time, so the override-setting code inside it -- the entire
+feature -- never executed, full stop, regardless of how correct its internal logic was.
+
+**B. How this was found.** Methodical bisection with unconditional `std::cerr` markers (no
+`getenv` gate at all) placed at increasing granularity between a confirmed-working point in the
+function (`tick++` itself, and later `PS2X_PADSTATE_HEXDUMP`'s block) and the confirmed-dead
+`PS2X_PAD_PRESS` block: first confirming the outer `while` loop and its `tick` counter genuinely
+run and advance at a reasonable rate (`[tickalive]`, reaching tick 2000-2800+ within 60 real
+seconds); then confirming `std::getenv("PS2X_PAD_PRESS")` really does return the expected string
+at the exact point just before the handling block (`[tickalive]`'s second form, printing the raw
+env var value -- correctly showed `900:0x2000:1800`); then placing a fully unconditional marker
+(`[padreach]`) immediately before `if (const char *pressSpec = std::getenv("PS2X_PAD_PRESS"))` --
+this **never printed once**, across multiple 60-90s runs that otherwise ran cleanly. Precise
+brace-depth counting (a small awk script tracking `{`/`}` per character from known anchor points)
+then located the exact enclosing scope: the `PS2X_PAD_PRESS` marker sat at relative depth `+1`
+from the `PS2X_SIF_WATCH if`'s own opening brace, and that `if`'s matching closing brace was found
+~215 lines later, well past the entire `PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` block. This is almost
+certainly the result of a long-past copy/paste that landed one scope too deep.
+
+**C. The fix.** Moved the complete `PS2X_PAD_PRESS` and `PS2X_PAD_SWEEP` if-blocks out of
+`PS2X_SIF_WATCH`'s body to top-level/sibling scope, immediately after that block's closing brace,
+with indentation corrected to match. No logic inside either block was changed by this move.
+
+**D. Two real, necessary-but-previously-unverifiable fixes from earlier this session, confirmed
+correct now that the code actually runs:**
+  1. **Active-HIGH to active-LOW conversion.** `ps2_stubs::setPadOverrideState`'s real, unit-test-
+     verified contract (`pad_input_tests.cpp`, every call site builds an already-active-low mask
+     like `0xFFFFu & ~kPadBtnCross`) is that its `buttons` parameter is already active-low
+     (0=pressed). `PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP`'s own documented format
+     (`buttons in PS2 bit order (Cross 0x4000, Circle 0x2000, ...)`) is active-HIGH,
+     human-readable, and was never converted before being passed in. Fixed by inverting
+     (`~buttons & 0xFFFFu`) at the two call sites, leaving `setPadOverrideState` itself untouched
+     (an earlier attempt to fix this *inside* `setPadOverrideState` was caught and reverted after
+     reading the unit tests, which proved that function's contract is correct as written).
+  2. Confirmed `ps2_stubs::hostPadButtons()` -> `PS2IopHostAdapter::samplePadButtons()` ->
+     `iop_emulator.cpp`'s `memory.setPadButtons(host.samplePadButtons())` (called unconditionally
+     at the top of both `runCycles()` and `handleRpc()`) -> `IopMemory::setPadButtons` ->
+     `IopSio2::setPadButtons` -> `IopDualShock2::setButtons`/`m_buttons` -> `pollData()` (reads
+     `m_buttons` live into the SIO2 poll reply) is a fully correct, already-working chain end to
+     end -- it simply never received a live value before, because of bug C above.
+
+**E. Verified at the raw-byte level.** `PS2X_PADSTATE_HEXDUMP=1` with `PS2X_PAD_PRESS=900:0x2000:1800`
+(no `PS2X_SIF_WATCH` set, to prove the fix does not depend on it) on the rebuilt binary:
+
+```
+tick=900   (press start)   +0x2/+0x3 = 7f df   (0xdf7f, pre-press baseline, unchanged)
+tick=1200  (during press)  +0x2/+0x3 = ff df   (0xdfff = ~0x2000 & 0xFFFF, exactly as expected)
+tick=1800  (during press)  +0x2/+0x3 = ff df   (held steady)
+tick=2400  (during press)  +0x2/+0x3 = ff df   (held steady)
+tick=2700  (press end)     +0x2/+0x3 = ff df   (still held, last pressed sample)
+tick=2730  (after release) +0x2/+0x3 = 7f df   (back to baseline)
+tick=2760  (after release) +0x2/+0x3 = 7f df   (stable)
+tick=2880  (after release) +0x2/+0x3 = 7f df   (stable)
+```
+
+This is a clean, tick-aligned press/release cycle on the live button word -- the first time this
+entire session (and likely longer) that an injected `PS2X_PAD_PRESS` has visibly changed anything
+downstream of `setPadOverrideState`.
+
+**F. Effect on the CX continued 15 dialogue gate -- partial, regime-dependent result, needs a
+longer post-handoff probe to settle fully.** A `PS2X_MGRLIST_DUMP=1` run with a held press
+starting at tick 900 showed `node90` (the `node+0x90` byte CX continued 15 pinned as the literal
+gate bit) go from `0xc0` (bit `0x20`=0) at tick 600/1200 to `0x20` (bit `0x20`=1) from tick 1800
+onward, for as long as the probe ran (through tick 4800). **This is real, new, previously-never-
+observed behavior tied directly to the press** -- but per CX continued 15-B, this specific window
+(poll fn `0x22e6b0`, i.e. before the tick-9000 handoff to `FUN_00166360`/`FUN_00166120`) was
+already flagged as a "red herring" regime where a *different* poll function owns the object and
+`phase`/`node90` mean something else under that function's own interpretation. The real test --
+whether a correctly-delivered press (now finally possible, unlike CX continued 16's racy
+external-thread force-write, which this fix supersedes as a verification method) sets bit `0x20`
+during the *post-handoff* window (tick 9000+, when `FUN_00166120` is genuinely the active case-0
+handler) -- requires a run long enough to reach that tick with the press held across it. That
+probe (`PS2X_PAD_PRESS=9600:0x2000:3600`, ~220s real time) was launched and is still running as of
+this writing; its result will be appended as a follow-up entry once it completes.
+
+**G. Bottom line.** The actual, demonstrable blocker for this entire session's "dialogue never
+advances no matter what button is injected" investigation was never button polarity, never the
+SIO2/PADMAN pipeline, and never (as far as verified so far) the dialogue gate's own logic -- it
+was that the tool used to test all of the above never ran. Pad input injection via
+`PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` is now a genuinely working diagnostic/testing capability for the
+first time this project has had one.
