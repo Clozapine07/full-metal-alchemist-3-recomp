@@ -9943,13 +9943,35 @@ the dialogue object's own real `+0x90`.
 Added the corrected candidate (`mgr+0xc` = `0x488f0c`, with field offsets applied from there) to
 both `PS2X_FORCE_NODE90_BIT20` (forces `+0x90` on all three addresses now: `0x488f00`, `0x488f30`,
 `0x488f0c`) and `PS2X_TRACE_166360_PROGRESS` (now prints both the `mgr` and `mgr+0xc` bases side
-by side). Rebuilt; not yet run.
+by side). Rebuilt and ran (`repro_check15`) -- **`mgr+0xc` does NOT advance either**: `+2`/`+4`
+stay at `0` for the entire run, same as `mgr` itself, even though the trace directly confirms
+`+0x90=0xf0` at `mgr+0xc` -- which, carefully re-verified bit-by-bit (`0xf0 = 0b11110000`), DOES
+include bit 5 (`0x20`, the exact bit `FUN_00166120`'s `sVar1==0` branch checks). So the forced bit
+is genuinely set in memory at trace time, yet `FUN_00166120` behaves as if it never saw it.
 
-**Next, concretely:** (1) run the corrected tracer -- if `mgr+0xc`'s `+2`/`+4` actually advance
-over time now, that confirms `0x488f0c` as the real object and the dialogue-advance mechanism can
-finally be traced on the right memory; if it still doesn't move, the object isn't `mgr`-derived at
-all and `param_1` needs to be found by disassembling the actual call site (the `jalr` through
-`mgr+8`) to see what register truly holds it, rather than guessing further from list-walking
-code; (2) `entry_00182c40` is now a bound Ghidra Function (done earlier this round via the GUI's
-"Create Function" action) -- the same should be done for the caller of `FUN_002c68a0` once it's
-located, instead of reading disassembly by hand through screenshots.
+**Found a second, independent confirmation that the struct layout (not just the base) is right:**
+decompiled `FUN_00166850` (the state immediately before `0x166360` in every successful run) and
+found it explicitly zeroes `param_1[2]`, `param_1[3]`, `param_1[4]`, `param_1[5]`,
+`param_1[0x90..0x93]` right before transitioning the poll fn to `0x166360` -- an exact match for
+the `+2`/`+4`/`+0x90..0x93` fields this whole investigation has been tracking, confirming the
+*struct layout* is correct even though the *base address* remains unconfirmed.
+
+**Most likely explanation: a timing/ordering issue, not a wrong address.** This diagnostic forces
+the bit once per *rendered frame* in the presentation path, not once per *game logic tick* -- if
+`FUN_00166120` runs and reads `+0x90` before this per-frame force applies that tick (or if some
+other code clears the bit between the force and the read), the live value `FUN_00166120` actually
+sees could differ from what a later snapshot shows. Sidestepped the whole bit-timing question:
+added `PS2X_FORCE_SUBSTATE4=1`, which forces `+4` directly to `1` every tick on all three
+candidate bases at once (`0x488f00`, `0x488f30`, `0x488f0c`), bypassing `FUN_00166120`'s own gate
+condition entirely -- if any candidate is the real object, this should produce new rendered
+content regardless of which specific bit/mechanism was supposed to flip it. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with `PS2X_FORCE_SUBSTATE4=1` (plus the existing working
+pad-release config) and compare rendered frames against `milestone_dialogue_prompt_icon.png` --
+if a candidate shows new content, that pins down the real base and this becomes the primary lever
+going forward instead of the `+0x90` bit route; if none do either, the object is likely not
+`mgr`-derived at all, and `param_1` needs to be found by disassembling the actual call site (the
+`jalr` through `mgr+8`) to see what register truly holds it, rather than guessing further from
+list-walking/registration code; (2) `entry_00182c40` is now a bound Ghidra Function (done earlier
+this round via the GUI's "Create Function" action) -- the same should be done for the caller of
+`FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
