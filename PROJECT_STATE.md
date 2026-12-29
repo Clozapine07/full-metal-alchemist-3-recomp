@@ -7848,3 +7848,31 @@ or created but never dispatched. If §9.58's gap is closed, bit `0x20` (and what
 flags the rest of this state-machine family depends on) may simply start arriving on their own,
 the same way `PS2X_SIF_IOP_STANDIN` closed a whole class of earlier-looking-unrelated stalls at
 once rather than needing per-symptom patches.
+
+### 9.59 CX continued 17 -- correction: part C's cross-reference was the exact CX continued 10 mistake, repeated and now retracted
+
+**Part C above (the "`FUN_00271920` sits immediately beside `FUN_00271C10`, therefore this connects
+to the §9.58/9.42 scene-producer root cause" claim) is wrong and is retracted.** Decompiling
+`FUN_00271920` itself (done immediately after writing the entry above, as a deliberate check
+against exactly this mistake -- CX continued 10 already burned this file once on "two addresses
+near each other must be related") shows it is a generic, self-contained list-membership helper:
+it walks two small fixed-size tables via `FUN_0015abe0(0xf004a)`/`FUN_0015abe0(0xf0049)` looking
+for a `(iVar2, iVar3)` pair from `FUN_0022d650()`/`FUN_0022d5f0()`, and calls
+`FUN_00160c20`/`FUN_00160c10` (a simple counter/ref-count pair) depending on whether the pair is
+found. **Nothing in it calls, references, or touches `FUN_00271C10` or anything in its neighborhood
+at all.** The address proximity (`0x271920` vs `0x271C10`, ~0x2F0 bytes apart) is coincidental --
+exactly the failure mode this file's own CX continued 10 entry already named and warned against
+repeating. The real relationship, if any exists, between tonight's `FUN_00166850`/`FUN_00166360`
+state-machine family and the much older §9.58/9.42 scene-producer-dispatch finding is **unproven
+and should be treated as an open question, not a confirmed convergence.** Part D's recommended
+next step (compare this recomp's boot-time task-creation order against a PCSX2 reference run) is
+still reasonable on its own merits, but not because of the retracted part C evidence -- it stands
+or falls on §9.58's own original reasoning alone.
+
+**Real next step, unclouded by the retracted claim:** go back to the static search CX continued 16
+part D actually proposed before this detour -- decompile the remaining unchecked
+`FUN_00166360` case handlers (`FUN_00164e10`, `FUN_00165c30`, `FUN_001655d0`, `FUN_001649b0`,
+`FUN_00165fe0`, `FUN_00165770`, `FUN_001653a0`, `FUN_00165220`, `FUN_00164c50`, `FUN_00164ac0`,
+case `0xE`) for any instruction writing `+0x90` bit `0x20`, since `FUN_00166850` (CX17-B) rules out
+the handoff itself as the setter and case 2's own setter (CX17-A's `FUN_00165920` finding) is
+unreachable while `sub` stays locked at 0.
