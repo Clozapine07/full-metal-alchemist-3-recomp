@@ -8725,3 +8725,40 @@ SIO2/PADMAN pipeline, and never (as far as verified so far) the dialogue gate's 
 was that the tool used to test all of the above never ran. Pad input injection via
 `PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` is now a genuinely working diagnostic/testing capability for the
 first time this project has had one.
+
+**H. Post-handoff dialogue-gate test, completed -- both face buttons ruled out at this exact boot
+point; CX continued 15's finding stands independently of the dead-code bug above.** With the
+pad-injection bug now fixed and verified working (section E), two long (~220s) probes held a
+press across the genuine post-handoff window (`poll0x166360` confirmed active from tick 8400
+onward in both runs, matching CX continued 13's handoff tick):
+
+- `PS2X_PAD_PRESS=9600:0x2000:3600` (Circle, PS2 JP-market confirm): `node90` stayed `0x0` (bit
+  `0x20`=0) for the entire sampled window, tick 8400 through 12600, including the whole
+  9600-13200 press.
+- `PS2X_PAD_PRESS=9600:0x4000:3600` (Cross): identical result -- `node90` stayed `0x0` throughout,
+  tick 8400 through 12600.
+
+Both runs also independently reproduced the earlier, pre-handoff-regime result exactly
+(`node90=0x20` from roughly tick 2400 through 7200, `poll0x22e6b0` owning the object) -- confirming
+that result is reproducible and real, and that the fix genuinely delivers live input into
+whatever consumes it in *that* regime. It is the *post-handoff*, `FUN_00166120`-owned window
+(the one CX continued 15 actually cares about) where neither button moves the bit.
+
+**I. Where this leaves things, honestly.** The dead-code bug (`PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP`
+nested inside `PS2X_SIF_WATCH`) is fixed and independently verified at the raw-byte level --
+this stands as a major, reusable milestone regardless of the dialogue gate's fate, since it means
+*any* future pad-input probe in this project will actually do something for the first time. The
+deeper mystery CX continued 15 opened -- what sets bit `0x20` of `node+0x90` while
+`FUN_00166120` owns the object -- is **not resolved by this fix** and does not appear to be a
+simple face-button check (Circle and Cross both ruled out at this exact point in a fresh boot).
+CX continued 16's remaining unchecked case handlers (`FUN_00165920`, `FUN_00164e10`,
+`FUN_00165c30`, `FUN_001655d0`, `FUN_001649b0`, `FUN_00165fe0`, `FUN_00165770`, `FUN_001653a0`,
+`FUN_00165220`, `FUN_00164c50`, `FUN_00164ac0`, and case `0xE`'s inline logic) remain the most
+promising next static target -- decompiling each for a write to `+0x90` bit `0x20`, now with a
+genuinely-working pad-injection tool available to verify any candidate live, the moment Ghidra
+reconnects (disconnected for the second half of this session; static/source-only investigation
+continued in its absence). Worth also considering: Start (`0x0008`), Triangle (`0x1000`), Square
+(`0x8000`), or a D-pad direction, a longer hold than 3600 frames, or that the sampled object
+simply isn't yet at a screen that wants input at tick 8400-13200 of a fresh boot (worth
+cross-checking against any existing scene/screen-id diagnostic before assuming button choice is
+still the variable).
