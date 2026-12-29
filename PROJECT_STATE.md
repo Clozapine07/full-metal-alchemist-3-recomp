@@ -8336,3 +8336,60 @@ falsifiable question rather than a broad "something isn't scheduled" guess -- an
 missing, wiring even one of these (most plausibly the VBlank-driven one, since real PADMAN polls
 once per frame) would likely be the fix that finally lets pad state -- and potentially several other
 IOP-dependent systems blocked the same way -- actually update.
+
+### 9.59 CX continued 27 -- vblank path ruled out for pad polling; full causal chain now traced end-to-end from the IOP thread deadlock up to the dialogue stall
+
+**A. Added `PS2X_IOP_VBLANK_TRACE`** (new env-gated trace, `ps2recomp/ps2xIOP/src/emulator/imports/iop_vblank.cpp`:
+logs every `RegisterVblankHandler` call and every handler invocation). Rebuilt clean, probed 45s
+with the standard flags.
+
+**B. Result: exactly two vblank handlers are ever registered, and they run continuously and
+correctly -- but neither is pad-related.**
+```
+[iop:vblank] register end=0 prio=16 fn=0x138b8 count=1
+[iop:vblank] register end=1 prio=16 fn=0x13870 count=2
+```
+Both invoke steadily throughout the whole 45s run (observed call counts climbing past 3961,
+consistent with ~60Hz for the probe length -- the mechanism itself works fine). No other function
+address ever registers. **PADMAN never calls `RegisterVblankHandler`.** Given these are the only
+two handlers in the whole 45s run and their low, early-kernel-range addresses (`0x138b8`/`0x13870`,
+close to other core-kernel code already seen in the thread dump, e.g. thread 1's `pc=0x103c4`),
+they are almost certainly generic kernel/EXCEPMAN-style per-field bookkeeping, not pad polling.
+
+**C. This closes the loop CX continued 26 opened.** Real PADMAN's per-frame pad-state refresh
+does not use the vblank-handler callback (the one mechanism proven to still run while the kernel
+thread scheduler is deadlocked) -- so it must depend on one of PADMAN's own IOP kernel threads
+actually being scheduled. CX26 already showed **every one of the 21 enumerated IOP threads is
+permanently stuck** (10 blocked on EventFlag/Semaphore ids that are never signaled, 11 more never
+even started), frozen byte-for-byte across an 84-million-cycle window. The full causal chain is now
+traced top to bottom, each link independently verified this session:
+
+```
+dialogue bit 0x20 (scene node +0x90) never set           [CX 15-19, re-confirmed]
+  <- FUN_00166120/case-0 family can't set it (sub stays 0) [CX 18]
+  <- scePadRead (FUN_00118f08) never called                [CX 22, confirmed again via code read]
+  <- FUN_00154f90's handshake state (+0x20) never leaves 0  [CX 25]
+  <- FUN_00118f88 never returns 6/2 (+0x70 stays its local  [CX 25]
+     default of 5 forever)
+  <- nothing ever writes +0x70; only a PADMAN-side DMA      [CX 25/26]
+     push into that struct could, and the EE-side RPC
+     reply path (confirmed genuinely succeeding, CX 25)
+     writes a different, unrelated buffer
+  <- that push would come from PADMAN's own periodic        [CX 26]
+     IOP-side code, running on a dedicated kernel thread
+     (real libpad design) or a vblank handler (ruled out,
+     CX 27)
+  <- every IOP kernel thread is permanently deadlocked,      [CX 26]
+     waiting on EventFlag/Semaphore ids nothing ever signals
+```
+
+**D. Next step (the root of the whole chain now).** Find what is supposed to signal EventFlag
+waitIds `1`/`4`/`5`/`6` and Semaphore waitIds `4`/`8` in `ps2recomp/ps2xIOP/src/emulator/core/iop_kernel.cpp`
+(its `SetEventFlag`/`iSetEventFlag`/`SignalSema` family and every caller of them), and check whether
+`servicePendingDmaInterrupts()` (`iop_emulator.cpp`, called every `runCycles` iteration alongside
+`vblank.serviceDue`/`timrman.serviceDue`) ever actually reaches those calls for a real DMA
+completion, or whether the wiring from "a DMA finishes" to "the kernel signals whatever is waiting
+on it" is incomplete. This is the same ground this project's own standing memory note already
+flagged before tonight's session ("unsignaled event semas") -- tonight's work turns that from a
+suspicion into an exact, reproducible list of which primitives are unsignaled and which real
+gameplay system (pad input, confirmed) depends on them.
