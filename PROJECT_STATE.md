@@ -8266,3 +8266,73 @@ setting it and whether that path depends on the same IOP pad/controller-presence
 project's `host.samplePadButtons()` (`ps2recomp/ps2xIOP/src/emulator/iop_emulator.cpp:655,1085`)
 feeds -- i.e. whether "no real controller input yet" at that layer is itself the root cause one
 level further down, or whether this is a separate, fixable local-state gap.
+
+### 9.59 CX continued 26 -- major finding: every IOP kernel thread is permanently deadlocked, not just a PADMAN gap. This is the "unsignaled event semas" question this session opened with, now confirmed on the IOP side too
+
+**A. Traced `FUN_00118f88`'s stuck connector-type byte (`+0x70`, default `5`, needs `6`/`2`) one
+level further.** `FUN_00118e58` (which `FUN_00118f88` and the real `scePadRead`, `FUN_00118f08`,
+both call) resolves a per-port struct and `FUN_001098d8`-cache-invalidates it -- a strong signal
+it is a DMA target, not an RPC-reply target. Confirmed: the RPC reply from `FUN_00118bb8`'s
+port-open call lands in a separate, reused generic control buffer (`0x332040`), never touching the
+per-port struct (`param_3`, e.g. `0x488c40`/`0x488d80` seen live in the trace) that `+0x70` lives
+in. Checked every other function reachable from `FUN_00154f90`'s state machine that touches this
+struct (`FUN_00118bb8`, `FUN_00119368`) -- both are read-only on offset `+0x70`. Nothing in the
+EE-side call graph ever writes it away from its hardcoded local default. The only plausible writer
+left is an asynchronous push from PADMAN's own IOP-side code, not anything EE-initiated.
+
+**B. Checked with `PS2X_IOP_THREADS` (pre-existing diagnostic, `IopKernel::debugDumpThreads`) --
+and the result is much bigger than the pad investigation alone.** A 45s probe, sampled every 2M
+IOP cycles from cycle 2,000,111 to cycle 86,324,711 (42 samples), shows `cur=-1` (no thread ever
+selected as currently running by `kernel.beginNextReady`) on **every single sample**, and the full
+per-thread dump at the end is **byte-for-byte frozen** -- every thread's state, pc, waitId and
+waitBits are identical from roughly the point module loading finishes (`n` stabilizes at 21 threads
+around the first few samples) through the entire rest of the 84-million-cycle window:
+```
+id=1  st=EventFlag  pc=0x103c4  prio=16  waitId=1 waitBits=0x4155
+id=2  st=Sleep      pc=0x1aa1c  prio=46  waitId=0 waitBits=0x0      (indefinite -- wake=0)
+id=3  st=Sleep      pc=0x1aae0  prio=46  waitId=0 waitBits=0x0
+id=4  st=Sleep      pc=0x4542c  prio=104 waitId=0 waitBits=0x0
+id=5  st=Semaphore  pc=0x62bac  prio=38  waitId=4 waitBits=0x0
+id=6  st=Sleep      pc=0x62fa4  prio=40  waitId=0 waitBits=0x0
+id=7  st=Semaphore  pc=0x631e0  prio=39  waitId=8 waitBits=0x0
+id=8  st=EventFlag  pc=0x13194  prio=20  waitId=4 waitBits=0x1001
+id=9  st=EventFlag  pc=0x13194  prio=46  waitId=4 waitBits=0x1004
+id=10 st=EventFlag  pc=0x13194  prio=46  waitId=5 waitBits=0x1100
+id=11..15,18..21 st=Dormant (never started at all)
+id=16 st=EventFlag  pc=0x13194  prio=46  waitId=6 waitBits=0x1001
+id=17 st=EventFlag  pc=0x13194  prio=46  waitId=6 waitBits=0x1100
+```
+**Every created IOP thread is blocked, and none of the 11 Dormant ones ever starts.** Several
+threads share `pc=0x13194` -- almost certainly a generic kernel `WaitEventFlag` return point used
+by multiple independent IOP drivers/modules, not something padman-specific. This means the
+deadlock is systemic, not local to pad handling.
+
+**C. Reconciling with CX continued 25's live RPC success.** The RPC calls to PADMAN (sid
+`0x80000100`) that succeeded earlier this session are serviced through a *separate* path --
+`IopRpcBridge::handleRpc` calls `executor.executeGuestFunction(...)` directly, a synchronous call
+into the registered RPC handler's code, independent of `IopKernel`'s normal thread scheduler. That
+is why those calls can genuinely run real PADMAN code and return real values while every *actual
+kernel thread* (including whatever thread PADMAN's own module-init would have spawned for
+periodic polling, if it has one) sits permanently blocked. Both observations are true at once and
+are not in conflict: **synchronous RPC-triggered calls work; anything that depends on an IOP
+thread actually being scheduled does not, because nothing ever signals the event flags/semaphores
+those threads are waiting on.**
+
+**D. This directly confirms and sharpens this project's own standing open question** (carried in
+memory since before this session: "next = unsignaled event semas"). It is not a vague suspicion
+anymore -- it is a concrete, reproducible, fully-enumerated list of exactly which threads are stuck
+and on exactly which waitId/EventFlag/Semaphore. Confirmed independently: no dedicated `padman`
+service module exists in `ps2recomp/ps2xIOP/src/modules/` (only `dbcman.cpp`, `libsd.cpp`,
+`mcserv.cpp` do), consistent with pad polling never having had a path to the "signal this" side of
+the emulator built for it, the way those three modules evidently do.
+
+**E. Next step.** Identify what's supposed to signal EventFlag waitIds `1`, `4`, `5`, `6` and
+Semaphore waitIds `4`, `8` in the real IOP kernel (likely periodic VBlank-driven callbacks or SIF/
+DMA-completion interrupts), and check whether `vblank.serviceDue`/`timrman.serviceDue`/
+`servicePendingDmaInterrupts` (the three services driven every `runCycles` loop iteration per
+`iop_emulator.cpp` lines ~678-680) actually call into the kernel's signal/set-event-flag primitives
+for these specific ids, or whether that wiring is simply missing. This is now a precisely bounded,
+falsifiable question rather than a broad "something isn't scheduled" guess -- and if confirmed
+missing, wiring even one of these (most plausibly the VBlank-driven one, since real PADMAN polls
+once per frame) would likely be the fix that finally lets pad state -- and potentially several other
+IOP-dependent systems blocked the same way -- actually update.
