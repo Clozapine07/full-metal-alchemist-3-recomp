@@ -9780,11 +9780,51 @@ CV's manual poll-pointer force DISABLED... the unlink fired at tick 1746"). Resu
 time this paragraph was written (300s background run in progress); the next section of this file
 should report the actual outcome once known, rather than this paragraph being read as a success.
 
-**Next, concretely:** (1) confirm `repro_check3`'s actual result once the run completes (does
-`childTaskUnlinkFix` fire and does `mgr` reach the dialogue box again, now that the decline-forcing
-pad input is time-limited and `confirmPathFix` is disabled to match CW's own tested config?); (2)
-if confirmed, the headless repro is reliable again and work can resume on the dialogue-advance
-thread itself; (3) use the Ghidra GUI's "Create Function" action (now interactively available) on
-`entry_00182c40` and the caller of `FUN_002c68a0`, so the HTTP bridge's `decompile_function`/
-`get_function_xrefs` work on them directly instead of reading disassembly by hand through
-screenshots.
+**`repro_check3` through `repro_check6`: four more attempts, all negative, converging on a harder
+root cause than input timing alone -- this binary's own tick progression is not deterministic run
+to run, even with byte-for-byte identical input.** `repro_check3` (`PULSE_END=20`) stalled almost
+immediately (tick 37) -- the real-time-to-tick ratio turned out to vary wildly by run (established
+via `repro_check4`: continuous pulsing reached `0x22a5b0` at tick 1141; `repro_check5`, same
+settings, reached it at tick 2295 -- nearly 2x different). Switched to `PS2X_PAD_SCRIPT`
+(tick-deterministic, not wall-clock) for `repro_check6`, expecting identical ticks run to run --
+but it reached `0x22a5b0` at tick 1860, a *third* different value, with entirely different
+intermediate states visited along the way each time. **This rules out "pick a better cutoff" as a
+strategy at all**: the recomp's own internal timing (almost certainly IOP-thread/host-scheduling
+interaction, not EE tick count) genuinely varies run to run, so no static cutoff -- wall-clock or
+tick-based -- can reliably land before the confirm check every time.
+
+**Fix: `PS2X_PAD_RELEASE_NEAR_CONFIRM=1`, a new live-state-driven pad-release feature (code
+change, `ps2_runtime.h`/`ps2_runtime.cpp`/`Pad.cpp`), sidesteps the non-determinism by watching the
+actual game state instead of guessing a timing cutoff.** Added a new global,
+`std::atomic<uint8_t *> g_ps2RDRAM` (mirrored into `Pad.cpp` the same way `g_ps2CurrentVSyncTick`
+already was, stored once per frame in the same place in `ps2_runtime.cpp`), so `hostPadButtons()`
+can read live RDRAM. Inside the `PS2X_PAD_SCRIPT` branch, when `PS2X_PAD_RELEASE_NEAR_CONFIRM` is
+set, every call now checks `mgr`'s poll-function pointer (`0x488f08`) and, the first time it reads
+`0x22a660` or `0x22a5b0` (the state immediately before/at the confirm dialog), releases all forced
+input and keeps it released (sticky) for the rest of the run, overriding whatever the tick script
+says. Rebuilt clean (`GAME_BUILD_OK`).
+
+**First test (`repro_check7`) was run with `PS2X_PAD_FORCE`/`PS2X_PAD_FORCE_PULSE` instead of
+`PS2X_PAD_SCRIPT` -- the new release logic lives only in the `PS2X_PAD_SCRIPT` branch, so it never
+ran at all that attempt (no `[padReleaseNearConfirm]` log line, same old decline). Corrected
+(`repro_check8`) with `PS2X_PAD_SCRIPT` set to match:** the fix fired
+(`[padReleaseNearConfirm] releasing all forced input, mgr poll fn=0x22a660 at tick=818`), and
+**mgr broke past the historical 9-state dead-end loop for the first time this session**, after a
+genuine ~6800-tick stall at `0x22e6b0` (tick 2685 -> 9478), into five states never reached by any
+prior attempt in this file: `0x22e630 -> 0x22e5c0 -> 0x166e50 -> 0x166b60 -> 0x166ad0 -> 0x166a40
+-> 0x166850 -> 0x166360` (settling there at tick 10085). No `[childTaskUnlinkFix]` log line fired
+this run -- that fix watches a different condition (the child-task-list head at `0x32B6D4`
+unchanged for 300 ticks, not `mgr`'s own poll pointer), so whatever resolved the `0x22e6b0` stall
+this time was either natural IOP-timing progress now that no forced input was fighting it, or a
+condition this file hasn't named yet; not yet determined which. `repro_check8` had no
+`PS2X_FRAME_DUMP` set (oversight), so there is no visual confirmation yet of what `0x166360`
+actually shows on screen -- `repro_check9`, same config plus `PS2X_FRAME_DUMP=10200,1500,6,break8`,
+is running now to get one.
+
+**Next, concretely:** (1) check `repro_check9`'s captured frames once it completes -- is this the
+dialogue box again, or new content past it?; (2) if new/further content, this is the actual
+forward-progress path this whole investigation needed, and work should resume chasing the real
+`+0xC` write from here, now that a reliable (if not yet fully understood) way exists to get past
+the confirm dialog; (3) `entry_00182c40` is now a bound Ghidra Function (done this round via the
+GUI's "Create Function" action) -- the same should be done for the caller of `FUN_002c68a0` once
+it's located, instead of reading disassembly by hand through screenshots.
