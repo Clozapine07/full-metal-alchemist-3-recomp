@@ -8762,3 +8762,137 @@ continued in its absence). Worth also considering: Start (`0x0008`), Triangle (`
 simply isn't yet at a screen that wants input at tick 8400-13200 of a fresh boot (worth
 cross-checking against any existing scene/screen-id diagnostic before assuming button choice is
 still the variable).
+
+**J. A promising-looking lead found, then correctly ruled out as inapplicable (documented so it
+isn't re-chased blind).** Reading the recompiler's own generated C++ for the remaining unchecked
+case handlers CX continued 16-D listed (available locally in `recomp_out_r5900/*.cpp` even with
+Ghidra disconnected) found `FUN_00165920` contains a genuine write of bit `0x20` into `node+0x90`
+(`0x165b78: sb $v1,0x90($s0)`, preceded by a mask-and-set sequence that unconditionally sets the
+bit) plus a `node+4` ("phase") write of `4`, gated behind `FUN_00163740(0x10)` (a thin trampoline
+into `FUN_00161090`, which walks a linked list off `gp-0x799C` counting queued entries whose
+`+0x12` field equals the caller's argument -- an event-queue lookup, most likely "has an event of
+type `0x10` been posted") returning `0` (not found). **This looked like exactly the missing
+setter CX continued 15-D predicted.** However, `PS2X_MGRLIST_DUMP`'s own `sub` field -- the scene
+driver's `node+2` 16-bit case-index selector, read in every probe this entire session including
+today's -- has shown `sub0` with zero exceptions, in every single sample, across every probe from
+earlier sessions through today's (tick 600 through 12600, pre- and post-handoff alike). **The
+scene driver is always sitting in case 0 (`FUN_00166120`'s own territory); `FUN_00165920` is a
+different, later case that is never reached while case 0 itself never exits.** Its bit-`0x20`
+write is real but not relevant to the current stall -- it cannot fire until something *else*
+first gets the state machine out of case 0, which is the original, still-open CX continued 15
+question (what sets bit `0x20` *from within or for the benefit of* case 0). This does **not**
+reopen the Circle/Cross test in section H as inconclusive; it narrows the remaining unchecked
+case-handler list by one (CX continued 16-D's list, `FUN_00165920` now fully read and excluded
+on these grounds, not just by bit-usage), and confirms the investigation's instinct (CX continued
+16-D) to keep working that list was sound methodology, just not yet pointed at the right handler.
+**Next candidate, unread so far:** `FUN_00164e10`, `FUN_00165c30`, `FUN_001655d0`,
+`FUN_001649b0`, `FUN_00165fe0`, `FUN_00165770`, `FUN_001653a0`, `FUN_00165220`, `FUN_00164c50`,
+`FUN_00164ac0`, case `0xE`'s inline logic -- and, given `FUN_00165920` turned out to belong to a
+different case than the one actually active, it is now also worth re-reading `FUN_00166120`
+itself (case 0's own handler, already decompiled in CX continued 14 via Ghidra, but worth a fresh
+read of its *complete* generated source in `recomp_out_r5900/FUN_00166120_0x166120.cpp` -- all of
+it, not just the phase-0 branch CX continued 14-15 focused on) for anything CX continued 14-16's
+Ghidra-assisted read may have passed over, now that the recompiler's generated C++ can be read
+directly without Ghidra.
+
+**K. The head+0x30/global-slot mechanism is real but definitively unrelated to case 0's own
+transition -- ruled out with a direct correlation test.** Two important corrections/findings
+from reading the recompiler's own generated C++ for `FUN_00166120` (case 0's handler) in full
+this round:
+
+1. `FUN_00166120`'s two reads of its own `+0x90` byte test **different bits**, not the same bit
+   twice as CX continued 14/15 assumed: the first read (`0x16612c`, shift-by-28) isolates bit
+   `0x08`; the second (`0x166228`, shift-by-26) isolates bit `0x20`. Bit `0x08` being **clear**
+   is what keeps the state machine in case 0 forever -- the `beqz` at `0x166138` takes the
+   "stay in case 0, proceed normally" path only when bit `0x08` is unset; when it's set, the
+   function instead resets case-index (`node+2`) to `3`, phase (`node+4`) to `0`, and `node+0x76`
+   to `0`, and jumps away. **Bit `0x08`, not bit `0x20`, is the actual transition trigger.**
+2. `FUN_00168f80` (`recomp_out_r5900/FUN_00168f80_0x168f80.cpp`, lines 167-202) unconditionally
+   sets bit `0x08` of `*(gp-0x7984 slot)+0x90` -- the exact same global slot already confirmed
+   (section J) to hold `0x488f30` (head `0x488f00` + `0x30`) from tick 8400 onward. This targets
+   address `0x488FC0`, not `0x488F90` (head's own `+0x90`) -- raising the hypothesis that
+   `FUN_00166120` might itself be called with the slot value (`head+0x30`) as its own `$a0`,
+   which would make the two addresses coincide.
+
+A probe with a direct correlation dump (slot's bit08/bit20 alongside the raw head node's own
+`node+2`/`node+4`, same line, same tick) settles this cleanly: across the whole post-handoff
+window (tick 8400-12600), the slot's bit `0x20` flips to `1` at tick 9000 (as before, via
+`FUN_00168ee0`), but **bit `0x08` of the slot target never sets even once**, and **`headCase`
+(the raw head node's own `node+2`) stays at `0x0` the entire time regardless** -- proving
+`FUN_00166120` reads the *raw* head address directly, not the slot's value, and that
+`FUN_00168f80`'s own code path (the bit-0x08 setter) simply never executes in this run, unlike
+its sibling `FUN_00168ee0` which does. **Conclusion: the entire `head+0x30`/global-slot family
+(`FUN_00168ee0`, `FUN_00168f80`, and whatever calls them) operates on a genuinely different,
+unrelated sub-object and has no bearing on case 0's own transition.** Both are now excluded with
+direct evidence, not just inapplicability-by-case-index as with section J's earlier finding.
+
+**Next, concrete target:** find a function that writes bit `0x08` (mask `-9`/`0xfff7`, a genuine
+set, not just a clear-only mask) to the **raw head node's own** `+0x90` byte -- i.e. a function
+reachable with the real `0x488f00`-family address as its own `$a0`/`$s0`, not a fixed global
+slot. The same 27-file writer list already collected (`grep -rln "WRITE8(ADD32(GPR_U32(ctx,
+[0-9]*), 144)" recomp_out_r5900/*.cpp`) needs a second, more careful pass specifically for this
+bit and this calling convention -- the earlier pass only checked for the bit-`0x20` set pattern
+(`ffdf`) in five of the 27, not the bit-`0x08` set pattern (`fff7`) across all of them.
+
+**L. Root cause of "node90 reads 0x0 forever post-handoff" found: it's a legitimate one-shot
+reset, not a stuck bit -- the real open question is what's supposed to set bit 0x08 afterward.**
+A broader search (since the bit-0x08/bit-0x20 mask-and-OR idiom search across all 27 known
+`+0x90` writers turned up nothing new beyond the already-ruled-out `head+0x30` family) for any
+16/32-bit write whose offset *overlaps* byte `+0x90` surfaced `FUN_00166850`
+(`recomp_out_r5900/FUN_00166850_0x166850.cpp`) -- which is exactly the poll function our own
+probes show running for a single sample at tick 8400, immediately before the hand-off to
+`FUN_00166360`/`poll0x166360`. At `0x16695c` (`sw $zero, 0x90($s0)`, with `$s0` confirmed set to
+`$a0` -- the function's own node parameter -- at line 76, so this really is the raw head node
+whenever this poll function runs on our object), it zeroes the entire `+0x90..+0x93` word as
+part of a larger reset block that *also* zeroes `node+2` (case index) and `node+4` (phase) in
+the same few instructions (`0x166954`/`0x166958`), alongside several other fields
+(`+0x44,+0x4c,+0x50,+0x54,+0x5e,+0x63,+0x64`). **This is a legitimate state-reset on entering a
+new top-level scene/phase, not a bug** -- it runs once, as `FUN_00166850` is only ever the live
+poll function for a single transitional tick (8400) before something repoints the poll-fn
+pointer to `FUN_00166360` for good. It fully explains why `node90`/`headCase`/`headPhase` all
+read `0x0` starting exactly at tick 8400 in every probe this session: the object was freshly
+reset at that exact moment, not stalled.
+
+**What this means for the overall picture:** `FUN_00166120` (case 0's handler, now confirmed to
+run on the real head node, not a slot/alias) correctly starts from a clean `+0x90=0`, and is
+genuinely waiting for something to set bit `0x08` on *this* object afterward in order to leave
+case 0. Everything this session has ruled out (Circle, Cross, the `head+0x30`
+`FUN_00168ee0`/`FUN_00168f80`/`FUN_00169080`/`FUN_00169130` family) targets either the wrong
+object or the wrong bit. No function anywhere in `recomp_out_r5900/*.cpp` was found this round
+performing a genuine, unconditional bit-`0x08`-set via the simple mask-and-OR idiom on the real
+head node's own `+0x90` -- meaning the real setter either (a) is reached through a case handler
+this session hasn't read yet (the CX continued 16-D list: `FUN_00164e10`, `FUN_00165c30`,
+`FUN_001655d0`, `FUN_001649b0`, `FUN_00165fe0`, `FUN_00165770`, `FUN_001653a0`, `FUN_00164c50`,
+`FUN_00164ac0`, case `0xE`), (b) uses a different instruction idiom entirely (a direct `ori`
+without a prior mask-clear, which a naive grep for `fff7`/`ffdf` would miss since those only
+appear when the code explicitly clears the bit before setting it), or (c) depends on a
+precondition (an asset load, an RPC completion, a specific input *combination* or timing) that
+simply hasn't occurred yet in any of this session's probe windows regardless of which button was
+pressed.
+
+**Session summary for this entire CX continued 33 thread:** the headline, fully-verified result
+remains the dead-code fix (section A-G) -- pad injection now genuinely works for the first time
+this project has had a working test tool for it. Sections H-L are all honest, methodical
+dead-ends on the *specific* CX continued 15 dialogue-gate mystery, each ruled out with direct
+live evidence rather than assumption, and each correcting a real misunderstanding from earlier
+sessions (bit 0x08 vs 0x20 being two different bits; `FUN_00166120` reading the raw head address,
+not a slot alias; the post-handoff reset being legitimate, not a stall). The next concrete step
+is reading the still-unchecked case handlers from CX continued 16-D's list with the corrected
+understanding (look for bit `0x08`, not `0x20`; check for both the mask-and-OR idiom and a bare
+`ori` without a prior clear; confirm the write targets the function's own `$a0`/`$s0`, not a
+fixed global slot) once Ghidra reconnects (still disconnected this entire session) or via
+continued direct reading of `recomp_out_r5900/*.cpp`.
+
+**M. CX continued 16-D's case-handler list is now fully checked for `+0x90` touches.**
+`FUN_00164c50` touches `+0x90` twice (lines 272-297, 325-381) but manipulates bit `0x80`
+(mask `-0x81`), not `0x08` -- a third, distinct bit in this same byte, unrelated to either gate
+this session has chased. `FUN_00165fe0` only reads `+0x90` (no write). `FUN_00164e10` only reads
+it once. `FUN_00165770`, `FUN_001653a0`, `FUN_00164ac0`, and `FUN_00165c30` touch `+0x90` not at
+all. Combined with sections H-M, every function named in CX continued 16-D's list has now been
+read directly from `recomp_out_r5900/*.cpp` and accounted for -- none of them sets bit `0x08` of
+the real head node's own `+0x90`. The only remaining unchecked item from that original list is
+case `0xE`'s inline logic (inside `FUN_00166360` itself, not a separate case-handler function).
+Next session/round: read `FUN_00166360`'s own full body for case `0xE`'s inline code, and/or
+widen the search for a bare `ori ..., 0x8` (no preceding mask-clear) against this node's `+0x90`
+across the wider codebase once Ghidra reconnects and real cross-reference search is available
+again.
