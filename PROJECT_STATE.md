@@ -7959,3 +7959,42 @@ re-run CX's original exhaustive button/combo sweep (the one that found no button
 moves bit `0x20` even transiently -- settling in one probe whether input reaches this object at
 all, which neither this entry's static chain-trace nor CX continued 16's external force-write
 could determine.
+
+### 9.59 CX continued 20 -- first sweep probe run was confounded by its own early presses; genuinely inconclusive, not negative
+
+**A. Built `PS2X_PAD_SWEEP`** (env-gated, `ps2_runtime.cpp`, extends the existing single-shot
+`PS2X_PAD_PRESS` to a comma-separated `tick:buttons:frames,...` list reusing the same
+`ps2_stubs::setPadOverrideState`/`clearPadOverrideState` calls) and ran a 27-entry sweep (all
+four face buttons, Start, Select, L1/R1, two combos, spread across ticks 2000-15600, with longer
+200-frame holds late in the run) against `PS2X_MGRLIST_DUMP`'s `node90` field.
+
+**B. The result is not a clean answer -- it's confounded.** `node90` bit `0x20` shows the exact
+same `0xc0->0x20` transition at the same tick (~2400-3000) as every unforced baseline run before
+it, so no causal link to any scripted press is established either way. But the poll fn in this run
+never progressed past `0x22e000` for the rest of the 280 s (it reached `0x166850`/`0x166360` by
+tick 8400-9000 in every prior baseline run) -- **this run got stuck at an earlier stage than
+usual.** `FUN_0022e000` (Ghidra decompile) is a distinct, earlier link in the pre-handoff chain
+from the `0x166xxx` family CX continued 19 traced -- it branches on a different sub-state field
+(`param_1+0x1c`, not `+2`/`+4`) and checks its own resource gate (`FUN_0022f540(0x50)`).
+Meanwhile `pc` in this run cycles normally through a small, unfamiliar set of addresses
+(`0x12cxxx`-`0x14fxxx`, confirmed via Ghidra to include ordinary small helpers like
+`FUN_00127588`) with `p2`/`dma` climbing continuously throughout, unlike the established frozen
+baseline (`pc` pinned at `0x2c54f0`, `p2` constant) -- i.e. the overall game is still actively
+doing something, just arrested at a different, earlier internal stage than the dialogue-advance
+wall this whole investigation has been studying.
+
+**C. Honest interpretation: the sweep's own early presses (ticks 2000-5600) most likely perturbed
+the pre-handoff sequence before it ever reached `FUN_00166360`, rather than revealing anything
+about `node+0x90` bit `0x20` itself.** This is a confound in the experiment design, not a result --
+pressing buttons during the lead-up chain (which this file's own earlier work, and tonight's CX
+continued 19, treats as a resource-streaming wait, not an input wait) may have been read as input
+by a completely different, earlier system (`FUN_0022e000`'s family) that this investigation hasn't
+mapped at all, diverting the run down a different path before the object of interest was ever
+reached. **This result neither confirms nor refutes the input hypothesis** for `node+0x90` bit
+`0x20` -- it shows the experiment needs to avoid touching the pad override until well after the
+handoff is known to complete.
+
+**D. Next step.** Re-run the sweep with all presses moved to after tick 9600 (safely past the
+`0x166360` handoff observed in every baseline), leaving the lead-up chain completely undisturbed,
+so any effect on `node90`/`sub`/`phase` can be attributed cleanly to input during the actual stall
+rather than to interference with an earlier, unrelated gate.
