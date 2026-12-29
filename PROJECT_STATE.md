@@ -9582,3 +9582,47 @@ which `computer-use` would be needed to drive) or (b) a live PCSX2 session actua
 stuck dialogue-box screen for `tools/pine_diff.py` to watch in real time. Recommend picking this
 thread back up via whichever of those two becomes available first, rather than further blind
 static sweeps.
+
+### 9.59 CX continued 33 section AN -- two more candidate avenues checked this round and both close negative; both external blockers reconfirmed live
+
+Before resuming the dialogue-advance hunt, re-checked whether anything genuinely new had become
+available, and chased section AG's one unexplored suggestion, rather than re-running an already-
+exhausted sweep.
+
+**Blockers reconfirmed, not assumed.** `curl http://127.0.0.1:8080/program_info` still answers
+(Ghidra GUI+bridge still up from an earlier round). `tools/pine_diff.py` still connects to PCSX2 on
+28011 and reads `0x32B6D0=0x7f7f40` (the uninitialized-memory pattern) -- the user's session is
+still at boot/title, not the stuck dialogue screen. `ToolSearch` for `computer-use`/screenshot/app
+tools returns nothing usable for driving the Ghidra GUI by hand. Both of AK/AM's named blockers are
+still blockers, confirmed this round rather than carried over from memory.
+
+**AG's "other candidate list head" lead checked and closed.** Section AG suggested searching for
+other global pointers walked the same way as `0x32B6D0`, since the scene task-list scheduler
+(`FUN_001612c0`, decompiled in CX13-A) walks only ever a single node. Pulled `xrefs_to(0x1612c0)`
+directly: **exactly one caller** (`FUN_0012caf0`, the main loop, at `0x12cef8`). Re-reading CX13-A's
+own decompile note confirms why: the list head (`piGpffff8660` -> `0x32B6D0`) is resolved via a
+fixed `gp`-relative offset baked into this one function, not passed in as a parameter -- so this
+is not a generic "walk any list" helper reused across multiple different lists; it is hardwired to
+this one specific list. There is no second call site to inspect for a different head address.
+This forecloses AG's specific suggestion; finding the real gameplay-entity list (if a comparable
+list even exists) would require a broader structural search unrelated to this function, which is
+no narrower than the sweeps AK/AM already ran to exhaustion. Not pursued further this round.
+
+**IOMAN file-I/O gap (README's "Disc/file I/O: 10%") confirmed real but correctly left unimplemented
+-- not a bug, a documented absence.** `ps2recomp/ps2xIOP/src/emulator/imports/iop_ioman.cpp`
+implements only ordinals 20/21 (`AddDrv`/`DelDrv`); there is no `open`/`read`/`lseek`/`close`
+handling anywhere in the IOP import table for the `ioman` library. Checked whether this has ever
+actually been demanded: every unresolved IOP import logs `"[IOP] unhandled import <lib>:<ordinal>"`
+(`iop_emulator.cpp` ~line 410) before falling back to `ImportDisposition::Missing`. Grepped **every**
+`.err` log in the repo root from this project's entire history of probes (several hundred files) for
+that exact string -- zero hits, for `ioman` or any other library. This project's own standing rule
+(§12, "No speculative stubs. A stub is added only with the PC/RA that demanded it.") directly
+forbids implementing general file I/O now on spec; the absence of any demanding call site in any
+run this project has ever logged means this is correctly scoped as not-yet-needed, not a live bug
+to fix. Not pursued, per that rule.
+
+**Net conclusion for this round.** No new non-speculative, non-guessing avenue exists beyond what
+AK/AM already closed. Both named blockers (Ghidra GUI access for ~18-19 unbounded regions;
+live PCSX2 at the dialogue screen) remain the only two ways forward on the dialogue-advance thread,
+reconfirmed live rather than assumed stale. No code changed this round; this entry exists so a
+future session doesn't re-spend time re-deriving the same two negative checks.
