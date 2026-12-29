@@ -9261,3 +9261,13 @@ navigation, cutscene-skip, or dialogue should include `PS2X_PAD_SCRIPT` input fr
 running headless with zero input, as every probe before today's did, systematically understates
 how far the recomp can progress and wastes enormous wall-clock budget waiting on gates that
 simply require a button press in the real game too.
+
+**AC. Addendum to AB: decompiled the node's new poll function after the pad-driven transition --
+confirms a genuine, healthy state-machine advance, not a fluke.** `FUN_00163d40` (the poll the
+node switched to at tick 600) is: wait for global busy-flag `cRam00369155` to clear
+(`FUN_001502b0`, which also auto-resets the flag from `2`->`0` on read), then install the next
+handler via `FUN_00161240(0x1639e0)` -- the same generic "set next poll handler" primitive named
+in section §9.58's open TODO. This is an ordinary sequential-stage gate, exactly the shape every
+other stage of this node's state machine takes; nothing about it looks like a dead end or a
+crash-avoidance fluke. Supports AB's conclusion that synthetic pad input is a real, reliable way
+to carry this node through its full intro-exit sequence, not a one-off coincidence.
