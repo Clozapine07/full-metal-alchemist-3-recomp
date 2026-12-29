@@ -8199,3 +8199,70 @@ file's own boot work already built whether this specific call ever completes und
 confirmed, the fix is extending `PS2X_SIF_IOP_STANDIN` (or a dedicated, narrower stand-in) to also
 answer this specific pad-port-open RPC -- which, if correct, would be the first fix in this whole
 investigation that could plausibly unblock Gate 3 directly, rather than another narrowing step.
+
+### 9.59 CX continued 25 -- correction: the PADMAN RPC is not unanswered; it is a real emulated module and it succeeds. Found the actual next gate one level down, inside FUN_00154f90 itself
+
+**This retracts CX continued 24's central claim.** CX24 assumed `PS2X_SIF_IOP_STANDIN` is a crude
+mock that might leave the PADMAN port-open RPC (sid `0x80000100`) unanswered. Reading
+`ps2recomp/ps2xIOP/src/emulator/services/iop_rpc.cpp`'s `IopRpcBridge::handleRpc` shows this
+project actually runs **a real emulated IOP MIPS core that executes the genuine PADMAN/XPADMAN
+module code** (`executor.executeGuestFunction(server.function, ...)`) -- registered through a real
+`sceSifBindRpc` from the real loaded module, not a hand-written stand-in. "handled=1" in the
+`[sif:rpc]` trace means the real module code ran and the reply is whatever it genuinely computed.
+
+**B. `PS2X_STREAM_RPC_TRACE` shows the actual reply bytes, and the port-open call succeeds.**
+Re-ran the probe with full send/recv word dumps for `sid=0x80000100 fno=0x1` (the exact call from
+`FUN_00118bb8`/`FUN_0010c068`). Six calls were captured; the value `FUN_00118bb8` actually returns
+(`uRam0033204c` = reply word index 3, offset `+0xC`) is `1` in four of them:
+```
+>> send 0x12 0x0 0x0 0x403 ...                 << recv 0x12 0x0 0x0 0x403 ...   (word[3]=0x403)
+>> send 0x10 0x0 0x0 0x403 ...                 << recv 0x10 0x0 0x0 0x1 ...     (word[3]=0x1)
+>> send 0x1  0x0 0x0 0x1 0x488c40 ...          << recv 0x1  0x0 0x0 0x1 0x488c40 0x1b220 ...  (word[3]=0x1)
+>> send 0x1  0x1 0x0 0x1 0x488d80 0x1b220 ...  << recv 0x1  0x1 0x0 0x1 0x488d80 0x1b930 ...  (word[3]=0x1)
+>> send 0x6  0x0 0x0 0x1 0x3 0x1b930 ...       << recv 0x6  0x0 0x0 0x1 0x3 0x1 ...           (word[3]=0x1)
+>> send 0x8  0x0 0x0 0xffff0100 0xffff 0x1 ... << recv 0x8  0x0 0x0 0xffff0100 0xffff 0x1 ...  (word[3]=0xffff0100)
+```
+Word[0] of the send buffer varies (0x12, 0x10, 0x1, 0x1, 0x6, 0x8) -- these are evidently different
+PADMAN sub-commands issued by the surrounding pad-driver code as it steps through its own
+state machine (port open, mode set, state poll, etc.), each getting a plausible, progressing
+reply, not a stuck/zeroed one. **`FUN_00118bb8` genuinely returns `1` -- the one-time-init gate in
+`FUN_00154f90` that CX24 flagged is not the block.** CX24's mechanism (SIF layer zeroing an
+unhandled reply) was a reasonable hypothesis from the code alone, but direct measurement
+disproves it; documenting the correction rather than letting the wrong claim stand, per this
+section's own established practice (see CX continued 17's retraction for precedent).
+
+**C. Re-reading `FUN_00154f90` past that gate finds the real candidate: `FUN_00118f88`'s return
+value gates the only path that ever sets `param_1+0x20` away from its initial `0`.** The function's
+structure, now read correctly in full:
+```
+iVar4 = FUN_00118f88(port, slot);              // NOT an RPC call -- a local, non-blocking query
+if (iVar4 == 0) { param_1[0x20] = param_1[0x21] = 0; }   // stay/reset to "not yet handshaking"
+
+if (*(short*)(param_1+0x20) == 1) {             // already handshaking -- eventually reaches
+    ... nested state checks on +0x24, +0x22 ...  // FUN_00118f08 (the real scePadRead syscall)
+}
+else if (*(short*)(param_1+0x20) == 0) {        // <-- this is the branch that runs FIRST,
+    ...                                          //     since +0x20 starts at 0
+    if (iVar4 == 6 || iVar4 == 2) {              // <-- the actual gate: only here does
+        ... param_1[0x20] = 1; ...               //     +0x20 ever become 1 and the handshake begin
+    }
+    // if iVar4 is anything else, this whole branch's condition is false (short-circuited by the
+    // chained &&), nothing advances, and the function returns having done nothing this call
+}
+```
+If `FUN_00118f88`'s return value is never `6` or `2`, `param_1+0x20` never leaves `0`, the
+handshake-progression branch is never entered, and `FUN_00118f08` (`scePadRead`'s real syscall,
+`config/fma3_analyzer.toml`'s `scePadRead@0x00118F08`) is never reached -- independently
+consistent with CX continued 22's "zero scePadRead calls" finding, and a cleaner, more precise
+candidate than CX24's retracted RPC theory: this is a **local** query, not a round trip through the
+IOP emulator, so it is far easier to test and fix.
+
+**D. Next step.** Decompile `FUN_00118f88` to see exactly what it reads and what values it can
+return (it is almost certainly a thin wrapper reading locally-cached pad connection/mode state
+rather than issuing a new RPC), then live-probe its actual return value during the stall (a tick-
+stamped log in the same style as CX22's `Pad.cpp` edits, or a direct read of whatever state byte it
+checks via `PS2X_MGRLIST_DUMP`-style instrumentation). If it is never `6`/`2`, trace what should be
+setting it and whether that path depends on the same IOP pad/controller-presence state this
+project's `host.samplePadButtons()` (`ps2recomp/ps2xIOP/src/emulator/iop_emulator.cpp:655,1085`)
+feeds -- i.e. whether "no real controller input yet" at that layer is itself the root cause one
+level further down, or whether this is a separate, fixable local-state gap.
