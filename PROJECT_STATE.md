@@ -9964,14 +9964,30 @@ sees could differ from what a later snapshot shows. Sidestepped the whole bit-ti
 added `PS2X_FORCE_SUBSTATE4=1`, which forces `+4` directly to `1` every tick on all three
 candidate bases at once (`0x488f00`, `0x488f30`, `0x488f0c`), bypassing `FUN_00166120`'s own gate
 condition entirely -- if any candidate is the real object, this should produce new rendered
-content regardless of which specific bit/mechanism was supposed to flip it. Rebuilt; not yet run.
+content regardless of which specific bit/mechanism was supposed to flip it. Rebuilt and ran
+(`repro_check16`) -- **crashed the game at tick 34**, far too early to be the known chain at all:
+a `[guest-branch:missing-target]` JALR through a garbage target `0xc0000000`, during the boot-time
+manager-registration sequence (`mgrStateTrace` had only reached `0x1646d0` by then, nowhere near
+`0x166360`). **Root cause:** this force ran unconditionally from tick 0 -- at tick 34, the three
+candidate addresses don't yet hold the dialogue object at all (registration happens much later),
+so blindly writing `+4=1` there corrupted whatever unrelated data or pointers actually occupied
+that memory during early init, which some other boot-time manager then jumped through. **Fixed:**
+gated the force on `mgr`'s poll fn already being at or past the known chain leading into
+`0x166360` (`0x166e50`, `0x166b60`, `0x166ad0`, `0x166a40`, `0x166850`, `0x166360`), so it can only
+fire once those addresses plausibly hold the right object. Rebuilt; not yet re-run. **Lesson for
+any future direct-memory-force diagnostic in this codebase: always gate on a live-state condition
+confirming the target address is actually the intended object, never force unconditionally from
+tick 0** -- `PS2X_FORCE_NODE90_BIT20` happened to not crash doing this (probably because a stray
+`+0x90` byte write is more survivable than corrupting a `+4` field something else reads as an
+index/pointer), but that was luck, not a safe pattern to repeat.
 
-**Next, concretely:** (1) run with `PS2X_FORCE_SUBSTATE4=1` (plus the existing working
-pad-release config) and compare rendered frames against `milestone_dialogue_prompt_icon.png` --
-if a candidate shows new content, that pins down the real base and this becomes the primary lever
-going forward instead of the `+0x90` bit route; if none do either, the object is likely not
-`mgr`-derived at all, and `param_1` needs to be found by disassembling the actual call site (the
-`jalr` through `mgr+8`) to see what register truly holds it, rather than guessing further from
-list-walking/registration code; (2) `entry_00182c40` is now a bound Ghidra Function (done earlier
-this round via the GUI's "Create Function" action) -- the same should be done for the caller of
-`FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
+**Next, concretely:** (1) re-run with the now-gated `PS2X_FORCE_SUBSTATE4=1` (plus the existing
+working pad-release config) and compare rendered frames against
+`milestone_dialogue_prompt_icon.png` -- if a candidate shows new content, that pins down the real
+base and this becomes the primary lever going forward instead of the `+0x90` bit route; if none
+do either, the object is likely not `mgr`-derived at all, and `param_1` needs to be found by
+disassembling the actual call site (the `jalr` through `mgr+8`) to see what register truly holds
+it, rather than guessing further from list-walking/registration code; (2) `entry_00182c40` is now
+a bound Ghidra Function (done earlier this round via the GUI's "Create Function" action) -- the
+same should be done for the caller of `FUN_002c68a0` once it's located, instead of reading
+disassembly by hand through screenshots.
