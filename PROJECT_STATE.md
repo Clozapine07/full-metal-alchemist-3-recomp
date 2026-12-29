@@ -9342,3 +9342,26 @@ ready: `tools/pine_diff.py`/`pine_isolate.py`). **Process note for future sessio
 heading that a context-compaction summary can easily fail to surface -- always run
 `grep -n "^### \|^\*\*[A-Z]\."` over the whole file before assuming where an investigation's
 frontier actually is, rather than trusting a carried-forward summary alone.**
+
+**AG. The `0x32B6D0` manager list never grows past one node, even after the intro-exit task
+completes and goes idle -- real gameplay entities, if present at all, are not tracked here.**
+Re-examined every `[mgrlist]` line already captured in `pad_extended_probe.err` (the completed
+600s probe from section AD/AE) for the `entries=` field's node count (counting `->` separators):
+every single sample across the entire run -- pre-handoff, the tick-8400 reset, the post-handoff
+case-transition sequence, and the final idle state at `FUN_0022a550` -- shows **exactly one**
+node (`0x488f00` itself) in the list, never more. If this list were the general per-object scene
+roster (NPCs, player, camera, etc.), reaching real free-roam gameplay should have added entries
+to it; it never does, across 600s and 34000+ ticks of synthetic input.
+
+**This narrows the open question productively.** Either (a) `0x32B6D0` is specifically a
+boot/intro-sequence task list, structurally separate from whatever holds real gameplay entities
+once the title screen hands off -- consistent with this session's `§9.59 CX continued`
+AA-AF conclusion that the tracked node is the one-shot intro-exit task, not general game logic --
+or (b) gameplay entities use a different linkage field on the same node family that this specific
+list's `next` pointer (`node+4`) doesn't capture. Given (a) is already independently supported by
+today's live-hardware test, it's the more likely read. **Recommendation for a future round:**
+do not keep probing this exact list for gameplay entities; instead, once Ghidra is available,
+search for other candidate list heads (global pointers walked the same way, `uRam0032b5f4`
+mentioned in earlier §9.28/9.33 sections is one unexplored candidate from much earlier in this
+investigation) or resume the live-PCSX2 memory-diff approach to find wherever real gameplay state
+(player position, camera, NPC list) actually lives, since it demonstrably isn't here.
