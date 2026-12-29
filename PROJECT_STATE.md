@@ -9864,14 +9864,39 @@ the live field values `FUN_00166120` actually reads (`+4` sub-state, `+0x76`, `+
 `mgr+0x30`=`0x488f30`), to settle empirically which one is the real object and what its actual
 live state is, rather than guessing further. Rebuilt; not yet run.
 
-**Next, concretely:** (1) run with `PS2X_DUMP_166360_OBJECT=1` on top of the working pad-release
-config and read the dumped fields -- that tells us directly which base address is real and
-exactly which of `FUN_00166120`'s early-return gates (bit `0x08` at `+0x90`, `FUN_002342d0()`,
-bit `0x80` at `+0x92`, bit `0x40` at `+0x93`, or the `+0x7a` byte) is the one actually firing, so
-the next fix targets the right condition instead of a guess; (2) this is now the furthest
-confirmed-reproducible point in the game -- resume the dialogue-advance thread (the real `+0xC`
-write, `FUN_002c68a0`'s caller, etc.) from here once (1) is answered, since `mgr` itself has moved
-on from the save-slot/confirm dead end entirely; (3) `entry_00182c40` is now a bound Ghidra
-Function (done this round via the GUI's "Create Function" action) -- the same should be done for
-the caller of `FUN_002c68a0` once it's located, instead of reading disassembly by hand through
-screenshots.
+**Ran with `PS2X_DUMP_166360_OBJECT=1`: confirmed `+0x90=0x00` on both candidates at the stuck
+point** (`mgr`=`0x488f00` and `mgr+0x30`=`0x488f30`, tick 9739), matching the analysis above --
+neither candidate ever had bit `0x20` set, consistent with `PS2X_FORCE_NODE90_BIT20`'s own force
+target (`0x32B6D0`) being a third, unrelated address. **Fixed `PS2X_FORCE_NODE90_BIT20` to force
+bit `0x20` directly on both `0x488f00+0x90` and `0x488f30+0x90` every tick** (covers whichever
+candidate is real, since which one `FUN_00166120` actually receives as `param_1` still isn't
+confirmed). Rebuilt (hit one real snag: the first rebuild attempt linked against a locked
+`ps2EntryRunner.exe` still held open by the previous probe's still-running process and failed
+silently past the build script's own `GAME_BUILD_OK` marker -- the marker does not reflect link
+failure; always check the actual ninja/link output, not just the marker, when a process from a
+prior run might still be alive).
+
+**Re-ran (`repro_check12`): the fix works -- confirmed by two independent signals.** The dump
+now shows `+0x90=0x20` on both candidates (the force lands correctly), and, more importantly,
+**the rendered frame actually changed**: `PS2X_FRAME_DUMP` captured a new, stable, settled frame
+(hash-identical across all 7 captures, same as every prior settled-frame confirmation) that is
+**pixel-different from the previous milestone** (`milestone_mgr_166360_nametag.png`) -- a new
+button-prompt icon and a line of new text appeared alongside the still-present name-tag box.
+Saved as `milestone_dialogue_prompt_icon.png` (repo root). **This is the first time this session
+a forced fix has produced observably new rendered content**, not just a different code path with
+an identical screen -- real forward progress on the actual dialogue-advance mechanism, not just
+on repro reliability. `mgr`'s own top-level poll-fn trace still shows settling at `0x166360`
+(unchanged) -- expected, since that field tracks the *top-level* dispatcher, not
+`FUN_00166360`'s own internal sub-state machine (the `+4` short this whole investigation has been
+tracing), so further progress inside this function won't show there even when real.
+
+**Next, concretely:** (1) the dialogue state machine now visibly responds to forced state -- the
+next step is finding what *naturally* sets bit `0x20` of `+0x90` (an IOP completion flag? a timer?
+matching the AZ/CT-CU/CW "missing IOP completion notification" bug family already proven four
+times in this codebase) so a real fix can replace this forced diagnostic; (2) now that there is a
+visible button-prompt icon on screen, the next natural input (whatever button that icon
+represents) may be what the dialogue-advance mechanism has been waiting on this whole time --
+worth testing directly rather than continuing to force bits blind; (3) `entry_00182c40` is now a
+bound Ghidra Function (done this round via the GUI's "Create Function" action) -- the same should
+be done for the caller of `FUN_002c68a0` once it's located, instead of reading disassembly by
+hand through screenshots.
