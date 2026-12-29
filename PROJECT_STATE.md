@@ -8571,3 +8571,63 @@ has confirmed passing, that itself is the finding -- it would mean the write `pa
 inside that branch is not executing for a reason not yet visible from the EE side alone (e.g. a
 different per-port struct actually being read at runtime than the one inferred from the live RPC
 trace, or the branch condition's C decompilation hiding a subtlety the raw MIPS doesn't have).
+
+### 9.59 CX continued 32 -- major milestone: pad reading genuinely works; the "scePadRead never called" framing (CX 20-23) was based on the wrong address. Real blocker is now narrowed to the dialogue/UI code's own button-check, not pad input itself
+
+**A. `hs0+0x20=0x1 / +0x22=0x2 / +0x24=0x7 / +0x40=0x3` from tick 600 onward, stable the whole
+150s run.** Re-reading `FUN_00154f90`'s `+0x20==1` branch (first fully decompiled back in CX22,
+re-checked now against these live values): with `+0x24==7` and `+0x22==2`, execution reaches
+`FUN_00118f08(port, slot, param_1)` -- **the real `scePadRead` -- every single tick, continuously,
+confirmed by live memory, not inferred.**
+
+**B. This means CX continued 22's "zero scePadRead/scePad2Read calls, ever" finding was real but
+was measuring the wrong thing.** Checked `recomp_out_r5900/FUN_00118f08_0x118f08.cpp` -- it is
+genuinely recompiled R5900 machine code (`ctx->pc = 0x118f08u; ... 0x80382d daddu $a3,$a0,$zero`),
+not a redirect into the C++ runtime's `ps2_stubs::scePadRead` function. The `"scePadRead@0x00118F08"`
+line in `config/fma3_analyzer.toml` is a *readability label* for Ghidra, naming which real,
+statically-linked PADMAN client-library function this address holds -- it does not mean the
+recompiler routes calls through `Pad.cpp`'s hooked stub. Decompiling `0x118f08` directly confirms
+what it actually does:
+```c
+undefined4 FUN_00118f08(port, slot, outBuffer) {
+    if (*(int*)(slot*0x1c + port*0x70 + 0x331e60) == 0) return 0;   // port-open flag (CX25)
+    uVar2 = FUN_00118e58(port);                                     // scePadGetDmaStr
+    FUN_0011e550(outBuffer, uVar2, *(uVar2+0x60));                  // memcpy-style local copy
+    return *(uVar2+0x60);
+}
+```
+No syscall, no IOP round trip -- a pure local memcpy from the already-DMA-refreshed per-port
+buffer into the caller's output. **CX22's `Pad.cpp` instrumentation was watching a syscall trap
+this game's PADMAN client library never uses; the actual `scePadRead` the game calls is this
+address, confirmed live-executing every tick.** The whole `config/fma3_analyzer.toml` block
+(`scePadInit`, `scePadPortOpen`=`FUN_00118bb8`, `scePadGetDmaStr`=`FUN_00118e58`,
+`scePadGetState`=`FUN_00118f88`, `scePadRead`=`FUN_00118f08`, `scePadInfoMode`=`FUN_00119368`,
+`scePadGetButtonMask`=`FUN_001196f0`, etc.) is the complete, correctly-labeled real PADMAN client
+API, matching every offset and behavior traced this session exactly.
+
+**C. `get_xrefs_to(0x118f08)` shows exactly one caller, `FUN_00154f90`, at a fixed EE code
+address -- this is a 100%-certain static call, no ambiguity.** `get_xrefs_to(0x1196f0)`
+(`scePadGetButtonMask`, the real high-level "get a convenient button mask" API) shows exactly one
+caller too, and it is *also* inside the PADMAN library family (`FUN_00119858`,
+`scePadInfoPressMode`), not game code. **The game's own dialogue/UI logic does not appear to call
+any of PADMAN's public accessor functions at all** -- it most likely reads the per-port struct's
+raw cached button field directly, bypassing the "nice" API (common PS2-era practice for
+performance). `get_xrefs_to` on both the heap-observed buffer address (`0x488c40`) and the fixed
+per-port struct address (`0x36c640`) returned zero results -- Ghidra's static xref analysis isn't
+resolving whatever addressing mode reaches either of these (likely a `lui`/`addiu` pair, or a
+genuinely dynamic pointer, that the decompiler/xref engine doesn't auto-correlate to the literal
+address).
+
+**D. Where this leaves the investigation, honestly.** Pad reading is confirmed working end to
+end at the PADMAN-library level: SIO2 hardware model reports a connected DualShock2, the mode-id
+nibble is 7, the handshake reaches state `+0x22==2`, and `scePadRead` copies fresh button data
+every tick. The remaining, now much narrower question is: **what code reads that freshly-updated
+button data to decide the dialogue-advance gate (`FUN_00166120`'s check of node`+0x90` bit `0x20`),
+and why does that bit never get set despite input genuinely being available?** Static xref tracing
+has not yet located this reader. Per the user's explicit approval this session, the next step is
+using PCSX2 (this project's own documented ground-truth emulator, see memory `pcsx2-reference.md`)
+to observe the real game's behavior directly -- since EE code addresses are identical between
+PCSX2 and this recomp (only heap/runtime addresses can differ), a PCSX2-side breakpoint or memory
+watch on the known-good code addresses already traced here (e.g. `0x118f08`, `0x1196f0`, or the
+scene-driver's node) can reveal what the real binary does that static analysis alone could not
+surface, without having to guess.
