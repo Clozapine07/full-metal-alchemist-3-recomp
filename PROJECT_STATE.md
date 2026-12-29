@@ -8952,3 +8952,39 @@ bit-0x08 `beqz` on the "stay" path) for its own reads of `+0x44/+0x4c/+0x50/+0x5
 the concrete mechanical reason the post-handoff node is frozen at a *different* steady state than
 the pre-handoff one, which would at minimum fully explain the "stuck at 0" symptom even without
 yet finding bit 0x08's real setter.
+
+**P. `+0x92`/`+0x93`/`+0x7a` diversion hypothesis tested live and ruled out -- but surfaced a
+real, precise next question.** Extended `PS2X_GATE_SLOT_WATCH` to dump the head node's `+0x92`,
+`+0x93`, and `+0x7a` bytes (the three one-shot checks `FUN_00166120` makes, when phase==0, before
+ever reaching the bit-0x08/bit-0x20 logic on `+0x90` -- see section O). Rebuilt, ran a 280s probe
+spanning tick 8400. Result: `b93` and `b7a` stay `0x0` throughout (pre- and post-handoff alike).
+`b92` is `0x0` pre-handoff and flips to **`0x1`** at tick 9600 (immediately after the tick-8400
+reset), holding `0x1` through tick 12000+ -- a real, newly-discovered state change, but **the
+wrong bit**: `FUN_00166120`'s check at label `0x166180` isolates bit `0x10` of `+0x92`
+(`dsll32 27`/`dsrl32 31` -> bit index `31-27=4` -> `0x10`), and `0x1 & 0x10 == 0`, so the beqz
+still takes the "continue" branch regardless. **None of the three diversions ever fire, pre- or
+post-handoff** -- execution reaches label `0x166228`'s bit-0x20 test on `+0x90` every single tick
+in both regimes, phase staying `0` throughout as already known.
+
+**This re-centers the real question.** The code path pre-handoff (ticks 1800->2400) visibly sets
+bit `0x20` of the real head's own `+0x90` (`node90` goes `0xc0 -> 0x20`, confirmed in every probe
+this session). Post-handoff, the identical entry conditions hold (phase=0, bit08 clear, all three
+diversions clear) yet bit `0x20` never gets set again -- `node90` sits at exactly `0x0` from tick
+8400 onward, forever. Since `FUN_00166120` itself contains no read of any of the seven fields
+`FUN_00166850`'s reset zeroes (`+0x44/+0x4c/+0x50/+0x54/+0x5e/+0x63/+0x64` -- confirmed via a
+whole-file grep, zero matches), whatever differs between the two regimes must live inside one of
+the JAL callees reached on the "continue" path past label `0x166228` (the bit-0x20 setter itself,
+still not directly located -- distinct from the already-ruled-out `head+0x30` slot family in
+section K, which sets bit 0x20 on a *different* object's copy of `+0x90`, not this one).
+
+**Honest stopping point for this round.** Between sections H-P this session has: fixed a real,
+verified dead-code bug in pad injection (the headline milestone); corrected the long-standing
+bit-0x08-vs-0x20 confusion; fully read and ruled out five separate concrete hypotheses for what
+drives this node past case 0 (the `head+0x30` slot family, the `+0x92/+0x93/+0x7a` diversions, the
+27-file mask-based writer search, a broad bare-`ori` search, and a 130-file WRITE16/32-at-144
+search); confirmed bit 0x08 has never once been observed set in any probe; and narrowed the real
+open question down to one precise thing: **what sets bit 0x20 of the real head node's `+0x90`
+during normal pre-handoff play, and why does that same mechanism not fire post-handoff.** Static
+grep across `recomp_out_r5900/*.cpp` has not found it; Ghidra's real cross-reference search is the
+right tool for this and remains broken both via the GUI/MCP bridge and headless scripting (section
+N) -- fixing either access path is the concrete prerequisite for the next real step on this thread.
