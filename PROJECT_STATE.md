@@ -9181,3 +9181,43 @@ itself; the real signal to watch is whether the node ever LEAVES this callback f
 which still hasn't happened in any post-fix run. Launched a 900s run (far beyond any
 pre-regression probe's real-time budget) with the bit-08 watch restored to settle this with
 maximum real-time headroom rather than guess at the trigger from more static analysis.
+
+**Z. Real-hardware ground truth via PCSX2+PINE confirms the recomp has a genuine, concrete bug:
+this node's +0x90 byte is completely frozen in the recomp (900s/49800 ticks, zero change) but
+demonstrably ALIVE on real/reference hardware.** With the GUI-driven Ghidra investigation
+inconclusive after exhausting probe-duration and overhead isolation (sections W-Y), switched to
+a live cross-check: PCSX2 (the project's reference emulator, see [[pcsx2-reference]]) was already
+running with a user-driven playthrough, with PINE (port 28011) enabled. Wrote a small raw-socket
+PINE client (`tools/pine_check.py`, read-only, MsgRead8/32) to poll the SAME EE virtual addresses
+the recomp's `PS2X_MGRLIST_DUMP` instrumentation watches (head pointer `0x32B6D0`, node `+0x90`,
+`+2` case index), since this is a static recomp and EE-side addresses/struct layouts are shared
+with the real game.
+
+Result: on real hardware, during the title-menu -> "Start New Game" transition, the equivalent
+byte was observed to actively change (`0xc0` -> flickering `0x0`/`0x20` -> settling at `0x0`,
+`+0x91` moving `0x4`->`0x3`) within seconds of the user's own input -- i.e. this bitfield is
+genuinely live, frame-reactive state on the real console, not a rarely-touched flag. Meanwhile,
+the SAME run's recomp probe (`long_probe.err`, 900s/49800 ticks, boot healthy, correct env vars)
+never showed `node90` move from `0xc0` even once. The recomp's own poll callback for this node
+(`FUN_0022a550` -> `FUN_001a6140`/`FUN_001b22f0`, confirmed via decompile in section Y) only
+touches `+4/+8/+0xc/+0x10`, never `+0x90` -- so whatever drives `+0x90` on real hardware is a
+DIFFERENT code path that the recomp's run of this scene is either never reaching or never
+delivering the input/event that triggers it.
+
+**This reframes the open question precisely:** it is very unlikely to be a probe-duration
+problem at all (900s was already 6x any successful pre-regression window with zero movement,
+while real hardware changes within seconds of user input). The much more likely explanation is
+a missing or incorrectly-HLE'd event delivery into this scene -- most likely tied to **pad
+input** (the real-hardware transition correlated exactly with the user pressing a button to
+select "Start New Game"), which lines up with the long-standing, never-closed suspicion from
+section U's close and the `[[fma3-boot-root-cause]]` memory file's padstate-dump thread: pad
+state (`PS2X_PADSTATE_DUMP`, watching `0x488c40`/`0x488d80`'s `+0x70` connector byte) was
+confirmed written only once by init and never updated live. **Next step for a future round:**
+treat pad-input delivery into the EE's live input-processing path as the prime suspect, not the
+scene-driver bitfield itself -- verify whether the recomp's automated/headless probe run (no
+real pad input at all, since these are unattended background runs) is the actual reason nothing
+ever advances, which would mean the entire investigation has been chasing a symptom (the frozen
+bitfield) of an unexercised cause (no pad input was ever injected into any probe this whole
+session). A future probe should explicitly drive synthetic pad input (the project likely already
+has a way to inject button presses for automated runs; if not, that is the concrete missing
+capability to build next) rather than running headless and waiting passively.
