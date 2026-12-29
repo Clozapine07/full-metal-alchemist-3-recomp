@@ -8988,3 +8988,69 @@ during normal pre-handoff play, and why does that same mechanism not fire post-h
 grep across `recomp_out_r5900/*.cpp` has not found it; Ghidra's real cross-reference search is the
 right tool for this and remains broken both via the GUI/MCP bridge and headless scripting (section
 N) -- fixing either access path is the concrete prerequisite for the next real step on this thread.
+
+**Q. Ghidra reconnected this round via a different path than the one declared broken in section
+N -- a durable capability recovery for future sessions.** Section N's headless-scripting path
+(`analyzeHeadless -postScript`) is a genuinely separate code path from the GUI/MCP-bridge path and
+remains broken by its own Felix/OSGi bug. What actually works: launch Ghidra's real GUI directly
+(`tools/ghidra/ghidra_12.2_PUBLIC/ghidraRun.bat`, with `JAVA_HOME` set to
+`C:\Users\lucky\Tools\jdk-25.0.5.1+2` to match the installation's configured JDK) via
+`Start-Process`, open the FMA3 project/CodeBrowser in it, and the bundled GhidraMCP plugin's HTTP
+server comes up on `127.0.0.1:8080` on its own. The in-session `mcp__ghidra__*` tool wrapper still
+reports the connection as closed (it needs this session's own MCP client to reconnect, which
+doesn't happen automatically), **but the plugin's HTTP API is reachable directly via `curl`** --
+e.g. `curl http://127.0.0.1:8080/decompile_function?address=0x166120` and
+`curl http://127.0.0.1:8080/xrefs_to?address=0x166120` both work and return real, authoritative
+Ghidra analysis. The plugin's own endpoint names differ from the MCP tool names used earlier this
+session (`/xrefs_to`, `/xrefs_from`, `/decompile_function`, `/decompile`, `/strings`, `/imports`,
+`/exports`, `/read_memory` all confirmed working; there is no generic bulk-pattern/bytes-search
+endpoint, so broad "find every X" searches still need the Ghidra GUI's own Search menu, done by
+hand, or many individual `decompile_function`/`xrefs_to` calls). **Future sessions: try this GUI
+launch + curl approach first, before assuming Ghidra is unusable.**
+
+**R. Using the real decompiler, found a genuine, generically-callable bit-0x20 setter --
+`FUN_00165920`, a sibling case handler, not case 0's own code.** Clean decompile of
+`FUN_00166120` (case 0) confirms it only ever *reads* bit 0x20 of `+0x90` (to gate its own
+phase 0->1 advance) -- it never writes it, settling that question for good. Clean decompile of
+`FUN_00165920` (one of the other case handlers in `FUN_00166360`'s dispatch table) shows, in its
+own phase 3: `if (FUN_00163740(0x10) == 0) { node->b90 = (node->b90 & 0xdf) | 0x20; node->phase = 4; }`
+-- an unconditional, generic bit-0x20 set on its own `$a0`/first-argument node, gated only on the
+same "event queue type 0x10 is empty" check used throughout the `166a00..166b60` sequencer chain
+(section Q decompiles). Phase 4 then runs its own cleanup and finishes with
+`node->case_index = 0; node->phase = 0;` -- **explicitly handing control back to case 0, with bit
+0x20 already set**, which is exactly the condition case 0 needs to advance past its own wait.
+
+**This is very likely the real mechanism**, but it requires the scene driver to *leave* case 0
+first (transition `node+2` to `FUN_00165920`'s own case number) before any of this can run. Every
+single probe this session -- dozens of samples, pre-handoff and post-handoff alike -- has shown
+`node+2` (case index) sitting at exactly `0` the entire time. **The real open question is now: what
+is supposed to move the case index away from 0 in the first place**, and by extension, what is
+the Circle/Cross press actually supposed to trigger. Re-examined `FUN_00166120`'s own exit
+conditions with this lens: the bit-0x08, `+0x92`-bit-0x10, `+0x93`-bit, and `+0x7a` checks all route
+to cases 3/0xA/0xB/0xC respectively, and the very first check -- a flat global byte,
+`uRam0032b7dc`, read via `FUN_002342d0()` -- routes to case 2. Checked Ghidra's own xrefs on that
+exact address: **zero writers anywhere in the program** (`xrefs_to` returns an empty list). Either
+it's written only through a statically-unresolvable indirect/computed address (plausible for
+something synchronized from the IOP side), or it's genuinely dead in this build. None of case 0's
+five exit conditions have ever been observed true in any probe this session.
+
+**S. Corrected section P's claim about the reset scope.** Ghidra's clean decompile of
+`FUN_00166850` shows it writes `param_1[0x90]`, `[0x91]`, `[0x92]`, and `[0x93]` as four separate
+byte stores (not a single `WRITE32`, but covering the same four bytes) -- **`+0x92` and `+0x93`
+ARE cleared by this reset**, contrary to section O/P's claim that they survive it. This matches the
+probe data cleanly: `b92` reads `0x0` immediately after the reset (tick 8400-9000) and only becomes
+`0x1` one tick later (9600) -- something else sets that specific bit afterward, consistent with
+`FUN_00166850` zeroing the whole byte first. Also confirmed in the same decompile: the function's
+own re-entry guard is `(param_1[0x92] & 1) == 0`, and it explicitly clears that same bit inside its
+own body, meaning whatever sets `+0x92`'s bit 0x01 back to `1` afterward (tick 9600, not yet traced)
+is a one-shot "already transitioned" marker unrelated to the bit-0x10 case 0 actually tests.
+
+**T. Next step, concretely scoped.** Find what's supposed to write `uRam0032b7dc` (the simplest,
+flattest of case 0's five exit conditions, likely the correct next thing to chase since it's a
+plain global flag rather than a per-object bit). Since Ghidra's own static xrefs show nothing,
+check whether it's written via a DMA/SIF-synchronized shared memory region (IOP-side code, outside
+`recomp_out_r5900`'s EE-only translation) -- grep `ps2recomp/ps2xRuntime/src/lib/**/*.cpp` (the
+hand-maintained IOP stub/runtime layer, not the generated TUs) for `0x32b7dc` or a comment
+referencing this address, and check this project's own IOP module stubs (`SIO2MAN`/`PADMAN`
+especially, given this is almost certainly meant to be pad-input-driven) for anything that writes
+into EE RAM at a fixed address matching this one.
