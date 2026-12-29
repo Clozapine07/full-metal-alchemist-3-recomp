@@ -9730,10 +9730,61 @@ already traced. Still does not touch `+0xC` itself. The remaining 5 untraced cal
 (`FUN_0017f3d0`, `FUN_0017dd40`, `FUN_0017d600`, `FUN_0017d690`, `FUN_00184910`) are the next
 concrete, non-speculative leads for finding where `+0xC` is actually written -- not yet checked.
 
-**Next, concretely:** (1) read `PS2X_DISABLE_CONFIRM_PATH_FIX`'s code and re-run the repro with it
-set, to get the headless dialogue-box repro back to a confirmed-working state; (2) decompile the
-5 still-untraced `0x313860` callers above, looking specifically for a direct or computed write to
-offset `0xC` on the same object type; (3) now that the Ghidra GUI itself is interactively
-controllable, use its own "Create Function" action on `entry_00182c40` and the other ~17-18
-previously-unbounded regions so the HTTP bridge's `decompile_function`/`get_function_xrefs` work on
-them directly, instead of reading disassembly screenshot-by-screenshot.
+**All 5 previously-untraced `0x313860` callers decompiled this round -- none write `+0xC`, but one
+reveals the real transition-decision function.** `FUN_0017dd40`/`FUN_0017d600`/`FUN_0017d690`/
+`FUN_00184910`/`FUN_0017f3d0` all only *read* `+0xC` (as an index or an equality check), same as
+the 2 already-traced callers. But following the per-category struct one level deeper: the 32-entry
+outer table (`0x313860`) resolves to a *second*, inner, null-terminated 7-entry array per category
+(confirmed for category 25 at `0x321900` = `{0x2c6e10, 0x2c6df0, 0x2c68a0, 0x2c5680, 0x2c5630,
+0x2c5610, 0x2c5500, 0}`). Decompiling entry `[2]` (`FUN_002c68a0`) found it is **not a per-tick
+handler like the `+0x20` slot -- it is a next-state resolver**: given the object's current `+0xC`
+value and a `param_2` button code (`0xd`/`0xc`/`9`/`0x10`/`0` seen so far), it returns literal
+candidate next-state codes in the exact `0x1001`-`0x1014` family that match this category's own
+value space (and explicitly compares current `+0xC` against `0x1900`/`0x1902`/`0x1906`/`0x1908`/
+`0x2c00`/`0x2803` -- i.e. this is genuinely the dialogue object's own transition table, not a
+generic reused offset). **This is almost certainly where the real "what should `+0xC` become next"
+decision lives; something that calls this function and stores its return into `+0xC` is the actual
+write site**, not yet located (`xrefs_to(0x2c68a0)` returns only the 3 DATA refs from the table
+itself -- the caller invokes it indirectly through the inner array, same unbounded-region problem
+as the outer dispatcher).
+
+**Follow-up static sweep for "call result stored to `+0xC`" (broader than AK/AM/the byte-level
+sweep -- doesn't require a literal or increment, just any `jal`/`jalr` followed within 8
+instructions by `sh reg,0xC(base)`), run across the full mapped range (0x100000-0x32b480, 568,608
+words): 11 hits, all independently decompiled and all confirmed unrelated.** None touch the
+`0x1900`-series dialogue category; they OR bitflags or write small integer codes for clearly
+different subsystems (e.g. `FUN_0011d828` ORs `0x800`/`0x400`/`2`/`0x80`/`1` into its own `+0xC`
+as a bitmask, not a state-machine literal -- matching AM's standing finding that `+0xC` is reused
+structurally across many unrelated object layouts in this binary). This closes the "simple call+
+store" hypothesis as cleanly as the literal/increment sweeps closed theirs; the real write -- if
+it exists in EE code at all, rather than being IOP/DMA-driven like the AZ/CT-CU/CW bug family --
+is reached through a 3rd level of indirection (inner-array-entry -> some unlocated caller) that
+static sweeping by instruction pattern cannot find without first bounding `entry_00182c40` (or the
+caller of `FUN_002c68a0`) as a real Ghidra Function via the GUI's own "Create Function," which is
+now possible but not yet done.
+
+**Confirm-path-fix re-run, this time with the actual cause of `repro_check2`'s non-reproduction
+identified and corrected.** Re-reading CV's own code comment (`ps2_runtime.cpp:4938-4982`) pinned
+it: `confirmPathFix` (on by default, same 300-tick-stall timer convention as `childTaskUnlinkFix`)
+only fires if `mgr`'s poll pointer sits at exactly `0x22A5B0` for 300 ticks; `repro_check2`'s own
+trace showed `mgr` leaving `0x22a5b0` for the **decline** branch after only 16 ticks -- far too
+fast for either timer to arm. The likely cause: `repro_check2` still had a pad-force value in
+scope that reads as "decline" at the confirm dialog (Circle is the conventional cancel/decline
+button, and `PS2X_PAD_FORCE=0x2008` is Start+Circle, the same mask BQ originally used only to push
+past the *loading* screen much earlier) -- holding it active this far into the run would make
+`mgr` decline immediately on reaching the confirm check, regardless of either fix's state.
+Re-ran (`repro_check3`) with `PS2X_PAD_FORCE_PULSE_END=20` added (stops forcing input 20 real
+seconds after warmup, well before the confirm-dialog window) and `PS2X_DISABLE_CONFIRM_PATH_FIX=1`
+set explicitly, matching CW's own documented breakthrough configuration exactly (CW: "Tested with
+CV's manual poll-pointer force DISABLED... the unlink fired at tick 1746"). Result pending at the
+time this paragraph was written (300s background run in progress); the next section of this file
+should report the actual outcome once known, rather than this paragraph being read as a success.
+
+**Next, concretely:** (1) confirm `repro_check3`'s actual result once the run completes (does
+`childTaskUnlinkFix` fire and does `mgr` reach the dialogue box again, now that the decline-forcing
+pad input is time-limited and `confirmPathFix` is disabled to match CW's own tested config?); (2)
+if confirmed, the headless repro is reliable again and work can resume on the dialogue-advance
+thread itself; (3) use the Ghidra GUI's "Create Function" action (now interactively available) on
+`entry_00182c40` and the caller of `FUN_002c68a0`, so the HTTP bridge's `decompile_function`/
+`get_function_xrefs` work on them directly instead of reading disassembly by hand through
+screenshots.
