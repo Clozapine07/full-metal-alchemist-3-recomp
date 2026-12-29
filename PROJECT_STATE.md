@@ -8543,3 +8543,31 @@ here by direct measurement rather than left standing. Next step: extend `PS2X_PA
 also read `+0x65` for both ports and re-probe; if `(+0x65>>4)` is never `7` or `4`, that pins the
 real gate precisely; if it does hit `7`/`4`, trace what happens next in `FUN_00154f90`'s `+0x20==1`
 branch toward the real `FUN_00118f08` (`scePadRead`) call.
+
+### 9.59 CX continued 31 -- the mode-nibble gate passes too; `+0x20` should already be set. Extending the live dump to the handshake state fields directly instead of inferring them
+
+**A. Extended `PS2X_PADSTATE_DUMP` to also read `+0x65` and its derived nibble, rebuilt, re-ran a
+150s probe.** Result for port 0, stable from tick 1200 through the full run:
+```
++0x65=0x73 (nibble=0x7) +0x70=0x6 +0x71=0x0 +0x72=0x1
+```
+**The mode-nibble gate CX30 identified is already satisfied -- `0x7` matches `FUN_00154f90`'s
+`param_1+0x24==7` success condition exactly, and has been since tick 1200.** This means the
+`+0x20==0` branch's entire remaining condition chain (`iVar4==6`, then `FUN_00119368(...)==7`)
+passes, `param_1[0x20]` should be set to `1`, and the handshake should have left its initial state
+almost immediately -- yet CX continued 22's finding (zero `scePadRead`/`scePad2Read` calls for the
+entire run) was independently re-confirmed multiple times this session and has never been
+contradicted. **Both cannot be true by inference alone**, so the next step is reading `+0x20`,
+`+0x22` and `+0x24` directly out of live memory rather than continuing to infer the state machine's
+position from its inputs -- the same discipline that caught CX25's and CX30's wrong inferences
+about `+0x70`.
+
+**B. Next step (in progress).** Extend `PS2X_PADSTATE_DUMP` once more to read `+0x20` (2 bytes),
+`+0x22` (2 bytes) and `+0x24` (4 bytes) directly, rebuild, and re-probe. If `+0x20` is genuinely
+`1`, the block is further still, inside the nested `+0x24==7`/`+0x22` state checks already
+decompiled in CX22's original read of `FUN_00154f90` (the `sVar2==2`/`sVar2==1`/`sVar2==0` cases
+reaching toward `FUN_00118f08`); if `+0x20` is still `0` despite every precondition this session
+has confirmed passing, that itself is the finding -- it would mean the write `param_1[0x20]=1`
+inside that branch is not executing for a reason not yet visible from the EE side alone (e.g. a
+different per-port struct actually being read at runtime than the one inferred from the live RPC
+trace, or the branch condition's C decompilation hiding a subtlety the raw MIPS doesn't have).
