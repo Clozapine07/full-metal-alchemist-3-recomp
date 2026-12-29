@@ -9104,3 +9104,32 @@ of progress. This blocks runtime verification of the whole CX continued 33 threa
 until resolved -- those sections' conclusions were all reached via static Ghidra analysis, which
 is unaffected and remains valid; only live-probe confirmation of the FUN_00165920 bit-0x20-setter
 theory is blocked.
+
+**V. Boot regression root-caused and fixed: `PS2X_SIF_IOP_STANDIN=1` must always be set.** The
+section U stall (EE frozen before its own first SIF command exchange completes, `activeThreads=2`
+instead of a healthy `10`, scene manager list never populated) traced to the EE's SIF init
+handshake (`FUN_0010b828` spinning at `0x10B980` on `FUN_0010b110(0)`, which polls the SIF
+command-completion word at `0x32CB80`/its uncached alias `0x33CB80`). That word is zeroed during
+init and set by no EE instruction -- `SIF.cpp`'s own comment at the `sceSifSetDma` outgoing-
+response-delivery site (~line 1117) already documents this exact spin and names the fix: the
+real IOP would write that completion word; the stand-in publishes it only when
+`PS2X_SIF_IOP_STANDIN` is set. This session's working env-var set had drifted to just
+`PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1` (the pair [[fma3-boot-root-cause]] names) --
+`PS2X_SIF_BOOT_READY` only forces SIF register 4's ready bit, a different and narrower fix that
+doesn't touch the completion word, so it never helped here. Re-ran with
+`PS2X_SIF_IOP_STANDIN=1 PS2X_MGRLIST_DUMP=1` and boot is healthy again: `activeThreads=10`, head
+node `0x488f00` populated starting tick 600. **[[fma3-boot-root-cause]] should be corrected to
+list `PS2X_SIF_IOP_STANDIN=1` alongside the other two as always-required**, since omitting it
+silently produces a dead boot with no error, costing significant time to re-diagnose.
+
+**W. With boot healthy again, a 16800-tick (~290s) probe shows the pre-handoff phase running
+much longer than in every earlier capture this session.** `node90` stays `0xc0` (bit 0x20 clear)
+and the case index (`sub`) stays `0` for the entire run; `poll` is still on the pre-handoff
+function (`0x22a590`) at tick 16800, never reaching the `0x166360` case-dispatcher that every
+earlier probe this session reached by tick ~8400-9600. So "tick" is not a reliable fixed-point
+proxy for wall-clock/real boot progress across runs -- the same milestone can land at very
+different tick counts depending on run-to-run variance (plausibly real-world scheduling jitter
+now that more diagnostics and a slower per-tick watch are active). A longer run (420s) is already
+in flight with the re-added standalone every-tick `PS2X_BIT08_EDGE_WATCH` to give the handoff
+enough room to occur and finally give a live, non-sample-blind-spot answer to whether bit 0x08 of
+`+0x90` is ever set.
