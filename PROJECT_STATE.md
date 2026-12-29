@@ -7750,3 +7750,46 @@ final dialogue PC, which would settle in one probe whether input reaches this ob
 (b) reading `FUN_00166120` and its siblings (`FUN_00165d90`, `FUN_00165920`, etc., the other 13
 case handlers of `FUN_00166360`) for any instruction that writes this same offset+bit, now that
 Ghidra is available to decompile each candidate quickly instead of guessing.
+
+### 9.59 CX continued 16 -- (b) ruled out for the handlers checked so far; forcing the bit live was inconclusive due to a threading race, not a refutation
+
+**A. Checked three more case handlers via Ghidra for a write to `+0x90`/bit `0x20`.**
+`FUN_00165d90` (case 1) decompiled in full: reads `+0x90` bits `0x08`/`0x03`/`0x40` and `+0x91`
+bits in several places, never writes `+0x90` at all. `FUN_0017c9b0` and `FUN_0017cad0` (both
+called from inside `FUN_00166120`'s phase-0/1 logic) decompile to trivial getters/setters of
+unrelated gp-relative globals (`uRam0036e6f4`, `uGpffff86d0`) -- neither touches `+0x90`. So far,
+**every function actually reachable from this state machine's own code only reads `+0x90`; none
+of them write it.** This is consistent with it being an externally-driven input/event flag, as
+CX continued 15-D suspected, though the true setter is still not located.
+
+**B. Tried forcing the bit directly, following the project's own Gate-1 precedent -- result was
+inconclusive, and the reason why is itself a useful finding.** Added `PS2X_FORCE_NODE90_BIT20`
+(env-gated, `ps2_runtime.cpp`): OR `0x20` into the live head node's `+0x90` byte every iteration.
+A 280 s probe shows the force write *is* landing (`[mgrlist]`'s own `node90` field reads `0x20`
+continuously from the very first post-handoff sample onward, unlike the unforced baseline's `0x0`)
+-- but `phase` and `sub` **still never move, and `pc`/`p2`/`gif` are still frozen identically to
+the unforced baseline.** The force had no observable effect on the actual stall.
+
+**C. Why, found by re-reading `PS2Runtime::run()`'s structure.** `m_eeScheduler->run()` -- the
+entire guest CPU execution, including every call to `FUN_00166120` -- runs on its own dedicated
+`gameThread`, continuously, independent of this file's outer monitoring `while` loop (the one
+`tick`/`PS2X_MGRLIST_DUMP`/the new force-write all live in). That outer loop is a periodic sampler
+running concurrently with, not interleaved step-for-step with, the guest's own instruction
+stream -- the same reason `PS2X_GATE3_DUMP` already needed a `stableRead32` retry helper to avoid
+torn reads of concurrently-mutated fields. **A single write per outer-loop iteration races an
+unknown number of guest-thread read/write accesses to the same byte between each of my writes**;
+if anything in the guest's own per-tick processing unconditionally re-latches this byte from
+elsewhere (plausible for a hardware-mirrored input flag), my sparse external write could be
+stomped before `FUN_00166120` ever observes it as set. **This is a measurement limitation, not
+evidence against the bit-0x20 hypothesis from CX continued 15** -- the hypothesis is neither
+confirmed nor refuted by this specific attempt.
+
+**D. Next step, properly scoped.** Forcing this bit reliably requires writing it from inside the
+guest thread's own per-tick path (e.g. a hook alongside the existing `dispatchGuestBranch`
+instrumentation, which already runs on the correct thread at the correct cadence), not from the
+separate monitor loop. Alternatively, continue the static search: the remaining unchecked case
+handlers (`FUN_00165920`, `FUN_00164e10`, `FUN_00165c30`, `FUN_001655d0`, `FUN_001649b0`,
+`FUN_00165fe0`, `FUN_00165770`, `FUN_001653a0`, `FUN_00165220`, `FUN_00164c50`, `FUN_00164ac0`,
+and case `0xE`'s inline logic) haven't been decompiled yet and may contain the actual writer, or
+confirm it genuinely lives outside this whole function family (an input-poll routine called from
+elsewhere in the per-tick sequence).
