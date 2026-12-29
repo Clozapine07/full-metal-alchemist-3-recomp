@@ -10006,13 +10006,29 @@ pointer plus `[currObj+8]` (should read back `0x166360` if this is really the di
 `+2`, `+4`, and `+0x90` from that address -- verification before any further writes, given two
 crashes already came from skipping this step. Rebuilt; not yet run.
 
-**Next, concretely:** (1) run with `PS2X_VERIFY_CURROBJ_PTR=1` and confirm `[currObj+8]==0x166360`
--- if it matches, `0x32B6D4`'s dereferenced value is the real, authoritative object base, and
-future force diagnostics should read it live each tick rather than guessing fixed addresses; if it
-doesn't match (plausible, since this diagnostic runs at presentation time, possibly after the
-dispatch loop has already moved on to a different manager for that tick), the pointer needs to be
-read *during* the dispatch call itself, which likely means hooking nearer `FUN_00161240` or the
-generic dispatch loop that calls it, not the per-frame presentation path; (2) `entry_00182c40` is
-now a bound Ghidra Function (done earlier this round via the GUI's "Create Function" action) --
-the same should be done for the caller of `FUN_002c68a0` once it's located, instead of reading
-disassembly by hand through screenshots.
+**Ran `PS2X_VERIFY_CURROBJ_PTR=1` (read-only, `repro_check18`, full 500s, no crash): confirmed
+`0x488f00` was right all along.** `*0x32b6d4==0x488f00` and `[0x488f00+8]==0x166360` exactly,
+matching `mgr`'s own tracked poll fn for every sample across the whole run (`+2=0`, `+4=0`,
+`+0x90=0x00` throughout, consistent with no force active and `FUN_00166120`'s gate genuinely never
+satisfied naturally). The two `[guest-branch:missing-target]` lines in this run's log are
+pre-existing, benign, already-cataloged fallback-dispatch noise (`target=0x2c54f0`, `codeRegion=
+yes`, `vtableReadable=yes` -- a known address from much earlier work, unrelated to anything this
+round touched), not a crash -- the run completed cleanly for its full duration.
+
+**Conclusion: `0x488f00` (the original `mgr` candidate) is the real, confirmed object address.**
+`0x488f30` and `0x488f0c` were both wrong guesses; `0x488f0c` in particular overlapped something
+load-bearing enough that writing to it crashed `FUN_00161240`'s own internal dispatch twice.
+Retired the three-candidate approach entirely: `PS2X_FORCE_NODE90_BIT20` now forces only
+`0x488f00`, and `PS2X_FORCE_SUBSTATE4` (previously removed after the crashes) is back, rewritten
+to force `+4` directly on only this one confirmed address, still gated on the known state chain
+as a safety margin. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run the corrected, single-address `PS2X_FORCE_SUBSTATE4=1` -- since
+`0x488f00` is now confirmed (not guessed), this should be safe, and if it produces new rendered
+content past `milestone_dialogue_prompt_icon.png`, that's real forward progress on the actual
+dialogue-advance mechanism; (2) once a reliable forcing method is confirmed working, go back to
+finding what *naturally* sets `+4`/bit `0x20` of `+0x90` (this investigation's original goal
+before the base-address detour) so a real fix can replace the forced diagnostic; (3)
+`entry_00182c40` is now a bound Ghidra Function (done earlier this round via the GUI's "Create
+Function" action) -- the same should be done for the caller of `FUN_002c68a0` once it's located,
+instead of reading disassembly by hand through screenshots.
