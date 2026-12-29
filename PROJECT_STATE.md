@@ -7509,3 +7509,67 @@ reach the target *before* trusting it, unlike this entry), or -- far more reliab
 Ghidra's `get_function_by_address`/`get_xrefs_to` once the backend is reachable again, which was
 unavailable for the entirety of this session. **Recommend next session try Ghidra first before
 any further manual chunk-walking on this specific question.**
+
+### 9.59 CX continued 11 -- Ghidra restored; the whole chain is a generic entity-factory, not dialogue code, reframing the investigation
+
+**A. Ghidra MCP restored.** The backend had been unreachable (`[BACKEND_UNAVAILABLE]`) for every
+check made this session. Root cause confirmed on inspection: Ghidra itself was not running (only
+the `ghidra-mcp.exe` bridge process was alive; no `javaw.exe`). Launched it directly via
+`tools/ghidra/ghidra_12.2_PUBLIC/ghidraRun.bat`; it came up already pointed at the `FMA3/SLPM_660.73`
+CodeBrowser from a prior session, with three stray windows open (matching the exact "a second
+CodeBrowser window raced the bind()" failure mode already documented in 9.59's opening note).
+Toggled `GhidraMCPPlugin` off then on via **File -> Configure -> Extensions** in the CodeBrowser
+window (not the Project window) to force a clean re-`init()`/re-`bind()`; `get_program_info`
+immediately returned a valid snapshot (`function_count=6569`, `r5900:LE:32`, matches the known
+ELF). The backend is live for the rest of this session.
+
+**B. The `entry_002c5100`/`entry_002c6e10`/`FUN_00184040` family is a generic entity constructor,
+confirmed by real xrefs, not runtime sampling.** `get_xrefs_to(0x184040)` returns **39 distinct
+call sites** scattered across the entire address space (0x18a4f0, 0x1f30b0, 0x2d4000, 0x2e8410,
+0x2f9ef0, and many more, including 0x2c5108 -- `entry_002c5100` -- and 0x2c6e18 --
+`entry_002c6e10`). A function called from 39 unrelated places across the whole binary is
+infrastructure, not a dialogue-specific check. Decompiling it (`decompile_function_by_address`)
+confirms this directly: it allocates a 0x600-byte object (`FUN_00161d00(0x183a60, selector, ...,
+0x600, 0)`), initializes a ~0x570-byte struct (animation/physics/render fields -- `0x3f800000`
+scale defaults, `0x428c0000`/`0x43340000` bounding constants, graphics-channel setup via
+`FUN_0017bb20`/`FUN_0017b4c0` etc.), sets an initial state code `0x17` at `+0x36c` (the same
+offset CX continued 9's leaf utility, `entry_002c5480`, was found writing `0x4D4`/`0x4C8` state
+codes into), and finishes by calling `FUN_00161720(obj, 0x17f360)` -- a generic list-registration
+helper also called from 18 other unrelated sites -- to register the new object with whatever list
+head `0x17f360` is. **This is the game's generic entity/object constructor** (likely NPCs, props,
+or effect instances), selected by a numeric type code (`a1` -- `0x630` for the `entry_002c6e10`
+wrapper, `0x5D0` for the `entry_002c5100` wrapper) baked into each thin per-type wrapper.
+
+**C. The wrappers are entries in a two-level dispatch table, confirmed by data xrefs, not
+address-adjacency guessing.** `get_xrefs_to(0x2c5100)` returns exactly 3 hits, all type `DATA`
+(no code statically calls it) from `0x321760` -- reading that address directly shows a
+null-terminated array of function pointers: `{0x2c5100, 0x2c50e0, 0x2c4ef0, 0x2c4b50, 0x2c4b40,
+0x2c4b20, 0}`. `get_xrefs_to(0x2c6e10)` likewise returns only `DATA` hits, from `0x321900` -- a
+second, separate table of the same shape. Both `0x321760` and `0x321900` are themselves referenced
+only as `DATA` entries inside one larger table at `0x3138b0` (confirmed by reading raw memory:
+slot `+0x18` holds `0x321760`, slot `+0x14` holds `0x321900`). So the real structure is: a top-level
+registry at `0x3138b0` (one slot per entity *category*) -> each slot points to a small
+null-terminated table of per-*variant* constructor wrappers -> each wrapper calls the shared
+`FUN_00184040` allocator with its own type selector. This is why `entry_002c5100` and
+`entry_002c6e10` sit near each other in the address space without one calling the other, and why
+neither is reachable by any static `JAL`/`J` -- both are entered exclusively through computed
+jumps that read a table slot at runtime, which is also exactly why the recompiler chunked them as
+disconnected `entry_0x...cpp` files with no resolvable caller.
+
+**D. Reframing, stated plainly.** CX continued 1-10 treated thread 1's last code
+(`entry_002c6e10` -> `FUN_00184040` -> ... -> `entry_002c5480` setting a state flag and returning)
+as a broken "dialogue-advance" mechanism that should have re-fired every tick and didn't. Parts
+B-C here show instead that this is a one-shot object constructor doing exactly its documented job:
+allocate, initialize, set initial state code, register with its owning list, return. A constructor
+finishing once and the spawning thread going `Dormant` afterward is **normal, correct behavior**
+for this kind of factory call, not a symptom of a stuck loop. The "CX" hypothesis -- that this
+specific code path is the broken piece behind the frozen dialogue/GIF symptom from CX continued
+1-8 -- is very likely wrong. The frozen-GS/frozen-dialogue symptom documented in CX continued 1-8
+(real, independently confirmed by the 900 s pacing run) still stands and is still unexplained; its
+actual cause must be sought in a different subsystem than the one this sub-thread of the
+investigation followed.
+
+**E. Next step.** Use Ghidra's xrefs on the actual GS/dialogue-advance code paths (the functions
+CX continued 1-6 originally flagged as dialogue-adjacent, before the trail led into this entity-
+factory family) rather than resuming any further tracing of `entry_002c5100`/`entry_002c6e10`/
+`FUN_00184040` -- that family is now fully explained and is a dead end for this specific bug.
