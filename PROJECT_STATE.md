@@ -9054,3 +9054,53 @@ hand-maintained IOP stub/runtime layer, not the generated TUs) for `0x32b7dc` or
 referencing this address, and check this project's own IOP module stubs (`SIO2MAN`/`PADMAN`
 especially, given this is almost certainly meant to be pad-input-driven) for anything that writes
 into EE RAM at a fixed address matching this one.
+
+**U. The per-tick bit-0x08 edge-watch diagnostic (meant to settle CX continued 33's open
+question for good) hit a real-but-unrelated blocker: the game stopped booting past `entry()`
+partway through this round, independent of any source change.** First attempt at the watch was
+miswritten (nested inside `PS2X_MGRLIST_DUMP`'s own `tick%600==0` gate, so it never tested
+anything new); fixed by moving it to a standalone, independently-gated block with its own `ram`
+pointer. Rebuilt clean (`GAME_BUILD_OK`) and re-ran -- six consecutive attempts (three via
+`Start-Process`/`run_game.ps1`, direct equivalents of this project's own established launch
+method, three via plain `bash timeout`) all show the EE never leaving `entry()`
+(`pc=ra=0x1001a0` constant from the very first sample to the last, `dma=gif=0` throughout,
+`activeThreads=2` instead of the healthy run's `10`, and the scene-manager head at `0x32B6D0`
+staying `0x0` for the full run -- 17400+ ticks / 300+ real seconds in the longest attempts).
+
+Ruled out, in order: (1) the new diagnostic itself -- reproduces identically with
+`PS2X_BIT08_EDGE_WATCH` unset, and still reproduces after fully reverting the diagnostic from
+`ps2_runtime.cpp` and rebuilding clean; (2) missing boot env vars -- added
+`PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1` (this memory's own standing recommendation) with
+no change; (3) window focus -- forced `SetForegroundWindow` on the spawned process with no
+change; (4) system resource contention -- live `% Processor Time` was 4.6%, 11.4 GB RAM free, no
+stray `ps2EntryRunner.exe`/heavy shell processes found; (5) a stale/corrupted incremental build --
+object files are newer than source, exe timestamp matches the latest build; (6) the boot ELF
+(`game/SLPM_660.73`, unchanged since Dec 23) or a corrupted save/config file in `game/` (only
+`imgui.ini`, a harmless UI-layout file, has a recent mtime).
+
+**Diff against the last known-good capture is the one clean lead.** `run.out` (this session,
+tick-stamped ~00:13, `activeThreads=10`, scene list populated) and the newest failing capture are
+byte-identical for the first 50 lines (ELF load, texture/audio init) and diverge immediately
+after: the good run's very next lines are `PS2 GsPutIMR` / `PS2 GsSetCrt: interlaced=1,
+videoMode=2, frameMode=0` (the GS CRT-mode HLE calls `entry()` reaches a few instructions in);
+the failing runs have nothing there at all -- straight to `[run:tick]` showing the frozen state.
+So the EE genuinely never gets past `entry()`'s first few instructions (the BSS-clear loop and/or
+the two syscalls immediately after it, `syscall(0x3c)`/`syscall(0x3d)`, per the Ghidra decompile
+of `entry()` in section T) in any of these six attempts, for a reason not yet identified. Windows
+Event Viewer shows several `ps2EntryRunner.exe` access-violation crashes (0xc0000005) from
+~23:00-23:26 (an earlier, unrelated build timestamp) but nothing after 00:00 -- the current
+failure is a silent stall, not a crash, so that's a dead end too.
+
+**Next, concretely:** since source-level and environment-level causes are now both excluded as
+far as this round's checks can reach, the remaining candidates are either a genuine
+intermittent/racy initialization bug in the EE-thread-startup path that the `run.out` capture
+simply got lucky on, or some process/OS-level state (a handle, a COM/DirectX/audio device lock,
+or similar) that this round's checks didn't think to inspect. A future round should: (a) retry
+after a full reboot of `ps2EntryRunner.exe`'s host environment (not just the process) to rule out
+a leaked OS-level resource; (b) if it still reproduces, add a diagnostic print at the very top of
+`entry()`'s own translated body (or immediately after `SYNC(0x10)`) to pin down whether it's the
+BSS loop or the two syscalls that never return, rather than inferring from `[run:tick]`'s absence
+of progress. This blocks runtime verification of the whole CX continued 33 thread (sections Q-T)
+until resolved -- those sections' conclusions were all reached via static Ghidra analysis, which
+is unaffected and remains valid; only live-probe confirmation of the FUN_00165920 bit-0x20-setter
+theory is blocked.
