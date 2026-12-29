@@ -7916,3 +7916,46 @@ object gets handed off with, and whether that decision is itself broken. `get_xr
 own one xref as a `PARAM` passed into something -- the actual *caller* of `FUN_00166850`, i.e.
 what decides to invoke this handoff in the first place and with what initial case, has not yet
 been traced and is the next concrete target.
+
+### 9.59 CX continued 19 -- traced the whole lead-up chain; it's intact, so the break is squarely isolated to case 0 waiting on an external bit that nothing live can reach via static tracing
+
+**A. Followed `get_xrefs_to` back through the handoff chain one more step at a time.**
+`FUN_00166850` has exactly one caller, `FUN_00166a00`, which is itself gated:
+```
+FUN_00166a00: if (FUN_00163740(0x10) == 0) install(FUN_00166850);
+```
+**The same `FUN_00163740(0x10)` resource-ready check case 2's bit-0x20 setter already depended on
+(CX continued 17-A/18-B).** `FUN_00166a00` has two callers, `FUN_00166a40` (gated on
+`FUN_0015fd70()!=0`, a still-unidentified ready check) and `FUN_00166ad0` (gated on the *same*
+`FUN_00163740(0x10)==0`, with a one-time 60-tick delay via `FUN_00166a80` on first entry, then a
+direct path on repeat entries). So the full observed chain is:
+`FUN_00166ad0 -> [one-time 60-tick wait, or directly] -> FUN_00166a00 -> FUN_00166850 ->
+FUN_00166360` (case 0) -- gated by the same resource check (`0x10`) at three separate links.
+
+**B. This chain evidently succeeded in the probed run.** The `[mgrlist]` data (CX continued 13-18)
+already shows the poll fn reaching `0x166850` then `0x166360` by tick 8400-9000 -- the intermediate
+links (`0x166a00`/`0x166a40`/`0x166a80`/`0x166ad0`) aren't visible in the 600-tick-granularity
+dump because single-tick handoffs between 600-tick samples are invisible at that resolution, but
+their *end result* (reaching `0x166850`/`0x166360`) is directly observed. **The resource gate
+(`FUN_00163740(0x10)`) was therefore satisfied at every one of these checkpoints** -- this whole
+lead-up chain is not broken; it did its job and hands off into case 0 correctly, consistent with
+`FUN_00166850` deliberately resetting to `sub=0`/`phase=0` as the intended, designed start (CX
+continued 17-B).
+
+**C. Where this leaves the investigation, stated plainly.** Three independent, exhaustive checks
+now converge on the same conclusion: the lead-up chain (this entry) works; the handoff that lands
+on case 0 works as designed (CX17-B); and nothing in case 0's own case family can set the bit it's
+waiting for once there (CX continued 18). The only remaining candidates for what's supposed to set
+bit `0x20` of `+0x90` are mechanisms invisible to static xref tracing on this binary: a
+dynamically-dispatched input/event forwarder that writes into whatever object is "currently
+active" through a runtime-resolved pointer (not a fixed global `get_xrefs_to` can find), or a
+genuinely separate subsystem (audio-stream completion, asset-load completion) signaling through
+the same byte. CX continued 16 already showed that forcing the bit from the external monitor
+thread doesn't reliably propagate due to a thread-timing race with the live game thread -- so the
+clean way to settle this now is a live, in-thread experiment instead of more static tracing:
+re-run CX's original exhaustive button/combo sweep (the one that found no button advances
+`entry_00182c40`-based dialogue, now confirmed irrelevant per CX continued 11) but this time watch
+`node90` directly via `PS2X_MGRLIST_DUMP`, to see whether ANY button or combo, at ANY timing, ever
+moves bit `0x20` even transiently -- settling in one probe whether input reaches this object at
+all, which neither this entry's static chain-trace nor CX continued 16's external force-write
+could determine.
