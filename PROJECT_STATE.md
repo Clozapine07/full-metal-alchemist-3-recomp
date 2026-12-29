@@ -7876,3 +7876,43 @@ part D actually proposed before this detour -- decompile the remaining unchecked
 case `0xE`) for any instruction writing `+0x90` bit `0x20`, since `FUN_00166850` (CX17-B) rules out
 the handoff itself as the setter and case 2's own setter (CX17-A's `FUN_00165920` finding) is
 unreachable while `sub` stays locked at 0.
+
+### 9.59 CX continued 18 -- exhaustive scan of FUN_00166360's whole case family complete; bit 0x20's setter is not inside this function tree at all
+
+**A. Decompiled every remaining case handler** (`FUN_00164e10`/case3, `FUN_00165c30`/case4,
+`FUN_001655d0`/case5, `FUN_001649b0`/case6, `FUN_00165fe0`/case7, `FUN_00165770`/case8,
+`FUN_001653a0`/case9, `FUN_00165220`/caseB, `FUN_00164c50`/caseC, `FUN_00164ac0`/caseD) plus
+re-read the top-level `FUN_00166360` dispatcher itself in full, including its two inline cases
+(0xA and 0xE, not separate functions). **Every single one that touches `+0x90` is now accounted
+for.**
+
+**B. Exactly two writers of bit `0x20` exist in this entire case family, and both are unreachable
+from the stuck state.** `FUN_00165920` (case 2, phase 3) sets it gated on
+`FUN_00163740(0x10)==0` (CX continued 17-A). `FUN_00165220` (case 0xB, phase 1) sets it gated on
+`FUN_00254150()!=0` -- a new finding this entry. Every other case (0,1,3,4,5,6,7,8,9,A,C,D,E) only
+reads `+0x90` (various bits: `0x08`, `0x03`, `0x40`, `0x80`, and `0x20` itself in cases 0 and 7)
+or clears unrelated bits (`0x40`/`0x80` in cases 5/C). **Neither of the two setters can run
+because both require the outer `sub` field to already equal `2` or `0xb`, and CX continued 15-17
+already established `sub` is `0` from the very first sample, confirmed stuck at `0` for the
+entire observed run.**
+
+**C. Conclusion: the real setter lives outside this whole function tree.** Combined with CX
+continued 17-B (`FUN_00166850`, the only path into this state machine, explicitly zeroes `sub`,
+`phase`, and all of `+0x90`-`+0x93` on every handoff -- so `sub=0` is the intended start, not a
+skipped step), this is now a complete, falsifiable statement: **nothing reachable by calling into
+case 0 and following its own logic can ever set the one bit it's waiting on.** Whatever sets bit
+`0x20` of `+0x90` under case-0 semantics has to be either (a) an external system that mutates this
+object's raw memory directly without going through any of these case functions (an input poll, an
+asset/stream-load completion callback, audio-system notification, etc.), or (b) evidence that
+`FUN_00166850`'s handoff is simply landing this object in the wrong starting case -- i.e. the real
+intended entry for this particular scene might be case 2 or case B (whichever naturally sets the
+bit itself before falling through), and something upstream of `FUN_00166850` failed to request
+that starting case, defaulting to case 0 instead.
+
+**D. Next step.** (b) is the more promising lead, since it doesn't require finding an undiscovered
+external writer at all -- it only requires finding what decides the *starting* case number this
+object gets handed off with, and whether that decision is itself broken. `get_xrefs_to` on
+`FUN_00166850` found only one caller in CX continued 17 (`FUN_00166850` was itself found via its
+own one xref as a `PARAM` passed into something -- the actual *caller* of `FUN_00166850`, i.e.
+what decides to invoke this handoff in the first place and with what initial case, has not yet
+been traced and is the next concrete target.
