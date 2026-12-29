@@ -7573,3 +7573,43 @@ investigation followed.
 CX continued 1-6 originally flagged as dialogue-adjacent, before the trail led into this entity-
 factory family) rather than resuming any further tracing of `entry_002c5100`/`entry_002c6e10`/
 `FUN_00184040` -- that family is now fully explained and is a dead end for this specific bug.
+
+### 9.59 CX continued 12 -- the "global gate" hypothesis tested live and ruled out
+
+**A. The hypothesis.** `FUN_00184910` (Ghidra; §9.59 CX continued 11), one of the handful of
+named callers into the per-object dispatch table at `0x313860` that `entry_00182c40` also reads,
+only runs that dispatch when `FUN_00169460()` -- a bare getter for the gp-relative global at
+`gp-0x7984` (`gp=0x333070` confirmed live and in every `[run:tick]` line, so absolute address
+`0x32B6EC`) -- returns non-zero. A sibling function, `FUN_00169430`, decompiles the *same* global
+as a pointer (`pbGpffff867c`), not a plain flag. Both the getter and the gated caller
+(`FUN_00184910`) are themselves referenced from 40+ and 11 unrelated call sites respectively
+(confirmed via `get_xrefs_to`) -- i.e. this looked like a single global manager-pointer gating a
+large swath of unrelated per-object update paths, which would neatly explain CX continued 8's
+finding that the *entire* EE side stalls together, not just the dialogue box.
+
+**B. The test.** Extended the existing `PS2X_THREAD_DUMP` diagnostic in `ps2_runtime.cpp` to also
+read live RDRAM at `0x32B6EC` (`m_memory.getRDRAM() + 0x32B6ECu`, same pattern as the existing
+`vblankSignalSemaId` read) and print it as `dialogueDispatchGate`. Rebuilt
+(`tools/build_game.bat game_r5900 ...`, clean `GAME_BUILD_OK`) and ran a 280 s probe via
+`tools/run_game.ps1 -Seconds 280` (the script's own internal kill timer, not an external wrapper
+-- an earlier attempt wasted two runs by sleeping past the script's default 45 s kill before this
+was caught). The probe reached the known steady-state PC (`0x2c54f0`/`ra=0x182c7c`) at tick 8442
+and the `[threadDump]` line fired as designed.
+
+**C. Result: ruled out.** `dialogueDispatchGate=4755248` = **`0x488F30`** -- a valid, non-null,
+non-zero pointer, not a stuck-null manager reference. Cross-checked against this file's own
+`dlist=0x488f00` tracking (9.?? gate/skip/reload trace, line ~1225-1229): `0x488F30` is exactly
+`0x30` past that already-confirmed-live, stable heap object, strongly suggesting this "gate"
+pointer and the long-tracked `dlist`/`mgr` object are the same allocation (or adjacent fields of
+it), not garbage. **This specific hypothesis -- a null/uninitialized manager pointer silently
+disabling `FUN_00184910`'s dispatch path -- is ruled out by direct measurement.** The gate is
+open; whatever keeps state `0x1900` from advancing is not this.
+
+**D. Where this leaves things.** The system-wide-stall symptom from CX continued 8 is still real
+and still unexplained; this was one concrete, well-motivated candidate explanation for it, now
+closed off by a live measurement rather than left open. The next worthwhile check (not yet done)
+is confirming whether `entry_00182c40` itself (or one of the five newly-identified named callers
+into the same `0x313860` table -- `FUN_0017f3d0`, `FUN_0017dd40`, `FUN_0017d480`, `FUN_0017d600`,
+`FUN_0017d690`, all found via `get_xrefs_to(0x313860)`) is still being invoked every tick during
+the stall at all, which would confirm or rule out "the per-tick checker itself stopped running"
+as a simpler, more direct explanation than any gating flag.
