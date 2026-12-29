@@ -84,3 +84,4 @@ tools/ghidra_mcp/
 
 # Timed-run console captures (scratch logs)
 *.console.txt
+*.pkl

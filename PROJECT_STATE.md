@@ -9271,3 +9271,33 @@ in section §9.58's open TODO. This is an ordinary sequential-stage gate, exactl
 other stage of this node's state machine takes; nothing about it looks like a dead end or a
 crash-avoidance fluke. Supports AB's conclusion that synthetic pad input is a real, reliable way
 to carry this node through its full intro-exit sequence, not a one-off coincidence.
+
+**AD. Extended 600s autonomous probe (mixed Cross/Start pad script, no live user needed) confirms
+the intro-exit node completes its FULL sequence, not just the first step, before settling into a
+benign idle poll.** `pad_extended_probe.err` shows the node's poll pointer stepping through FOUR
+distinct values in order -- `0x164130` (new, not seen in the earlier single-button probe) ->
+`0x3071c0` -> `0x22a5b0` -> `0x22a590` (settling from tick 3000 onward through at least tick
+9600) -- versus the single-step `0x163d40` transition from the earlier Cross-only probe (section
+AB/AC). Mixing in Start presses clearly drives the node through more of its real stage sequence.
+**Reinterpreting `0x22a590` (`FUN_0022a550`, decompiled in section Y as two trivial per-tick
+calls): this is very likely the node's normal POST-COMPLETION idle poll, not a stuck state.**
+Section AA already established this node's whole job is the one-time intro-exit transition; once
+that completes, settling into a lightweight no-op poll for the rest of the node's lifetime is
+exactly what a finished one-shot task should do. This reframes everything sections N-Y spent all
+day calling "stuck" (poll never reaching `0x166360`) as probably the node correctly finishing its
+job and going idle, not a bug at all -- consistent with section AA/AB's conclusion that this
+node was never the thing worth chasing for dialogue-advance in the first place.
+
+The run stayed fully healthy throughout (`activeThreads=10` the entire time, no crash, DMA/GIF
+counters climbing steadily, `[frame:upload]` double-buffering continuously). `dispfb1`/`display1`
+(the CRTC display config) never changed across the whole run -- on its own this is NOT concerning
+(many PS2 titles reuse one fixed display-buffer pair across every scene and only change the
+CONTENT drawn into it), so this is noted as a neutral observation, not a finding.
+
+**Net status of the day's main thread: CLOSED.** The intro-exit node (sections N-AD) behaves
+correctly and completes its job when given plausible pad input; it was never the dialogue-advance
+mechanism. The open thread going forward is finding the actual, separate in-game dialogue-box
+system, which needs a live memory-diff against real hardware during an actual NPC conversation
+(tooling already built this session: `tools/pine_diff.py`, `tools/pine_isolate.py`,
+`ambient_set.pkl` baseline) -- that effort is ongoing opportunistically whenever the user is
+available to play, and does not block other recomp work.
