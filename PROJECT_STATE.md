@@ -8449,3 +8449,51 @@ whether an IOP-side IRX or BIOS image is available to analyze, or infer the sema
 this emulator's own existing analogous handling of `id=1`'s `0x1000` bit, which the same thread
 already sets correctly elsewhere) before writing any fix, per AGENTS.md's "never guess an address,
 flag, or crash cause without a source" rule.
+
+### 9.59 CX continued 29 -- major asset found: real PADMAN source already in the repo; corrects CX28 again -- id=4 is not stuck, it's padman's vblank-transfer loop running correctly; SIO2 pad hardware model also looks correct; the gap must be elsewhere
+
+**A. Found the actual PS2SDK PADMAN source already checked into this repo's reference tree**
+(`tools/ref/ps2sdk/iop/input/padman/src/*.c`, ~5300 lines across `padPortOpen.c`, `padInit.c`,
+`padData.c`, `sio2Cmds.c`, `rpcserver.c`, `freepad.c`, `padMiscFuncs.c`, `padCmds.c`). This removes
+the need to reverse-engineer IOP-side code blind -- the real symbol names and bit values are
+right there, and resolve the question CX28 left open immediately.
+
+**B. `freepad.h` defines two separate EventFlag bit namespaces that share small integer values --
+this is why CX28's reading of `id=4` was wrong.** Port-state bits: `EF_UPDATE_PAD=0x1`,
+`EF_QUERY_PAD=0x2`, `EF_SET_MAIN_MODE=0x8`, ..., `EF_EXIT_THREAD=0x1000` (shared across all
+padman eventflags, used generically for thread teardown). Separately, the **vblank-transfer**
+flag uses its own namespace: `EF_VB_TRANSFER=0x1`, `EF_VB_TRANSFER_DONE=0x4`,
+`EF_VB_WAIT_THREAD_EXIT=0x8`. `freepad.c:141`'s `WaitEventFlag(eventflag, bits | EF_EXIT_THREAD,
+WEF_OR, &resbits)` is a generic wait-for-work-or-exit helper -- so a waiter's recorded
+`waitBits=0x1001` is simply `EF_VB_TRANSFER(0x1) | EF_EXIT_THREAD(0x1000)` in `WEF_OR` mode, not an
+unreachable AND-condition as CX28 assumed. **With `WEF_OR` semantics (`eventSatisfied`'s
+`mode&1` branch), the very first `set id=4 bits=0x1` call satisfies this wait immediately** --
+and the trace shows exactly that pattern, alternating `bits=0x1` (the vblank-tick context
+signaling "transfer due") and `bits=0x4` (thread 8 itself signaling "transfer done") roughly
+1600 times over 45 seconds, consistent with a real ~36 Hz field-rate vblank-transfer loop
+**running correctly, the whole time** -- not a stuck condition at all. This retracts CX28's "id=4
+can never be satisfied" claim; CX28's raw data (the counts, the bit values) was accurate and is
+kept, but its interpretation of what that data meant was wrong, caught by cross-referencing the
+real source rather than guessing at bit semantics.
+
+**C. Checked the SIO2 hardware-level pad model next** (`ps2recomp/ps2xIOP/src/emulator/core/iop_sio2.{h,cpp}`,
+`IopDualShock2` class). It looks designed correctly: `m_buttons` defaults to the real idle state
+`0xFFFF` (no buttons held), a `modeId()` accessor and `m_analog`/`m_config`/`m_pressure` state
+exist, `transfer()` answers real SIO2 command/reply packets, and the class comment explicitly
+documents "Port 0 holds a DualShock 2" as the intended, designed-in hardware configuration (not a
+stub or placeholder). Nothing here looks like an obvious missing piece on a first read.
+
+**D. Where this leaves the investigation.** The padman software-side vblank-transfer loop runs
+correctly; the SIO2 hardware-side pad model is designed to report a connected DualShock2. Despite
+both of those looking right, every probe run so far (45-60s each) has still shown `FUN_00118f88`
+returning something other than `6`/`2` for the whole probe. Two honest possibilities remain open,
+neither yet confirmed: (i) the real DualShock2 config-mode handshake genuinely takes more real
+time/more vblank cycles than any probe run so far has covered, and a longer probe would show it
+eventually succeeding; or (ii) there is a real, narrower wiring gap specifically in how a
+completed SIO2 transfer's result gets copied from the IOP's own reply into the EE-visible,
+double-buffered per-port struct that `FUN_00118f88` reads (`+0x70` et al.) -- the DMA-copy step
+that would need to exist between `IopSio2::pad()`'s `transfer()` call and whatever eventually
+reaches EE address `0x488c40`/`0x488d80`. Next step: run a longer probe (120s+) with the existing
+`PS2X_IOP_VBLANK_TRACE`/`PS2X_EF_TRACE` diagnostics still enabled to see whether `modeId()`/the
+per-port struct's `+0x70` byte ever actually changes given more real time, before assuming (ii)
+and chasing a wiring gap that might not exist.
