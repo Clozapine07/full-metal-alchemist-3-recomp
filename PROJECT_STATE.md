@@ -9221,3 +9221,43 @@ bitfield) of an unexercised cause (no pad input was ever injected into any probe
 session). A future probe should explicitly drive synthetic pad input (the project likely already
 has a way to inject button presses for automated runs; if not, that is the concrete missing
 capability to build next) rather than running headless and waiting passively.
+
+**AA. Major reframe, confirmed via live PCSX2 ground truth with the user actually playing: the
+node this whole "9.59 CX continued 33" thread has tracked (head `0x488f00` / real-hardware
+`0x7f7f40`) is the one-time INTRO/cutscene-to-gameplay transition task, not the persistent
+in-game NPC dialogue system.** Three separate live polls against the real console while the user
+was actually in an NPC dialogue box (including one taken in the instant right after they pressed
+the text-advance button) all showed the exact same static state (`case=0, +90..+93=0x00 0x03 0x00
+0x00`) as when they were simply walking around with no dialogue open at all. The SAME node was
+confirmed genuinely alive and reactive earlier in section Z, but only during the
+title-menu/new-game/into-FMV transition -- it has gone permanently idle since real gameplay
+started. This matches the ORIGINAL identification of this exact node address from the much older
+boot-root-cause investigation (`[[fma3-boot-root-cause]]` §9.47-48: "the EE intro is a task (node
+~0x488F00)..."), which this session's later CX15/33 thread had reinterpreted as a general
+dialogue-advance gate without re-confirming that premise. **Conclusion: every static/live finding
+in sections N-Z about this node's bitfield (FUN_00165920, FUN_00166120, bit 0x08, etc.) describes
+real and correctly-understood mechanics of the intro-exit gate specifically -- they are not wrong,
+they were just never about general NPC dialogue.** If general in-game dialogue-advance has its own
+bug, it is a fresh investigation starting from a different, not-yet-identified node/address; this
+thread (sections N-AA) is now closed as resolved-but-reframed, not abandoned.
+
+**AB. Separately, confirmed the project's existing `PS2X_PAD_SCRIPT` synthetic pad-input
+mechanism (Pad.cpp §9.59 CO) is highly effective and had simply gone unused in today's probes.**
+A tick-scripted Cross-button mash (0.3s press every 1.5s, `tools/pine_check.py`'s sibling
+`pad_script.txt`) drove the recomp's intro-exit node from its permanently-stuck `node90=0xc0`
+straight to `node90=0x20`/a changed poll pointer by real tick 600 -- something zero unaided probes
+achieved in a combined 1600+ real seconds today. The same run went on to sustain
+`activeThreads=10`, real frame uploads (alternating `displayFbp` 224/0, i.e. actual double-
+buffered rendering), and healthy SIF traffic past tick 3382, far beyond any pad-less probe this
+session. (Note: `PS2X_MGRLIST_DUMP`'s own `tick%600==0` sampling gate missed every multiple after
+600 because the underlying "tick" value jumps irregularly rather than incrementing by exactly 1
+per call once deep into real gameplay/cutscene code -- NOT a hang; `[run:tick]`/`[frame:upload]`
+confirm the process stayed healthy and active throughout. A future probe wanting per-tick
+mgrlist-style sampling that deep should use an edge-triggered watch like `PS2X_BIT08_EDGE_WATCH`
+rather than an exact-multiple gate.)
+
+**Recommendation for all future probes in this project:** any probe intended to exercise menu
+navigation, cutscene-skip, or dialogue should include `PS2X_PAD_SCRIPT` input from the start --
+running headless with zero input, as every probe before today's did, systematically understates
+how far the recomp can progress and wastes enormous wall-clock budget waiting on gates that
+simply require a button press in the real game too.
