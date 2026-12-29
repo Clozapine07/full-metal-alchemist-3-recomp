@@ -7793,3 +7793,58 @@ handlers (`FUN_00165920`, `FUN_00164e10`, `FUN_00165c30`, `FUN_001655d0`, `FUN_0
 and case `0xE`'s inline logic) haven't been decompiled yet and may contain the actual writer, or
 confirm it genuinely lives outside this whole function family (an input-poll routine called from
 elsewhere in the per-tick sequence).
+
+### 9.59 CX continued 17 -- the handoff function itself, and a direct line back to the already-documented 9.58/9.42 root cause
+
+**A. Found the actual handoff into `FUN_00166360`, and it explains CX continued 16's `sub=0`
+starting point cleanly.** `get_xrefs_to(0x166360)` has exactly one hit: `FUN_00166850` passes
+`0x166360` as a `PARAM` at `0x1669e0`. This is the function CX continued 13/15/16's probes already
+observed as the one-tick intermediate poll value (`poll0x166850` at tick 8400-9000, immediately
+before `poll0x166360` takes over) -- i.e. `FUN_00166850` *is* the handoff/setup routine for the
+whole state machine this investigation has been tracing.
+
+**B. `FUN_00166850` (Ghidra decompile, full) explicitly, deliberately zeroes the exact fields CX
+continued 13-16 have been watching.** Near its end, before installing the new poll function:
+```
+param_1[2] = 0;   // outer selector ("sub") -- confirms case 0 really is the intended start
+param_1[3] = 0;
+param_1[4] = 0;   // phase -- confirms phase=0 really is the intended start
+param_1[5] = 0;
+param_1[0x90] = 0;  // the exact byte CX continued 15 pinned bit 0x20 on
+param_1[0x91] = 0;
+param_1[0x92] = 0;
+param_1[0x93] = 0;
+FUN_00161240(0x166360);  // installs the new poll fn
+```
+**This retracts CX continued 17's working theory before it was ever written down: `sub=0`/
+`node90=0` at handoff is not a bug or an inherited leftover from a skipped earlier case (the
+"case 2 should have run first" idea raised while reading `FUN_00165920`) -- it is the explicit,
+intentional reset this handoff function performs on every transition into this state machine.**
+Bit `0x20` of `+0x90` is genuinely meant to be set by something *after* this point, during normal
+per-tick operation -- CX continued 15's framing was right; CX continued 16 just hadn't yet found
+where the reset itself comes from.
+
+**C. A real, independent cross-reference to this file's own much older §9.58/9.42 root cause.**
+`FUN_00166850`'s own body (between the zeroing block and the rest of its ~15 subsystem-reset
+calls) calls `FUN_00271920`. `0x271920` sits immediately beside `0x271C10` -- `FUN_00271C10`, the
+exact movie-player/stream-scene state machine that this file's §9.90-9.107 (a much earlier, fully
+separate investigation, written long before tonight's CX work began) already identified and
+root-caused as "the scene/stream-producer task is never created/dispatched" (§9.58 addendum: *"the
+scene/stream-producer task is never created/dispatched (the §9.42 'scene never starts' wall, now
+bounded to this exact coupling)"*). Two independently-conducted investigations -- one via live
+semaphore/thread tracing months ago, one via tonight's live state-machine/bit-level tracing --
+have now converged on the same immediate neighborhood of code from two different directions. This
+is not proof the two bugs are identical, but it is a concrete, falsifiable reason to treat them as
+the same underlying gap (the stream-scene/scene-producer subsystem never getting properly
+dispatched) rather than two coincidentally similar but separate issues.
+
+**D. Recommended next step, given this convergence.** Rather than continuing to hunt for whatever
+sets bit `0x20` of `+0x90` in isolation, revisit §9.58's own unresolved handoff: *"Cracking it
+needs the indirect-dispatch/task-create captured at runtime or via the PCSX2 reference (real
+boot's task-creation order)"* -- i.e. compare this recomp's boot-time task-creation sequence
+against a real PCSX2 reference run (per this file's own PCSX2-reference memory/notes) to see
+whether the scene/stream-producer task is created at all under this recomp's current boot path,
+or created but never dispatched. If §9.58's gap is closed, bit `0x20` (and whatever analogous
+flags the rest of this state-machine family depends on) may simply start arriving on their own,
+the same way `PS2X_SIF_IOP_STANDIN` closed a whole class of earlier-looking-unrelated stalls at
+once rather than needing per-symptom patches.
