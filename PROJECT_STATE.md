@@ -10058,12 +10058,32 @@ accompanying text are now gone, leaving only the name-tag box, redrawn with a di
 the actual rendered dialogue UI, even though the exact mechanism (`+2`'s own advance) remains
 unexplained.
 
-**Next, concretely:** (1) investigate why `+0x76`/`+0x77` don't change despite `sVar1==1` holding
-every tick -- re-verify the diagnostic's own field offsets/alignment are exactly right, since the
-visual change proves *something* in this code path is executing even if these two specific bytes
-aren't what the trace shows; (2) once `+2` can be made to advance for real, resume the search for
-what *naturally* sets `+4`/bit `0x20` of `+0x90` (this investigation's original goal before the
-base-address detour) so a real fix can replace the forced diagnostic; (3) `entry_00182c40` is now
-a bound Ghidra Function (done earlier this round via the GUI's "Create Function" action) -- the
-same should be done for the caller of `FUN_002c68a0` once it's located, instead of reading
-disassembly by hand through screenshots.
+**Tried a one-shot force instead of continuous, to rule out self-clobbering -- ruled out
+entirely.** `PS2X_FORCE_SUBSTATE4` switched to fire exactly once (sticky, like
+`PS2X_PAD_RELEASE_NEAR_CONFIRM`'s own pattern) the first tick `mgr` reads `0x166360`. Ran
+(`repro_check21`, 600s, wider capture window): the one-shot log line confirms it fired exactly
+once (`tick=9993`), `+4` stays at `1` for the entire remaining ~25000 ticks (never advances, never
+gets clobbered back since nothing is writing it anymore), and the rendered frames are
+**pixel-identical to the prior continuous-force milestone** (`milestone_dialogue_nametag_styled.png`)
+-- same final state, reached the same way, confirming this is a genuine, stable plateau, not an
+artifact of continuous overwriting.
+
+**Traced the actual gate blocking `+2`'s advance: `FUN_00136d80()`, the function
+`FUN_00166120` checks (`if (FUN_00136d80()==0 && +0x77!=0) {+2=1; +4=0; return 1;}`).**
+Decompiled and disassembled it -- it's a 2-instruction stub, `jr ra; lh v0,-0x7b3c(gp)` -- i.e. it
+just returns a global halfword at `gp-0x7b3c`, which resolves (`gp=0x333070`) to **`0x32B534`**.
+This needs to read `0` for the handoff to fire. Added it to `PS2X_TRACE_166360_PROGRESS`'s output
+(`gate136d80=<value>`) to see it live -- if it's persistently nonzero while stuck at `0x166360`,
+that would point to this project's own recurring "missing IOP completion notification" bug family
+(already proven four times elsewhere in this codebase) rather than anything wrong in
+`FUN_00166120`/`FUN_00166360` themselves. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with the updated tracer and read `gate136d80`'s live value -- if
+nonzero, that's the real blocker, and the next step is finding what's supposed to clear it (almost
+certainly an IOP/async completion handler, following the established bug-family pattern); if it's
+already `0`, then `+0x77!=0` must be the actual unmet half of the condition, meaning the earlier
+discrepancy (the decompile predicting `+0x77` gets set but the trace showing it stays `0x0`) is
+the real mystery to chase instead; (2) `entry_00182c40` is now a bound Ghidra Function (done
+earlier this round via the GUI's "Create Function" action) -- the same should be done for the
+caller of `FUN_002c68a0` once it's located, instead of reading disassembly by hand through
+screenshots.
