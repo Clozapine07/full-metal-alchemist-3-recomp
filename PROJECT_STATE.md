@@ -8896,3 +8896,27 @@ Next session/round: read `FUN_00166360`'s own full body for case `0xE`'s inline 
 widen the search for a bare `ori ..., 0x8` (no preceding mask-clear) against this node's `+0x90`
 across the wider codebase once Ghidra reconnects and real cross-reference search is available
 again.
+
+**N. Headless Ghidra scripting attempted this round as an alternative to the (still-down) GUI/MCP
+bridge -- also confirmed broken, a second independent Ghidra access path failing this session.**
+Wrote `tools/ghidra_scripts/FindOffsetWriters.java`, a program-wide scanner for every store
+instruction (`sb`/`sh`/`sw`/`sd`/`sq`) with displacement 144 (0x90), intended to catch a bare
+`ori ..., 8` (bit-0x08 set) pattern a hand grep on the generated C++ might miss. `tools\ghidra_process.bat`
+(headless `analyzeHeadless -process -noanalysis -postScript`) fails consistently with:
+```
+ERROR: Bundle org.apache.felix.framework [0] The data file must be inside the data dir.
+ERROR Abort due to Headless analyzer error: Cannot invoke "java.io.File.isFile()" because "dataFile" is null
+    at org.apache.felix.framework.Felix.handleJavaVersionChange(Felix.java:1012)
+```
+Four fix attempts, all failed with the identical error: (1) clearing the stale OSGi/Felix bundle
+cache (`%APPDATA%\ghidra\ghidra_12.2_PUBLIC\osgi\felixcache`, `compiled-bundles`, `parallel.lock`,
+and `%LOCALAPPDATA%\ghidra\fscache2`); (2) forcing `JAVA_HOME`/`PATH` to the JDK Ghidra was
+originally configured with (`C:\Users\lucky\Tools\jdk-25.0.5.1+2`, a real mismatch found against
+the system default `java` resolving to JRE 21.0.11 via the Windows `javapath` shim -- a genuine,
+confirmed version mismatch, just not the cause of this particular NPE); (3) pre-creating an empty
+`felixcache\bundle0\data` directory before launch, on the theory the system bundle's cache dir
+needs to pre-exist. None of the three changed the outcome. This is now a confirmed Ghidra/Felix
+OSGi bug in this specific installation, independent of the (also still-down) GUI/MCP bridge --
+**both Ghidra access paths are broken this session.** Next session should not re-try these same
+three fixes; instead check Ghidra 12.2's issue tracker for this exact Felix error, or consider a
+clean Ghidra reinstall/version bump, before spending more time on it.
