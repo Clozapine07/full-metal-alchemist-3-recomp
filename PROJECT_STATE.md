@@ -9893,10 +9893,31 @@ tracing), so further progress inside this function won't show there even when re
 **Next, concretely:** (1) the dialogue state machine now visibly responds to forced state -- the
 next step is finding what *naturally* sets bit `0x20` of `+0x90` (an IOP completion flag? a timer?
 matching the AZ/CT-CU/CW "missing IOP completion notification" bug family already proven four
-times in this codebase) so a real fix can replace this forced diagnostic; (2) now that there is a
-visible button-prompt icon on screen, the next natural input (whatever button that icon
-represents) may be what the dialogue-advance mechanism has been waiting on this whole time --
-worth testing directly rather than continuing to force bits blind; (3) `entry_00182c40` is now a
-bound Ghidra Function (done this round via the GUI's "Create Function" action) -- the same should
-be done for the caller of `FUN_002c68a0` once it's located, instead of reading disassembly by
-hand through screenshots.
+times in this codebase) so a real fix can replace this forced diagnostic.
+
+**Tried (2), tested, and found actively harmful -- reverted the default.** Hypothesised the
+visible button-prompt icon wanted an actual confirm press, so `PS2X_PAD_RELEASE_NEAR_CONFIRM`
+was extended to resume toggling Cross (`0x4008`) every 20 ticks starting 2000 ticks after the
+sticky release fires. **Wrong:** `repro_check13` (600s run, same config plus the resume) never
+reached `0x166360` at all -- resuming input at tick ~2818 derailed `mgr` into a brand-new infinite
+cycle (`0x22e6b0<->0x22e670<->0x22e290<->0x22e790`, 357 trace lines, never settling) earlier in
+its natural traversal, instead of the reliable `0x166360` landing every prior release-only run
+achieved (no frame captures fired either, confirming it never got far enough for the
+`PS2X_FRAME_DUMP` start tick to matter). **Conclusion: staying fully released for the entire rest
+of the run -- not just past the confirm dialog -- is what the breakthrough actually depends on;**
+any further input, even much later, breaks it. Reverted the default behaviour back to pure sticky
+release (unconditional, no resume) and moved the resume-press experiment behind its own opt-in
+env var (`PS2X_PAD_RESUME_CONFIRM_PRESS`) so the proven path isn't silently changed again. Next
+attempt at advancing past the icon should NOT use any pad input at all while sitting at
+`0x166360` -- instead keep decompiling `FUN_00166360`'s own switch cases (`FUN_00166120`,
+`FUN_00165d90`, and whatever follows) to find what internal condition (not player input) the
+state machine is actually waiting on, consistent with how the `FUN_002c68a0`/`0x22a5b0` plateau
+was eventually understood.
+
+**Next, concretely:** (1) `entry_00182c40` is now a bound Ghidra Function (done this round via
+the GUI's "Create Function" action) -- the same should be done for the caller of `FUN_002c68a0`
+once it's located, instead of reading disassembly by hand through screenshots; (2) fully
+decompile the rest of `FUN_00166360`'s switch (only `FUN_00166120`/case 0 read so far) and
+`FUN_00165d90`/case 1, to find the real non-input condition this state machine is gated on,
+following the `PS2X_FORCE_NODE90_BIT20` precedent (force the bit, verify by rendered content, not
+just code-path) once a real candidate bit/field is identified.
