@@ -7660,3 +7660,44 @@ which of the 14 handlers is the one not completing/advancing, the same way `entr
 state-25 "jr ra" no-op pinned down the (wrong) earlier target. `PS2X_MGRLIST_DUMP` has been
 extended (one line, `ps2_runtime.cpp`) to also print this field (`subState`); a probe with the
 rebuilt exe is the immediate next step, not yet run as of this entry.
+
+### 9.59 CX continued 14 -- sub=0 is stable (confirming CX13); the busy-flag hypothesis tested live and ruled out; the real gate is one level earlier
+
+**A. `subState` probe result.** The extended `PS2X_MGRLIST_DUMP` (`/sub` field, `node+2`) read
+`sub0` on every single 600-tick sample across a full 16,200-tick run, before, during and after the
+tick-9000 transition to `FUN_00166360` as the poll function. This confirms CX continued 13's
+finding precisely: the single live manager's state-machine selector is not merely "currently 0 at
+one moment", it never changes at all -- it is permanently parked in `FUN_00166120` (case 0 of
+`FUN_00166360`'s switch).
+
+**B. Traced `FUN_00166120`'s own internal gate (Ghidra decompile, §9.59 CX continued 13-B), found
+a two-stage mechanism.** Case 0's handler keeps its own internal "phase" counter at `node+4`
+(distinct from the outer `node+2` selector). Phase advances 0->1->2 only once, then waits forever
+on `FUN_00136d80() == 0 && *(node+0x77) != 0` to transition the OUTER selector to 1. `FUN_00136d80`
+decompiles to a bare getter for a second gp-relative global, `uGpffff84c4` (`gp=0x333070`, offset
+`-0x7b3c` -> absolute `0x32B534`) -- a plausible "voice/sound channel N busy" flag given the
+surrounding calls (`FUN_00136de0(0xf)`/`FUN_00136d90(0xf,0,0,0)`, parameters shaped like a channel
+id plus pan/volume/pitch).
+
+**C. Live measurement: ruled out.** Extended `PS2X_MGRLIST_DUMP` again to also print
+`uGpffff84c4` directly (`m_memory.getRDRAM() + 0x32B534u`). A fresh 280 s probe shows it at
+**`0x0` on every sample from tick 1800 onward, including the entire tick-9000+ stall period** --
+briefly `0x15`/`0x11` only in the first two samples (tick 600/1200, before the manager even
+reaches this code path, most likely stale/unrelated heap content or an earlier manager's own use
+of the same slot). **This flag is not the blocker. The `FUN_00136d80()==0` half of the gate
+condition is already satisfied throughout the entire stall** -- so the busy-flag/audio-completion
+hypothesis from CX continued 13-E is ruled out by direct measurement, not reasoned away.
+
+**D. Where this leaves it: the real unmet condition is one level earlier, and untested.**
+Since `FUN_00136d80()==0` is already true, the outer transition's OTHER requirement,
+`*(node+0x77) != 0`, must be the one that's failing -- or, more likely given a closer re-read of
+`FUN_00166120`'s case-0/phase-0 handler, **`node+4` (phase) may never even leave 0 to reach the
+phase-1/phase-2 logic that sets `+0x77` in the first place.** Phase only advances 0->1 if bit
+`0x20` of the byte at `node+0x90` is set (`(ulong)*(byte*)(param_1+0x90) << 0x3a`, tested via the
+same bit-shift-sign-check idiom used throughout this function and `FUN_00166360`; absolute
+address for this run's live node, `0x488f00+0x90` = `0x488F90`). If that bit is never set, the
+whole case-0 handler just calls `FUN_0017cad0(1)` every tick and returns 0 forever, without ever
+touching `uGpffff84c4` or `+0x77` at all -- which would make parts B-C's trace into the phase-1/2
+logic moot, since that code may never run in the first place. **Next, concrete step:** read live
+`node+0x90` (bit `0x20`) the same way, to confirm whether phase is stuck at 0 (this new,
+untested bit) or genuinely reaches 1/2 and stalls there for a different reason than C ruled out.
