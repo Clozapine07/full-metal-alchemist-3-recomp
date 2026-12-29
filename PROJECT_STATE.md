@@ -7701,3 +7701,52 @@ touching `uGpffff84c4` or `+0x77` at all -- which would make parts B-C's trace i
 logic moot, since that code may never run in the first place. **Next, concrete step:** read live
 `node+0x90` (bit `0x20`) the same way, to confirm whether phase is stuck at 0 (this new,
 untested bit) or genuinely reaches 1/2 and stalls there for a different reason than C ruled out.
+
+### 9.59 CX continued 15 -- the exact gate is pinned: node+0x90 bit 0x20 never sets once FUN_00166360 owns the object
+
+**A. Fixed a diagnostic bug before trusting the data.** The first version of this probe read the
+loop variable `m` after the `PS2X_MGRLIST_DUMP` walk had already consumed it down to `0` (end of
+a single-node list), so `phase`/`node90`/`node77` were read from address `0x0` every time, not the
+real node -- caught before documenting anything, fixed by re-reading the head pointer
+(`0x32B6D0`) directly instead of reusing the drained loop variable.
+
+**B. Result, 280 s probe, corrected diagnostic.** Two distinct regimes appear, cleanly separated
+at tick 9000 (the already-known `FUN_00166360` takeover point from CX continued 13):
+
+- **Tick 1800-8400 (poll fn `0x22a5b0`/`0x22e790`/`0x22e6b0`, i.e. `FUN_00166360`/`FUN_00166120`
+  are NOT yet the active handler):** `node90` bit `0x20` is **set** (`node90=0x20`) for almost
+  this whole window (tick 2400 onward). **This is a red herring, not evidence about CX:** since a
+  completely different poll function owns the object during this window, `node+0x90` and
+  `node+4` almost certainly mean something else entirely under that function's own interpretation
+  of the same struct bytes (manager objects in this engine are reused/repurposed per active
+  handler, as CX continued 9 already found for a different offset). `phase` reads `0x0` here too,
+  but `FUN_00166120`'s phase logic isn't even running yet, so this is not "phase stuck" either --
+  it's simply not yet relevant.
+- **Tick 9000 onward (poll fn `0x166850` then `0x166360`, `FUN_00166120` now genuinely the active
+  case-0 handler):** `node90` **drops to `0x0` (bit `0x20` = 0) on the very first sample after the
+  handoff and stays `0x0` for the rest of the probe** (tick 9000 through 16200, every 600-tick
+  sample, no exceptions). `phase` stays `0x0` throughout this entire window too, and `node77`
+  stays `0x0` throughout as well.
+
+**C. What this proves, precisely.** With `FUN_00166120` genuinely active, bit `0x20` of
+`node+0x90` is the literal condition `FUN_00166120`'s case-0/phase-0 handler checks
+(`(ulong)*(byte*)(param_1+0x90) << 0x3a`, i.e. testing this exact bit) before it will ever write
+`phase=1` and begin the sequence that CX continued 13-14 already traced all the way through (which
+in turn showed `uGpffff84c4`/the "busy flag" was never actually the obstacle -- it's satisfied
+throughout). **This bit is never set, not once, in the entire post-handoff window.** Everything
+downstream of it (phase advancing, `+0x77` getting set, the outer selector leaving `0`) is
+provably unreachable as long as this one bit stays `0`. This is now the single most concrete,
+narrowly-scoped target this investigation has produced: one bit, in one byte, on one known-live
+object (`0x488f00+0x90` this run), that something external is supposed to set and does not.
+
+**D. Next step.** Find what's supposed to set bit `0x20` of `node+0x90` while `FUN_00166360` owns
+the object -- almost certainly an input/event detector (CX's original exhaustive button/combo
+sweep from earlier tonight tested a *different*, now-confirmed-irrelevant function,
+`entry_00182c40`, so that negative result does not yet cover this real target and should not be
+assumed to generalize here). Static xrefs can't resolve a raw heap-offset bit test the way they
+resolve a fixed global address, so the next concrete move is either (a) a live, instrumented sweep
+-- hold each button/combo again, this time watching `node90` bit `0x20` directly instead of the
+final dialogue PC, which would settle in one probe whether input reaches this object at all, or
+(b) reading `FUN_00166120` and its siblings (`FUN_00165d90`, `FUN_00165920`, etc., the other 13
+case handlers of `FUN_00166360`) for any instruction that writes this same offset+bit, now that
+Ghidra is available to decompile each candidate quickly instead of guessing.
