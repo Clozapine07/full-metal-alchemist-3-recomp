@@ -501,18 +501,28 @@ new code — the game renders an actual dialogue/text box (gold border, bottom-r
 of frame) with real background music playing, the first non-blank, non-splash
 visual content this project has produced.
 
-The now-active blocker: the dialogue sits in a confirmed idle state (§9.59 CX) —
-its own per-tick handler (`0x2c54f0`) is a bare `jr $ra`, so no button input is
-read there at all (verified: every standard button plus five combinations and a
-sustained multi-thousand-tick hold, all with zero effect). A deeper check (§9.59 CX
-continued 4) found that at steady state all 10 tracked EE threads are either
-Dormant or parked on a semaphore that's never signaled, with none actually
-running — so the handler isn't even being re-polled, the debug trace was just
-showing its last live value. The real pad-input read, if there is one, likely
-happens on an untracked idle/main thread outside this session's current
-visibility. Pinning down the real write site needs either the Ghidra MCP backend
-(unavailable all session) or a different tracing approach than this session's
-memory-scan and runtime-instrumentation toolbox has been able to provide so far.
+The now-active blocker: the dialogue sits in a confirmed idle state (§9.59 CX,
+ten addenda). Direct call-chain tracing (not just absence of evidence) proves the
+three functions this session suspected of driving the dialogue forward
+(`entry_00182c40`, `entry_002c6e10`, `FUN_00184040`) all run only once during
+initial setup and are never re-entered for the rest of any run, confirmed up to
+50,000+ ticks / 900 real seconds (ruling out "just needs more real time to
+pace"). The engine's low-level machinery is proven alive and correct the whole
+time: the vblank ISR is literally `iSignalSema(*(0x3346C4))`, firing every single
+frame forever, and the semaphore it signals is confirmed live to belong to a
+generic per-frame "semaphore pool" watchdog thread, not anything dialogue-specific.
+The "stuck pc" debug sample (`0x2c54f0`) turned out to be dead padding right after
+a real function return, not a literal infinite loop — it's the last position
+thread 1 reached before going `Dormant` (ran to completion and exited), after
+flipping some status-flag bits on an object via a small leaf utility
+(`entry_002c5480`). Tracing *which* object, and what should have reactivated that
+thread or re-entered the dialogue-check path, requires either the Ghidra MCP
+backend (unavailable the entire session so far) or very careful manual tracing —
+one attempt at the latter (an apparent real function prologue at `entry_002c5100`)
+turned out to be an unrelated nearby function and was retracted (§9.59 CX
+continued 10). This is a separate, later-stage blocker from the already-resolved
+Gate 1 FMV/movie-cluster issue (§9.93-9.107, fixed via `PS2X_SIF_IOP_STANDIN`),
+not the same bug recurring.
 
 ### Runtime fixes carried as local patches (`tools/patches/`)
 
