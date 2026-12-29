@@ -10026,9 +10026,26 @@ as a safety margin. Rebuilt; not yet run.
 **Next, concretely:** (1) run the corrected, single-address `PS2X_FORCE_SUBSTATE4=1` -- since
 `0x488f00` is now confirmed (not guessed), this should be safe, and if it produces new rendered
 content past `milestone_dialogue_prompt_icon.png`, that's real forward progress on the actual
-dialogue-advance mechanism; (2) once a reliable forcing method is confirmed working, go back to
-finding what *naturally* sets `+4`/bit `0x20` of `+0x90` (this investigation's original goal
-before the base-address detour) so a real fix can replace the forced diagnostic; (3)
-`entry_00182c40` is now a bound Ghidra Function (done earlier this round via the GUI's "Create
-Function" action) -- the same should be done for the caller of `FUN_002c68a0` once it's located,
-instead of reading disassembly by hand through screenshots.
+dialogue-advance mechanism.
+
+**Ran it (`repro_check19`): crashed again, identical symptom** (`mgrStateTrace` showing
+`0x166e50 -> 0x166b60` with `samplePc=0x40000000`, the same garbage-target JALR as before).
+**Root cause this time wasn't the address, it was the gate:** the force was still keyed on the
+*whole* known chain (`0x166e50`, `0x166b60`, `0x166ad0`, `0x166a40`, `0x166850`, `0x166360`), but
+each of those is its own **separate top-level dispatcher function** (confirmed earlier --
+`FUN_00166850` is a distinct, fully-decompiled function with its own logic, nothing like
+`FUN_00166120`) -- they likely reuse the *same byte offsets* (`+2`, `+4`, etc.) on the *same*
+object for entirely different, function-specific purposes once `mgr`'s poll fn has moved past
+`0x166360`'s own code. Forcing `+4=1` while `0x166b60` (not yet decompiled) owns that field for
+its own purpose corrupts it instead of helping. **Fixed: narrowed the gate to exact-match
+`0x166360` only** -- the one state actually decompiled and understood in this whole investigation
+-- rather than the full chain. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with the now exact-match-gated `PS2X_FORCE_SUBSTATE4=1` -- this
+should finally be both correct (confirmed address) and safe (exact state match, no cross-function
+field reuse); (2) once a reliable forcing method is confirmed working, go back to finding what
+*naturally* sets `+4`/bit `0x20` of `+0x90` (this investigation's original goal before the
+base-address detour) so a real fix can replace the forced diagnostic; (3) `entry_00182c40` is now
+a bound Ghidra Function (done earlier this round via the GUI's "Create Function" action) -- the
+same should be done for the caller of `FUN_002c68a0` once it's located, instead of reading
+disassembly by hand through screenshots.
