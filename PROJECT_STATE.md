@@ -8920,3 +8920,35 @@ OSGi bug in this specific installation, independent of the (also still-down) GUI
 **both Ghidra access paths are broken this session.** Next session should not re-try these same
 three fixes; instead check Ghidra 12.2's issue tracker for this exact Felix error, or consider a
 clean Ghidra reinstall/version bump, before spending more time on it.
+
+**O. Cross-referenced every probe log this session: bit 0x08 of the real head node's `+0x90`
+byte has NEVER once been observed set, in any probe, under any condition.** Collected every
+`node90=0x..` sample across `gateslot_watch3/4/5.err`, `padfix_cross_posthandoff.err`, and
+`forcebit_probe.err` (dozens of samples spanning pre-handoff steady-state cycling, the tick-8400
+reset, and post-handoff pad-injection tests): the only values ever seen are `0x00`, `0x20`,
+`0x40`, `0xc0`, and `0xe0` -- never `0x08`, `0x28`, `0x48`, `0x68`, `0x88`, `0xa8`, `0xc8`, or
+`0xe8` (i.e. the bit-0x08 flag bit is always 0). Re-reading `FUN_00166120`'s own branch logic with
+this in hand: `beqz` at `0x166138` takes the branch (stay in case 0, proceed normally) exactly
+when bit 0x08 is clear -- i.e. **the always-observed state (bit 0x08 clear) is case 0's normal,
+intended "keep running" path**, and the fall-through (case-3 reset) is the *exit* condition, not
+something expected to fire every tick. This reframes CX continued 15/33's whole premise: bit 0x08
+isn't a "stuck" flag that ordinary gameplay sets and re-reads -- it's a one-shot "end this
+scene/dialogue" trigger that something (almost certainly a pad-press handler, given the scene is a
+dialogue box) is supposed to set once, on the correct input, and nothing observed this session
+has ever set it, pad injection now genuinely working included.
+
+Checked whether `FUN_00166850`'s tick-8400 reset breaks some *other* precondition that case 0's
+own bit-0x20 sub-logic depends on (to explain why `node90` cycles `0x00->0x20->0xc0->0x20` freely
+pre-handoff but sits frozen at exactly `0x00` post-handoff/post-reset): `FUN_00166120` reads
+`+0x76` once (line ~522, gates a call to `func_136DE0` then clears `+0x76`/`+0x77`) but that path
+is a one-shot side action unrelated to the `+0x90` bit logic. The other reset fields
+(`+0x44/+0x4c/+0x50/+0x54/+0x5e/+0x63/+0x64`) are not read anywhere in `FUN_00166120` itself --
+if any of them gate the bit-0x20 path, it's inside one of the JAL callees (`FUN_2342D0` etc.),
+not traced this round.
+
+**Next step, concretely scoped:** trace `FUN_2342D0` (the function case 0 calls right after the
+bit-0x08 `beqz` on the "stay" path) for its own reads of `+0x44/+0x4c/+0x50/+0x54/+0x5e/+0x63/+0x64`
+-- if it reads any of those as a precondition for the bit-0x20-setting logic further down, that's
+the concrete mechanical reason the post-handoff node is frozen at a *different* steady state than
+the pre-handoff one, which would at minimum fully explain the "stuck at 0" symptom even without
+yet finding bit 0x08's real setter.
