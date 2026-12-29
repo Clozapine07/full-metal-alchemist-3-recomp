@@ -8393,3 +8393,59 @@ on it" is incomplete. This is the same ground this project's own standing memory
 flagged before tonight's session ("unsignaled event semas") -- tonight's work turns that from a
 suspicion into an exact, reproducible list of which primitives are unsignaled and which real
 gameplay system (pad input, confirmed) depends on them.
+
+### 9.59 CX continued 28 -- correction to CX26: threads are not frozen, they loop forever; pinned the exact missing bit precisely with a full-run trace
+
+**This partially retracts CX continued 26's "every thread permanently frozen" framing.** CX26's
+`PS2X_IOP_THREADS` dump sampled every 2,000,000 cycles and saw byte-identical thread state for
+dozens of samples, which read as a dead system. Added `PS2X_EF_TRACE` is a pre-existing diagnostic
+(not new this session) that logs every `SetEventFlag`/`CreateEventFlag` call with its id, bits,
+return address and issuing thread; running the same 45s probe with it enabled shows **23,884 total
+calls, spanning from line 220 to line 30478 of a 30,480-line log -- i.e. continuously for the
+entire run, not stopping early.** Threads 1, 8, 9, 10, 16, 17 (the ones CX26 found "frozen" in
+`EventFlag` wait state) are all present as active issuers throughout. **The coarse 2M-cycle
+sampling interval was simply always catching these threads between short bursts of activity, not
+catching a dead system.** This is a real correction, not a minor caveat -- the mechanism is
+different from what CX26 described, even though the practical conclusion (pad state never
+advances) still holds, confirmed below with much more precision.
+
+**B. What's actually happening: a tight, forever-repeating retry loop that can never succeed,
+because the one bit it needs is never set on the flag it's waiting on.** Full-run analysis of
+every `set id=4` line:
+```
+1604x  set id=4 bits=0x1  thr=-1
+1604x  set id=4 bits=0x4  thr=8
+```
+Alternating, continuously, for the whole 45s. Since `IopKernel::setInternalEventFlag` ORs bits in
+(`event->second.bits |= bits;`, confirmed by reading `ps2recomp/ps2xIOP/src/emulator/core/iop_kernel.cpp:611`),
+id=4's accumulated value can only ever reach `0x1 | 0x4 = 0x5` over the entire run. **Bit `0x1000`
+-- part of the `0x1001` wait pattern CX26's static dump recorded for a thread blocked on id=4 --
+is never set on id=4 anywhere in the 45-second log.** Checked specifically: `bits=0x1000` does
+appear 1,647 times in the full log, but every single occurrence is on a *different* flag, `id=1`,
+set by the same thread (8). So thread 8 cycles between (at least) two wait points in its own code:
+one on `id=1` (where it both sets and presumably can satisfy its own `0x1000`-bit wait) and one on
+`id=4` (where it sets `0x4` every cycle but can never reach the `0x1000` bit its `0x1001` wait
+needs, because nothing -- not thread 8, not any other thread, not any host-side service -- ever
+sets that bit on `id=4`). The thread is not dead; it is burning cycles forever on a condition nothing
+can ever satisfy.
+
+**C. This is a sharper, fully-evidenced version of CX26's conclusion, not a different one.**
+Whatever real IOP module owns this loop (likely PADMAN or a closely adjacent I/O driver, given the
+addresses involved -- `ra=0x13a24` for thread 8's `id=4` set sits right next to the vblank-handler
+addresses already seen in CX27, `0x138b8`/`0x13870`) is waiting on a status bit that represents
+some real hardware/interrupt condition (plausibly "pad port DMA complete" or "controller detected")
+that this emulator never asserts on `id=4` specifically, even though adjacent, similarly-shaped
+bits on `id=1` are asserted by the very same thread. The practical consequence for Gate 3 is
+unchanged: this is still the same chain traced in CX 25-27, now anchored to one concrete,
+falsifiable fact (`id=4` never reaches bit `0x1000` in a 45-second, 23,884-call, fully-logged run)
+rather than a frozen-snapshot inference.
+
+**D. Next step.** Identify, from the real decompiled IOP-side code at `ra=0x13a24` (and the
+broader function it belongs to, likely in the `0x139xx`-`0x13bxx` range alongside the already-seen
+`0x13194` EventFlag-wait return point from CX26's dump), what bit `0x1000` on `id=4` is supposed to
+represent and what real hardware condition would normally set it -- this needs IOP-side
+disassembly/decompilation (a different binary than the EE ELF Ghidra already has loaded; check
+whether an IOP-side IRX or BIOS image is available to analyze, or infer the semantics purely from
+this emulator's own existing analogous handling of `id=1`'s `0x1000` bit, which the same thread
+already sets correctly elsewhere) before writing any fix, per AGENTS.md's "never guess an address,
+flag, or crash cause without a source" rule.
