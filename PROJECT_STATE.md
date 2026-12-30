@@ -10882,3 +10882,36 @@ descriptor-shaped pointer and write directly to `+0x1a`/`+0xc`, since none of th
 `FUN_0027c2e0`/`FUN_00293b70`/`FUN_002943d0` branches checked earlier do this themselves at
 creation time, and it is not yet confirmed whether any of them (or something downstream) does it
 later.
+
+**Checked `FUN_002309b0`'s own identity and ruled out "wrong script opcode" as an alternative
+explanation.** `get_xrefs_to(0x2309b0)` shows it is referenced only as DATA, from a function-pointer
+table at `0x31dce0` (the three xref addresses `0x0031dce0`/`0x2031dce0`/`0x3041dce0` are the same
+physical table under KUSEG/KSEG0/an aliasing-prefix view). Reading that table directly
+(`read_memory 0x31dcc0`, 96 bytes) shows `FUN_002309b0` sits at index 8 of a dense, ordinary-looking
+jump table of ~20+ distinct handler addresses (`0x230bf0, 0x230ae0, 0x230ac0, 0x231220, 0x2311a0,
+0x232420, 0x230a10, 0x2336e0, 0x2309b0, 0x230920, ...`) -- i.e. this is a genuine, intentionally
+authored cutscene/dialogue-script opcode, not a corrupted or misrouted index. This rules out "the
+recomp or an upstream bug steers the script into the wrong opcode" and confirms the script itself
+really does contain a "wait until no `0x7000` resources remain pending" instruction at this point --
+on real hardware this must resolve, which keeps the open question exactly where the previous entry
+left it (what normally clears bit `0x02`/populates the `+0xc` sub-pointer on a `0x7000` descriptor),
+rather than suggesting a different root cause.
+
+**Also checked whether `FUN_00161d00`'s hardcoded `param_5=0` is simply universal/by-convention
+(making the `0x7000` submitters unremarkable) or specific to audio-fade-style resources.** Sampled
+several of its 658 call sites across very different code regions (`FUN_00163570`/`FUN_001637e0`/
+`FUN_00163880` for `id=0x110`, `FUN_001b1080` for `id=1`) -- all pass `param_5=0` too, but several
+*follow* the create call with a separate setter: `FUN_00161710(handle, priority)` (writes
+`handle-0x37`, i.e. descriptor `+0x19`, the priority byte the pump's threshold check reads) and/or
+`FUN_00161720(handle, callback)` (writes `handle-0x4c`, i.e. descriptor `+0x4`, a different field
+than the completion callback at `+0x0`/`cb` tracked in the dump). None of the three known `0x7000`
+submitters (`FUN_0027c2e0`/`FUN_00293b70`/`FUN_002943d0`) make *any* such follow-up call -- they call
+`FUN_00161d00` and then do nothing else to the handle except stash it. This narrows the missing
+piece further: it isn't that `param_5` is special for audio resources (every sample uses 0), it's
+that normal resource types get a **post-creation setter call** this session has not yet found an
+audio-fade equivalent for. The generic small-setter family (`FUN_00161710`=`-0x37`,
+`FUN_00161720`=`-0x4c`) likely has siblings nearby targeting `+0x1a`/`+0xc` directly; none were found
+at the two obvious candidate addresses checked (`0x161730` is a getter, `0x161740`-`0x161757` is
+still inside that same getter, `0x161758` has no function start) -- finding the rest of this setter
+family (or confirming it doesn't exist and the real mechanism is a periodic sweep instead) is the
+concrete next step for a future session.
