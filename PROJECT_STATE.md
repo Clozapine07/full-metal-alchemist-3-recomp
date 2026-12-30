@@ -11386,3 +11386,24 @@ a tight C++ loop), and `vsyncTick` keeps climbing if it's driven by a separate h
 rather than by this thread's own progress. Added tracers on both preamble call sites, with the
 retry-loop one using a 64-bit counter and periodic (every 100000th) logging in addition to the
 usual early/windowed logging, specifically to catch a runaway spin rather than just "it stopped."
+
+**Ran it -- confirmed no runaway spin. `traceMainloopRetryPoll` fired only 5 times total in the
+whole run (vsyncTick 46/62/99/899/2852, all far from the freeze), and `traceMainloopPreamblePoll`
+simply stops at the same vsyncTick~2970 as everything else.** This rules out the "retry-drain loop
+spins forever" theory too. Re-examined `dispatchGuestBranch`'s source directly (`ps2_runtime.cpp`
+line 1996 `lookupFunction`, line 2441 `targetFn(rdram, ctx, this)`): confirmed every hook added so
+far (including on 137bf0/1370c0) sits BEFORE line 2441, i.e. it's a pre-call hook -- it only proves
+a call was *reached*, never that it *returned*. Checked the loop's own wrap-around arithmetic
+(`FUN_0012caf0_0x12caf0.cpp` around `label_12cf14`): pure register load/increment/store, and its
+`eeCheckpointDue()` call on the backward branch is confirmed via `PS2Runtime::eeCheckpointDue`'s
+own source to be hardcoded `return false;` always (intentional, per its own comment, to avoid
+losing `$sp`/`$ra` on an early unwind) -- so the `goto label_12ce40` is unconditionally taken, not
+a real yield point. That leaves one real candidate: one of the two final calls in the loop body
+(`FUN_00137bf0`, `FUN_001370c0`) is *entered* on the last iteration (confirmed by the pre-call
+hooks) but never *returns*, so the loop body itself never reaches its own wrap-around. Decompiled
+both: `FUN_00137bf0` is pure arithmetic (camera/value easing on static globals, zero calls) --
+ruled out. `FUN_001370c0` is the display-list/DMA-tag builder for the frame -- dozens of internal
+calls plus INDIRECT calls through a queue of function pointers (`(*(code *)puVar6[1])(...)`),
+any of which could block without unwinding back through here. Added a post-call exit tracer
+(logging only if `targetFn()` at line 2441 actually returns) on this exact call site, to settle
+once and for all whether this is where execution stops for good.
