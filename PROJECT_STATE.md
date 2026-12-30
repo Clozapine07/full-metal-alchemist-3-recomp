@@ -11225,3 +11225,28 @@ VSync counter) with no established conversion between them, so it was impossible
 these were the same stall or two independent ones. **Added `vsyncTick=` directly to the
 `PS2X_PENDLIST_DUMP` line** so both traces share one timeline going forward, to settle this
 definitively before chasing the stepCb/resource-0x10 stall any further as a possible red herring.
+
+**Ran it -- NOT a red herring after all: the pump freeze and the stepCb stall happen in the exact
+same narrow window.** `repro_check93`'s own correlated `tick`/`vsyncTick` table shows
+`tick=18000 -> vsyncTick=2911` and `tick=18600 -> vsyncTick=3277`, which brackets the pump's
+actual last call (`vsyncTick=2988`, from the same run's `PS2X_TRACE_PUMP_CALLS`) -- and
+`tick=18600` is the *exact same tick* `stepCb` permanently sticks at `0x166b60` in both this run
+and `repro_check92`. The guest's own VSync rate also jumps dramatically right here (from
+~89/600-tick-sample to 366/601/600/601/600/601), consistent with a scene/mode transition. Last
+cycle's "these are unrelated, different clocks" conclusion was wrong -- it was based on a rough
+rate extrapolation before this run's precise correlation existed; retracted. **Decompiled
+`FUN_00163740`: byte-for-byte identical to `FUN_00161090`** (the function this session's existing
+`PS2X_FORCE_161090_10_EMPTY` force already targets) -- a genuine duplicate at a second address,
+which is exactly why that force (correctly scoped to `targetPc==0x163740` with `ra==0x166b78` or
+`0x166a10`, per the comment already in the code) exists at all. **Ran a short 120s debug
+diagnostic with `PS2X_FORCE_161090_10_EMPTY_DEBUG=1`: every single check in that window MISSED**
+(`ra=0x1646e0` and `ra=0x1645e8`, neither of the two scoped addresses) -- decompiled both and
+found **two more call sites in the same "wait for resource 0x10 to clear, then advance" chain**:
+`FUN_001646d0` (arms next step `0x164670`) and `FUN_001645d0` (sets up a handle via
+`FUN_0015abe0(0x70001)`/`FUN_0012c140` before arming `0x164530`), both gated on the exact same
+`FUN_00163740(0x10)==0` check, uncovered by the existing force. The 120s run never reached
+`tick=18600` though (needs ~313s of real time), so these misses could be normal early occurrences
+of the same pattern rather than the actual freeze cause. **Raised the debug print cap (8 -> 300)
+and added `vsyncTick=` to each MISS line**, then re-running long enough (400s+) to see exactly
+which call site, if any, is still missing right at the real freeze point rather than only early
+in boot.
