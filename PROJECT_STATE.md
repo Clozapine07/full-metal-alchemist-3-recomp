@@ -10713,3 +10713,39 @@ uses elsewhere, strongly suggesting the same generic allocator with a different 
 task-type argument) and what is supposed to walk the list and mark this specific id's entries done
 -- neither has been located yet. That producer/completer pair, not the IOP-RPC layer or the CDVD
 layer (both independently confirmed healthy), is where this investigation should continue.
+
+**Strong candidate found for the completer side: a real IOP worker thread, alive but permanently
+parked.** `PS2X_IOP_THREADS` dumped across the same 900s window shows 21 IOP threads total; most
+are `Dormant` (never started) or waiting cleanly on `EventFlag`, but two are parked on
+`Semaphore`: thread id=5 (`pc=0x62bac`, `waitId=4`) and id=7 (`pc=0x631e0`, `waitId=8`), both with
+`wake=0` from the very first sample through the last (tick/cycle span covering the entire run --
+never wakes even once). `0x62bac` falls inside `MUSDVD.IRX`'s own loaded range (module base
+`0x62800`, confirmed earlier in the addendum above as the game-specific music/data-streaming
+module and the suspected owner of the resource ids this whole investigation has chased) --
+`0x62bac` is `0x62800+0x3ac`, squarely inside its code. This is a strong, concretely-sourced
+candidate for the actual gap: `MUSDVD.IRX` has a worker thread that blocks on
+`sceKernelWaitSema(4)` expecting to be woken once some event completes (almost certainly the
+CD-read-done signal, since reads themselves succeed per the CDVD trace above but nothing then
+wakes this thread to act on the result), and whatever host-side code is supposed to post IOP
+semaphore 4 after a completed transfer currently never does. **Not yet confirmed, but this is now
+the most concrete, best-sourced next lead:** locate the host-side semaphore-post call for IOP
+semaphore id 4 (likely inside the CDVD-completion or DMA-completion path in `ps2xIOP`), confirm it
+is never reached or never targets this semaphore, and fix the missing post -- this is a different
+kind of fix (an IOP-side semaphore signal, not an EE-side force) than anything tried in this
+section so far.
+
+**Retracted: the single-snapshot `wake=0` was a timing artifact, not a real stall.** The kernel
+already has a built-in `PS2X_IOP_SEMA_TRACE` diagnostic (`iop_kernel.cpp`, traces ordinals 6/7/8
+-- SignalSema/iSignalSema/WaitSema) that was missed before writing the candidate above; running it
+shows semaphore id=4 is signaled **constantly** -- 150681+16265+129 signals (from `ra=0x62de4`,
+`0x62d8c`, `0x62ffc`, all inside `MUSDVD.IRX`) against 167076 waits from thread 5 (`ra=0x62bac`)
+over the same 900s window, essentially 1:1. Thread 5 is a normal, healthy, tight producer/consumer
+worker cycling thousands of times per second -- not parked. The single `PS2X_IOP_THREADS` snapshot
+simply caught it between a wait and the next (near-immediate) signal. `MUSDVD.IRX`'s own threading
+is ruled out as the cause of the stuck `id=0x7000` pending-list entries. The open question stands
+as before the candidate above: find what EE-side code submits `id=0x7000` requests into the list
+at `0x49903c`/`0x4990dc` and what is supposed to walk the list and mark them done -- this appears
+to be an EE-side bookkeeping gap (nothing in the list's own done-flag ever gets touched after
+creation, per the write-watch above), not an IOP-side signal gap. The RPC-trace and CDVD-trace
+findings above (all RPC calls `handled=1`, CD reads succeeding) still stand; the IOP side overall
+continues to check out as healthy at every layer tested so far.
