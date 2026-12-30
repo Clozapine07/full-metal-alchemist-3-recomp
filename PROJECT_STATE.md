@@ -10782,3 +10782,44 @@ bit `0x02` of a freshly-created `id=0x7000` descriptor's `+0x1a` byte and popula
 sub-pointer (this is almost certainly done once, at or shortly after creation, by whatever
 allocates the descriptor in the first place -- still not located) and confirm whether that code
 path is simply never reached during this boot sequence, or runs but writes the wrong bit.
+
+**Found the submitter and the exact gate it never satisfies -- this is the real root cause, and it
+traces back to a hardcoded literal in the game's own code, not a recomp translation bug.** Backed
+into it from `FUN_00166360` (the master scene-state dispatcher this whole investigation has
+orbited -- its `switch(*(short*)(iVar6+2))` cases are exactly `FUN_00166120`/`FUN_00164e10`/etc.,
+every function this section has already traced): `FUN_00164e10`'s terminal sub-state (4) calls
+`FUN_00161240(0x166be0)`, installing a one-shot relay (`FUN_00166be0`) as the mgr-node's new poll
+handler; that relay copies scene/area params via the `FUN_0022d6xx`/`FUN_0022d5xx` getters already
+known from this section, calls the now-confirmed-harmless no-op debug stub `FUN_00157b50` (real
+dead end, verified by disassembly: it spills its vararg registers to stack and returns without
+reading any of them -- a stripped release-build logging call, not a bug), then branches on two
+`FUN_0022f540(99)`/`FUN_0022f540(0x62)` checks into one of three paths, every one of which calls
+**`FUN_0027c2e0`** before finally re-pointing the poll handler to `0x166b60` (matching this
+section's long-documented "stuck at poll0x166b60" observation exactly).
+
+`FUN_0027c2e0` is the actual submitter: `FUN_00161d00(0x27c220, 0x14, 0, 0x7000, 0)` -- the literal
+`0x7000` is right there as the 4th argument. All five arguments are hardcoded literals in
+`FUN_0027c2e0`'s own body (not influenced by its caller), so this call shape is original PS2 game
+code, faithfully preserved by the recompiler, not a translation artifact. Decompiling the create
+function `FUN_00161d00` itself shows exactly two places that ever touch the two fields
+`PS2X_PENDLIST_DUMP` already proved are never set: `*(byte*)(iVar3+0x1a) = ...| 2` (sets bit `0x02`)
+only runs `if ((param_5 & 4) != 0)`, and the `+0xc` sub-pointer population only runs
+`if ((param_5 & 6) != 0)`. The call passes **`param_5 = 0`** -- both conditions are false, so
+neither ever executes. This is the literal mechanism behind every byte this section has already
+observed empirically (`flag1a` never gets bit `0x02`, `sub` stays null) -- confirmed from the
+create function's own source, not just from runtime observation.
+
+Since `param_5=0` is a hardcoded, original-game literal (not something a correct recomp could
+"fix" by passing a different value without second-guessing the actual retail binary), the stuck
+`id=0x7000` entries must be *intended* to advance past state 1 through some other code path
+entirely -- most plausibly something in the audio subsystem (`FUN_0027c2e0`/`FUN_00293b70`/
+`FUN_002943d0`/`FUN_0027c390`/`FUN_00294b80`/`FUN_00294b10`, all clustered in the same
+`0x27`-`0x29` address range as the three branches above) that writes directly to a live
+descriptor's `+0x1a` byte from outside `FUN_00161d00` -- consistent with the already-observed
+`flag1a=0x4` (a *different* bit than the `0x02` this gate needs is set by something, proving some
+external writer does reach these descriptors; it just never sets the specific bit required).
+**Next, concretely:** a `PS2X_WRITE_WATCH` on the live descriptor's own `+0x1a` byte
+(`0x49903A` for the first stuck entry) will name the exact PC that sets bit `0x04` -- that function
+is the most direct lead yet to either the real completer or to a second, nearby bug (a wrong bit
+mask, or a bit it should also set but doesn't) in whatever this recomp is doing differently from
+retail hardware at that specific site.
