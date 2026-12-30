@@ -11042,3 +11042,42 @@ concretely:** re-run and read `thresh=` across the stall boundary (it should rea
 tick~18000 and something nonzero from shortly after) -- if confirmed, a `PS2X_WRITE_WATCH=0x32B702`
 run immediately after will name the exact PC that raises it, which is almost certainly the real,
 final root cause this whole arc has been chasing.
+
+**Ran it -- the priority-threshold hypothesis is refuted by direct evidence, and the real
+explanation is a complete reframe of the problem.** `repro_check86`'s `thresh=` field reads `0x0`
+and `prio=` reads `0x0` at *every single sample* from tick=600 through tick=53400 -- neither byte
+ever changes, so the outer gate (`0<=0`, always true) cannot be what stops the chain from
+restarting. Re-checked the raw disassembly of both gate conditions instruction-by-instruction
+(`0x161a10`-`0x161a44`) against this: the priority check is confirmed `slt`-based
+(`threshold<=priority` fails only if `priority<threshold`), and the bitmask check is confirmed a
+structural no-op for `resId=0x7000` (`sllv` shifts `1` by `(0x7000>>8)=0x70`, which MIPS's `sllv`
+itself masks to the low 5 bits, giving `1<<16` -- a bit position a 16-bit `lhu`-loaded mask can
+never have set) -- both conclusions hold regardless of time, so the gate structurally cannot be
+the blocker, confirming the empirical reading rather than contradicting it.
+
+The actual explanation is broader than this specific resource type. **`repro_check86` also shows
+the pending list is *completely frozen in its entirety* from tick=18000 onward** -- not just our
+two `id=0x7000` entries, but the whole `entries=` list: the id=0x10 cluster visible at tick=16800
+is gone by tick=17400 (so the pump clearly *was* removing other entries normally right up to the
+freeze point), and from tick=18000 to the last sample (tick=53400) the list shows exactly these
+same two entries, unchanged, with nothing else ever added or removed. This means the real
+question is not "why doesn't this chain advance" but "why does `FUN_00161960` (the pump) stop
+being invoked at all." `get_xrefs_to(0x161960)` has exactly two callers, both inside
+`FUN_001612c0` -- the already-documented generic manager scheduler from the resolved §9.59 CW
+wall (the one that previously got stuck *waiting* on a child task that never cleared). Decompiling
+it in full shows `FUN_00161960()` is called only while the *current manager object's own*
+top-level state byte (`iGpffff8664+0x2f` -- notably a different field from any child descriptor's
+own state, and a different field from the `+0x2e` priority threshold two bytes earlier) equals
+`1`, or (via a forced-completion sweep that sets every child's descriptor state to `2` outright)
+transiently while it equals `2`. Once that byte reaches `3`, the manager is unlinked from the
+manager list entirely and `FUN_00161960` is never called again for its children -- a bug class
+that is the mirror image of §9.59 CW: instead of the manager waiting forever on a child that
+never finishes, here the *manager's own state can race ahead of its children*, abandoning
+still-pending entries (ours) permanently rather than waiting for them. **Added `mgrState=` (abs
+`0x32B703`) to `PS2X_PENDLIST_DUMP`** to confirm directly whether this byte reaches `3` right
+around the freeze point. **Next, concretely:** re-run and read `mgrState=` across tick=18000 --
+if it shows `1`/`2` before and `3` (or anything other than `1`/`2`) after, that pins the final
+root cause precisely, and `FUN_001612c0`'s own decompile already shows the exact transition
+condition (`piGpffff8664[5]==0 && (ready-callback-or-null)`) to check next -- almost certainly a
+case where that "child list empty" read uses a *different* list pointer than the one actually
+holding our two entries, or reads it before the chain's own writes are visible.
