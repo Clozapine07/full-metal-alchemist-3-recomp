@@ -10508,3 +10508,100 @@ to retire normally rather than stall, the open question is why the *outer* selec
 never leaves 0 even once `0x488f30` itself has finished and gone -- i.e. what (if anything) is
 supposed to write a new value to `node+2` after case 0 completes, and whether that write is gated
 on something this investigation hasn't located yet.
+
+### section BO -- the `node+2` question was answered: a fresh `FUN_00166120` decompile (Ghidra
+backend had gone down and was fixed mid-session) revealed an earlier, simpler bit check that
+bypasses the whole phase/`gate136d80` chain. Forcing it produced the first real state change in
+the entire investigation (dialogue screen -> black screen), then traced a five-function teardown
+chain three layers deep, each gated on the same recurring IOP-pending-resource-never-completes
+bug already characterized in sections BM/BN -- forcing all of them through still produces no new
+visible frame, pointing the root cause at missing *data*, not a missing control-flow bit.
+
+**Ghidra backend outage and fix (operational note, not a game finding):** GhidraMCP became
+unreachable (`BACKEND_UNAVAILABLE`) mid-session because Ghidra (`javaw.exe`) had stopped running.
+First relaunch attempt used the wrong install (`C:\Users\lucky\Tools\ghidra_12.2_PUBLIC`), which
+lacks the project's custom R5900 Sleigh extension and failed with "Language not found for
+`r5900:LE:32:default`". The correct install, with the working `ghidra-emotionengine-reloaded`
+extension, is the project-local copy at
+**`C:\Users\lucky\Downloads\Full Metal Alchemist 3 PS2 Recomp\tools\ghidra\ghidra_12.2_PUBLIC\ghidraRun.bat`**
+-- confirmed via `C:\Users\lucky\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\application.log`. Fixed
+by killing the wrong `javaw.exe` and launching the correct `ghidraRun.bat`; `get_program_info`
+then correctly reported `language_id: r5900:LE:32:default`, 6570 functions. **Remember this path
+for any future Ghidra relaunch -- do not use the `C:\Users\lucky\Tools\` copy.**
+
+**The breakthrough.** A fresh decompile of `FUN_00166120` (now that Ghidra was working again)
+showed its *very first* check, before any of the phase/`gate136d80` machinery section BL/BM/BN
+chased all session, is a different, earlier-checked bit of the same `+0x90` byte: bit 3 (`0x08`),
+not bit 5 (`0x20`, the one `PS2X_FORCE_NODE90_BIT20_REAL` already forces). If bit `0x08` is set,
+the function unconditionally sets `node+2=3` (jumps straight to case 3, `FUN_00164e10`) and
+returns 1 immediately -- completely bypassing the chain this investigation had been stuck on.
+Added `PS2X_FORCE_NODE90_BIT08_REAL` (forces bit `0x08` of the real object `0x488f30`'s `+0x90`,
+same pattern as the existing bit-0x20 force) and tested it with frame capture: **the dialogue
+screen, stuck in the identical state for the entire multi-window investigation, finally changed --
+it went solid black from frame 30 onward, while the game kept running without crashing (ticks
+still advancing past 53000).** First genuine state change this whole saga.
+
+**`FUN_00164e10` (case 3) is a deliberate teardown-then-launch-cutscene state machine, not a bug.**
+Decompiled fresh: phase 0 hides/disables the dialogue UI; phase 1 runs a teardown cascade
+(`FUN_0015e9d0`, `FUN_002498c0`, `FUN_0022b960`, `FUN_00198730`, `FUN_001b91f0`, conditional frees)
+-- explaining the black screen; phase 2 checks `FUN_0022d610()` (a bare getter for global
+`uGpffff813c`, absolute `0x3291AC`) against `99`, and if equal calls the known stream-launcher
+`FUN_00161220(0x1648a0, 0x164870)`; otherwise falls through to phase 3/4. Phase 4 (confirmed
+reached and stable via live trace, `PS2X_TRACE_164E10_GATE`) unconditionally calls
+`FUN_00161240(0x166be0)` every tick forever, with `uGpffff813c` observed at `0xb120` -- nowhere
+near the needed `99`. Another instance of the same recurring pattern: a one-shot IOP/async
+completion signal that this recomp's IOP stub never actually delivers.
+
+**The teardown chain, mapped five functions deep, all through the same wall.** Live mgrlist
+sampling showed the node settle on a *new* poll function, `FUN_00166b60`, never seen before this
+session. Decompiled the whole chain:
+
+- `FUN_00166b60` gates on `FUN_00163740(0x10)==0` (confirmed via disassembly: `FUN_00163740` is a
+  bare 2-instruction tail-jump wrapper around `FUN_00161090`, the same pending-resource-count
+  function already traced for ids `0x110`/`0x2010`/`0x2011` in section BN) -> on success, teardown
+  calls, then `FUN_00161240(0x166ad0)`.
+- `FUN_00166ad0` re-checks the *same* `FUN_00163740(0x10)` (a separate call site) -> on success,
+  `FUN_00161240(0x166a80)` (first time) or `FUN_00161240(0x166a00)` (repeat).
+- `FUN_00166a80` gates on `FUN_0015fc90()==0` (`bGpffff8610 & 1`, absolute `0x32B680`) -> on
+  success, `FUN_00161240(0x166a40)`.
+- `FUN_00166a40` gates on `FUN_0015fd70()!=0` (`iGpffff8648==3 && cGpffff8644=='\0'`) -> on success,
+  `FUN_00161240(0x166a00)`.
+- `FUN_00166a00` re-checks `FUN_00163740(0x10)` yet again (a third call site) -> on success,
+  `FUN_00161240(0x166850)` -- **`0x166850` is a known early-boot poll address from this project's
+  already-documented boot sequence** (`0x164130`->`0x22e790`->`0x22e6b0`->`0x166850`->`0x166360`),
+  meaning this whole teardown chain, if ever fully satisfied, re-enters the normal boot pipeline --
+  consistent with a scene/area reload rather than a dead end.
+
+**Forcing through this chain: a real regression, found and fixed, then still no visible progress.**
+First attempt forced `FUN_00161090(0x10)`'s return at `targetPc==0x00161090u`, which had **zero
+effect** -- a `PS2X_TRACE_161090_CALLS` extension proved why: the recompiler resolved
+`FUN_00163740`'s internal tail-jump as a direct host call, so `targetPc` is `0x163740` here, never
+`0x161090`, for this call site. Re-targeted the force at `0x163740`, but applied **unconditionally
+for every `a0==0x10` caller** at first -- this caused a genuine regression, confirmed via mgrlist:
+boot got stuck much earlier (`poll0x22e790`, ~tick 3600) instead of ever reaching the dialogue
+screen, because this same resource-pending check is legitimately used elsewhere during normal boot
+and forcing it empty broke that path. **Fixed by scoping the force to the exact call site via its
+return address** (disassembly-derived: `ra==0x166b78` for the first call site inside
+`FUN_00166b60`, later extended to `ra==0x166a10` for the third call site inside `FUN_00166a00`).
+Added `PS2X_FORCE_161090_10_EMPTY_DEBUG` to confirm the scoped force genuinely fires (`hit=0
+ra=0x166b78`, correlated against mgrlist to a tick right as the node transitions into
+`poll0x166b60`) with no further regression. Added two more targeted forces for the remaining gates
+in the chain: `PS2X_FORCE_15FC90_ZERO` (forces `FUN_0015fc90`'s return to 0) and
+`PS2X_FORCE_15FD70_NONZERO` (forces `FUN_0015fd70`'s return to 1). **With all four forces active
+together, frame capture across a 350-frame/900s run still shows the identical all-black
+steady-state frame from frame 30 onward -- no new visible content, despite the chain's control
+flow now genuinely passing every gate that was previously blocking it.**
+
+**Conclusion and the next real direction.** This chain-forcing exercise, now spanning five
+functions and four independently-verified gates, consistently produces internal state progress
+with zero visible payoff -- strong evidence that the blocker is not a missing control-flow bit
+anywhere in this dispatch chain, but the *data* those bits were supposed to gate on: the actual
+asset/stream content the real IOP would have delivered by now never arrived, because this recomp's
+IOP stub never completes the underlying async resource load. Forcing a "ready" bit lets dependent
+code run against absent data rather than making the load happen -- consistent with every other
+instance of this pattern found across sections BM/BN/BO. The next direction worth pursuing is not
+another downstream gate, but the actual producer side: what in the real IOP flow is supposed to
+mark entries in the pending-list rooted at `iGpffff8664+0x14` (walked by `FUN_00161090`) complete,
+and why this recomp's IOP standin (`PS2X_SIF_IOP_STANDIN`) never does that marking for resource ids
+`0x110`/`0x2010`/`0x2011`/`0x10`. That is a `ps2xRuntime` IOP-stub completion-path question, not a
+guest-code dispatch question, and is the next concrete thing to trace.
