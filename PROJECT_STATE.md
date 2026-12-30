@@ -10605,3 +10605,36 @@ mark entries in the pending-list rooted at `iGpffff8664+0x14` (walked by `FUN_00
 and why this recomp's IOP standin (`PS2X_SIF_IOP_STANDIN`) never does that marking for resource ids
 `0x110`/`0x2010`/`0x2011`/`0x10`. That is a `ps2xRuntime` IOP-stub completion-path question, not a
 guest-code dispatch question, and is the next concrete thing to trace.
+
+**Addendum: this project's IOP side is a real CPU-level emulator, not a flat stub -- and the
+initial "missing HLE" hypothesis above doesn't hold up.** Started tracing the producer side per the
+paragraph above and found a whole separate module, `ps2recomp/ps2xIOP/`, that actually interprets
+real R3000/IOP MIPS instructions from loaded IRX binaries (`src/emulator/iop_emulator.cpp`), with a
+generic import-resolution table and a logged `[IOP] unhandled import <lib>:<ordinal>` fallback for
+anything not covered. `PS2Runtime::handleIopRpc` (`ps2_runtime.cpp:819`) routes SIF RPC calls into
+this real emulator via `m_iopSubsystem->handleRpc`, not a hand-written response.
+
+A 300s boot-only run showed all the expected modules loading cleanly: `SIO2MAN`, `PADMAN`, `MCMAN`/
+`MCSERV`, `LIBSD`, `MODMSIN`/`MODMIDI`/`MODHSYN` (MIDI synth), and **`MUSDVD.IRX`** -- a
+game-specific module (not a standard SCE library), almost certainly this title's own music/data
+streaming service, the natural owner of the `0x110`/`0x2010`/`0x2011`/`0x10` resource ids this
+whole investigation has been chasing. Zero `unhandled import` lines in this window.
+
+A 900s run with the full section-BO force chain active, plus `PS2X_IOP_RPC_TRACE=1` and
+`PS2X_SIF_RPC_TRACE=1`, logged 896 RPC-related lines -- **every single one shows `handled=1`**,
+including ~110 calls to `sid=0x1010` (almost certainly `MUSDVD`'s registered server) across function
+codes `0x10000`/`0x10010`/`0x10013`/`0x10016`/`0x20000`-`0x20002`, plus dozens more to several
+`0x8000xxxx`-style sids (likely `MCSERV`/`LIBSD`/other standard servers). No unhandled imports at
+all during this run either.
+
+**This rules out the simplest version of the hypothesis above.** The gap is not "the IOP stub never
+calls back" in the sense of a missing/flat HLE response -- real guest IOP code is executing and
+responding to every one of these calls. `handled=1` only confirms *a* response came back through
+the SIF layer, not that the response's *content* is what the EE side needs to mark a pending-list
+entry done, and this investigation has not yet read the pending-list's actual entries (only their
+*count*, via `FUN_00161090`) to even confirm resource ids `0x110`/`0x2010`/`0x2011`/`0x10` have real
+entries in it at the moments checked, rather than the list being empty for these ids for an
+unrelated reason. **The next concrete, sourced step is to read the pending-list's live contents**
+(walk `iGpffff8664+0x14` via the chain at `+4`, dumping each entry's `+0xc`-resolved resource-type
+id and its `+0x12` done flag) during an active run, rather than continuing to force downstream gates
+or guess at the IOP-emulation layer without first confirming what the list actually contains.
