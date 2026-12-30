@@ -11197,3 +11197,31 @@ resolving to a registered recompiled function, `dispatchGuestBranch`'s missing-f
 traps the do-while indefinitely without ever touching `mgrState`/`mgrReachable`. **Added a
 `stepCb=` field** to `PS2X_PENDLIST_DUMP` reading `manager+0x08` directly, to settle whether this
 pointer is stable and sane throughout, or becomes invalid at some point.
+
+**Ran it -- `stepCb` is a real, valid function address throughout (`FUN_00166b60` et al.,
+confirmed via Ghidra), never invalid, so the missing-function hypothesis is refuted.** But found
+something else genuinely interesting on the way: decompiled `FUN_00166b60` (one of the stepCb
+chain's own functions) and found it calls `FUN_00163740(0x10)` -- **this is the exact same
+counting function as `FUN_00161090`**, confirmed by its body: it walks `*(iGpffff8664+0x14)` (the
+*same* pending-request list `PS2X_PENDLIST_DUMP` has been showing all along) counting entries
+with `done==0` and `resId==param_1`. `FUN_00166b60` always `return 0` regardless of branch, so it
+cannot be blocking `FUN_001612c0`'s do-while by itself. Also decompiled `FUN_00161240` (the
+self-re-arm primitive every step function calls to advance to the next one): `*(iGpffff8664+8) =
+param_1` -- it writes through the *same* global scratch slot FUN_001612c0 uses to hold "the
+current manager," at the *same* `+8` offset read as the step-callback pointer -- confirming the
+entire stepCb chain (`0x1644c0` -> `0x3071c0` -> `0x22a5b0` -> `0x22e790` -> `0x22e6b0` ->
+`0x22e5c0` -> `0x166850` -> `0x166b60`) is a legitimate, by-design self-chaining mechanism
+identical in shape to the audio fade chain resolved earlier, not a bug. Extracted the full
+tick-ordered stepCb transition sequence from `repro_check92` and found **`stepCb` gets
+permanently stuck at `0x166b60` starting exactly at `tick=18600`** (an apparent resource-0x10-load
+wait that never clears) and never changes again through `tick=53400` -- a real, separate stall in
+its own right (likely connected to this session's existing `PS2X_FORCE_161090_10_EMPTY` /
+`PS2X_FORCE_15FC90_ZERO` / `PS2X_FORCE_15FD70_NONZERO` forces, which already target id=0x10's
+load-state checks elsewhere). **But this is NOT the same event as the pump-call freeze**:
+`PS2X_TRACE_PUMP_CALLS`' last hit was at `vsyncTick=2991`, while `stepCb` was still happily
+transitioning through `0x22a5b0` as of `tick=3000` in this same run -- two completely different
+clocks (`tick` is this dump's own host-side monitor-loop counter, `vsyncTick` is the guest's own
+VSync counter) with no established conversion between them, so it was impossible to tell whether
+these were the same stall or two independent ones. **Added `vsyncTick=` directly to the
+`PS2X_PENDLIST_DUMP` line** so both traces share one timeline going forward, to settle this
+definitively before chasing the stepCb/resource-0x10 stall any further as a possible red herring.
