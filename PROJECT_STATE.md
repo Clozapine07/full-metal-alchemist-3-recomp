@@ -11250,3 +11250,29 @@ of the same pattern rather than the actual freeze cause. **Raised the debug prin
 and added `vsyncTick=` to each MISS line**, then re-running long enough (400s+) to see exactly
 which call site, if any, is still missing right at the real freeze point rather than only early
 in boot.
+
+**Ran it (450s, `force10debug2`) -- settles the call-site question but opens a deeper one.**
+`FUN_00166b60`'s own check (`ra=0x166b78`) DID get a force hit (`hit=0`), successfully advancing
+stepCb to `0x166ad0`. `FUN_00166ad0` has its own unforced internal check at `ra=0x166ae8` (its own
+call to `FUN_00163740(0x10)`, decompiled: on success calls `FUN_002542d0`/`FUN_002512a0`, arms
+`0x166a80` or `0x166a00`); it missed (unforced) 5 times, then advanced on its own (no 6th miss
+logged, meaning it must have returned 0 naturally -- miss-logging only means "not force-applied,"
+not "failed"), reaching `FUN_00166a00`'s own forced check at `ra=0x166a10` (`hit=1`), which arms
+the next step to `0x166850` -- matching the pendlist sample at `vsyncTick=2925` showing
+`stepCb=0x166850`. By `vsyncTick=3356` stepCb shows `0x166b60` again (a *second* visit to the same
+address that was already forced through once). **But there is no third force-debug event (hit or
+miss) anywhere afterward, for the rest of the 450s run.** Since the MISS branch logs every call to
+`FUN_00163740(0x10)` regardless of outcome or which `ra`, this means `FUN_00166b60` -- and hence
+`FUN_00163740` -- is never actually invoked again after that write, even though the passed-in
+stepCb *value* (read passively from `manager+0x08`) keeps showing `0x166b60` for the rest of the
+run. **This is the same symptom as the pump freeze, not a separate explanation for it**: something
+stops the scheduler's do-while from ever re-entering this manager's step/pump processing at all,
+right around the same `vsyncTick` window (~2925-3356) in both mechanisms, even though mgrState and
+mgrReachable (sampled from the async, `tick%600`-gated host monitor loop) keep reading normal
+indefinitely after. Since that async sampling could be missing a transient that reverts between
+samples, added `PS2X_TRACE_SCHEDULER_ENTRY`: a synchronous tracer directly on the call into
+`FUN_001612c0` itself (not a downstream target), reading `root`/`mgrState`/the master list head
+at the exact guest-instruction-dispatch moment, every single time, scoped to `vsyncTick` 2700-3600
+to avoid flooding (called ~60+x/sec). This is the first check in the whole investigation that
+cannot be fooled by an async sampling gap -- if mgrState or the manager pointer ever genuinely
+glitches even for one frame in this window, this will catch it where the pendlist dump could not.
