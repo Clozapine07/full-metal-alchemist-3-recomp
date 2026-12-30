@@ -11370,3 +11370,19 @@ own non-blocking poll preamble (`0x12ce40`-`0x12ce88`, reached only on the NEXT 
 `PS2X_TRACE_MAINLOOP_POSTSCHED`: traces both of those calls directly to see which (if either) is
 the last one actually reached each iteration -- this will localize the stall to one specific
 instruction range inside one specific callee, the tightest scope yet.
+
+**Ran it -- both 137bf0 and 1370c0 succeed through the SAME last iteration (identical hit count
+and vsyncTick for both), so the stall is downstream of both, narrowing to just two remaining
+candidates: the loop's own wrap-around arithmetic, or its non-blocking preamble.** The preamble
+has TWO `PollSema` calls on `FUN_00127588` (non-blocking, `a1=0`): a first check at `0x12ce4c`
+(`ra=0x12CE54`) and, only if that one succeeds, a RETRY-DRAIN LOOP at `0x12ce74` (`ra=0x12CE7C`)
+that loops internally via a plain C++ `goto label_12ce68` in the generated code -- confirmed no
+`eeCheckpointDue` guard on this specific backward edge (unlike several of `FUN_001612c0`'s own
+loops). **If the underlying semaphore (the same `0x3346e0` struct the blocking `WaitSema` uses)
+ever stays "signaled" permanently, this drain loop would spin forever as a genuine host-level
+busy-loop, not a scheduler block** -- which would explain every symptom seen so far at once: the
+thread never shows up as `Waiting` in the scheduler snapshot (it's still "running," just stuck in
+a tight C++ loop), and `vsyncTick` keeps climbing if it's driven by a separate host thread/timer
+rather than by this thread's own progress. Added tracers on both preamble call sites, with the
+retry-loop one using a 64-bit counter and periodic (every 100000th) logging in addition to the
+usual early/windowed logging, specifically to catch a runaway spin rather than just "it stopped."
