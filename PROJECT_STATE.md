@@ -11407,3 +11407,22 @@ calls plus INDIRECT calls through a queue of function pointers (`(*(code *)puVar
 any of which could block without unwinding back through here. Added a post-call exit tracer
 (logging only if `targetFn()` at line 2441 actually returns) on this exact call site, to settle
 once and for all whether this is where execution stops for good.
+
+**Ran it -- `FUN_001370c0` returns every single time, including the very last iteration (its
+return log fires at the exact same `vsyncTick=2971` as its matching entry log).** This rules out
+BOTH remaining loop-body call sites (`FUN_00137bf0` pure arithmetic, `FUN_001370c0` confirmed to
+return cleanly). Every instruction in the ENTIRE loop body (preamble poll, retry-drain poll,
+blocking `WaitSema(28)`, `FUN_001612c0`, `FUN_00137bf0`, `FUN_001370c0`, and the pure-register
+wrap-around arithmetic with its hardcoded-false `eeCheckpointDue()` check) is now individually
+confirmed to execute normally on the freeze iteration. Re-read `dispatchGuestBranch`'s own tail
+(`ps2_runtime.cpp:2778-2788`): after `targetFn()` returns, it does
+`if (isStopRequested() || ctx->pc == 0u) { return false; } ... return ctx->pc == fallthroughPc;`
+-- and the GENERATED code does `if (!runtime->dispatchGuestBranch(...)) { return; }`, meaning
+`FUN_0012caf0` would abandon itself immediately (never reaching the wrap-around `goto`) if `ctx->pc`
+isn't exactly the expected fallthrough address after this specific call returns -- even though
+`targetFn()` itself returned with no C++ exception (consistent with the post-call log still
+firing). Ruled out the global stop flag specifically (`PS2Runtime::m_stopRequested` is
+process-wide; the 700s `PS2X_SEMA_TRACE` run already proved other subsystems keep running tens of
+thousands of ticks after this freeze, so a global stop can't be it). Extended the post-call tracer
+to print `ctx->pc` directly after this exact call returns, to see whether it ever lands on
+anything other than the expected `0x12CF14`.
