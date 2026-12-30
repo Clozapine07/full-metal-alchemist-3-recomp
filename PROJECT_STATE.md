@@ -11327,3 +11327,21 @@ pc/ra). Running with it now (alongside `PS2X_PENDLIST_DUMP` for cross-reference)
 vblank ISR stops signaling sema 27 -> thread 3 never wakes from `WaitSema` -> `FUN_0012caf0`'s loop
 never reaches `FUN_001612c0` again -> the pump/stepCb freeze follows as a downstream symptom, not
 a cause.
+
+**Ran it long enough (700s, cleared the overhead-induced shortfall from the first attempt) --
+REFUTED.** Sema 27's `WaitSema`/`SignalSema` pair cycles perfectly normally (41894 logged events)
+all the way to `vsyncTick~20486` -- tens of thousands of ticks past the `vsyncTick~2981-2988`
+freeze, never stopping. So thread 3 (which waits on sema 27) is NOT our main-loop thread; it is
+some other, unrelated subsystem that happens to also use the shared `FUN_00127588` vblank-wait
+wrapper for its own per-frame work. The "blocked on sema 27" causal chain from the last entry is
+wrong -- retracted. **Realized the generic wrapper's logged pc (`0x127690`, inside
+`FUN_00127588`'s own body) is identical for every caller regardless of which semaphore wrapper
+struct or guest call site invoked it, so it cannot distinguish `FUN_0012caf0`'s own call from any
+other caller's.** Added `PS2X_TRACE_MAINLOOP_WAIT`: traces the EXACT call site inside
+`FUN_0012caf0` itself (`jal 0x127588` at `0x12ce88`, so `ra=0x12ce88+8=0x12ce90` after the delay
+slot) directly via `dispatchGuestBranch`, logging whether execution still reaches this precise
+point at all, and -- if so -- the real semaphore id it resolves to (read from `a0+8`, since
+`FUN_00127588` passes that address to the underlying `WaitSema`/`PollSema` syscall), which is a
+different wrapper struct (`0x3346e0`) than sema 27's (`0x3346c4`, the vblank ISR's own). This
+settles both open questions in one shot: whether the loop even reaches this far each iteration,
+and if so, which real semaphore (not an assumed one) it is actually waiting on.
