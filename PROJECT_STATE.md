@@ -11276,3 +11276,28 @@ at the exact guest-instruction-dispatch moment, every single time, scoped to `vs
 to avoid flooding (called ~60+x/sec). This is the first check in the whole investigation that
 cannot be fooled by an async sampling gap -- if mgrState or the manager pointer ever genuinely
 glitches even for one frame in this window, this will catch it where the pendlist dump could not.
+
+**Ran the corrected-duration (400s) version -- major reframe: this isn't a guest-logic bug at
+all, it's the same bug family already hypothesized elsewhere in this session for a different PC
+range.** `PS2X_TRACE_SCHEDULER_ENTRY` logged 134 calls into `FUN_001612c0` from `vsyncTick=2700`
+up through `vsyncTick=2981` -- root/mgrState/mgrListHead all normal at every single one -- **then
+stops entirely**, with no further call into the scheduler function itself logged for the rest of
+the window. Since `vsyncTick` keeps climbing independently afterward (confirmed via the same
+run's `PS2X_PENDLIST_DUMP`), whatever increments it is NOT driven by this call. **Read the raw
+disassembly of `FUN_0012caf0`'s own loop body (`0x12ce40`-`0x12cf20`) to find out why its own
+caller would stop entering it.** Found: the loop does a non-blocking drain-poll on a vblank-paced
+semaphore wrapper at `0x3346e0` (`FUN_00127588` with the poll arg), then an unconditional
+**blocking `WaitSema`** (`FUN_00127588` with the wait arg, at `0x12ce88`) every single iteration,
+*before* reaching the call to `FUN_001612c0` at `0x12cef8`. If that semaphore ever stops being
+signaled, this exact symptom follows: the EE main thread blocks forever on `WaitSema`, the
+scheduler function is never called again, yet `vsyncTick` (apparently driven by the vblank ISR
+itself, a separate signaling path, per an existing comment elsewhere in this file: "the vblank ISR
+(`FUN_001275e8`) calls `iSignalSema(*(0x3346C4))` every frame forever") keeps climbing regardless.
+**This matches a bug class already identified and partially instrumented earlier in this same
+session** (`PS2X_THREAD_DUMP`, gated on an unrelated dialogue-system PC/tick condition, whose own
+comment already reads: "the EE thread... ran once, then blocked on a semaphore/event/vsync wait
+that nothing ever satisfies... the same bug family as AZ/CT/CU/CW"). Added
+`PS2X_THREAD_DUMP_SCHED`: the same `m_eeScheduler->snapshot()` machinery, retriggered on
+`vsyncTick>=3200` instead of the dialogue PC, to read this thread's own status/waitReason/waitId
+and the vblank semaphore's count/waiters directly, once, just past the freeze point -- the most
+direct possible confirmation (or refutation) of this hypothesis.
