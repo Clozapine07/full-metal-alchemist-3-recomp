@@ -11426,3 +11426,20 @@ process-wide; the 700s `PS2X_SEMA_TRACE` run already proved other subsystems kee
 thousands of ticks after this freeze, so a global stop can't be it). Extended the post-call tracer
 to print `ctx->pc` directly after this exact call returns, to see whether it ever lands on
 anything other than the expected `0x12CF14`.
+
+**Ran it -- `ctx->pc` is exactly `0x12cf14` on every single logged call, including the very last
+one (hit=1454, vsyncTick=2979), with zero mismatches across the whole run.** This rules out
+`dispatchGuestBranch`'s own early-abandon path for this call too -- confirmed it returns `true`
+normally. Cross-referencing hit counts across all four tracers from the SAME run: the true last
+complete iteration is at `vsyncTick=2979` (preamble poll hit=1459, `137bf0`/`1370c0` entry
+hit=1458, `1370c0` return hit=1454 with `pcAfterReturn=0x12cf14`) -- every piece of this iteration
+is individually confirmed clean, and there is no further preamble-poll call ever logged again.
+Since `label_12cf14`'s own instructions (the loop's iteration-counter increment,
+`lw`/`addiu`/`sw` at `0x12cf14`-`0x12cf20`, gp-relative at abs `gp(0x333070)-0x7BF0=0x32B480`) are
+plain register ops with no call, they can't be hooked via `dispatchGuestBranch` -- added
+`PS2X_TRACE_MAINLOOP_ITER_COUNTER`, polling that raw memory address directly from the host monitor
+loop (alongside the existing `PS2X_PENDLIST_DUMP`), to see whether this counter keeps advancing
+after the freeze (meaning `FUN_0012caf0`'s own C++ call frame is still alive and looping, just not
+reaching any of the hooked call sites for some other reason) or stops in lockstep with everything
+else (meaning the function has genuinely returned all the way back out to `entry`, which never
+calls it again).
