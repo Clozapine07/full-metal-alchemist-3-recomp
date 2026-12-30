@@ -10823,3 +10823,62 @@ external writer does reach these descriptors; it just never sets the specific bi
 is the most direct lead yet to either the real completer or to a second, nearby bug (a wrong bit
 mask, or a bit it should also set but doesn't) in whatever this recomp is doing differently from
 retail hardware at that specific site.
+
+**Resolved the bit `0x04` write and traced the complete causal chain from this stuck list entry to
+a real, currently-blocked gameplay script step -- this is the definitive finding for this
+investigation arc.** `PS2X_WRITE_WATCH=0x49903A` named `pc=0x161a60`, inside `FUN_00161960`
+itself (the pump), at the `else` arm of the *same* `LAB_001619d8` gate documented above (reached
+precisely because bit `0x02` is never set): when a priority/threshold check against
+`iGpffff8664+0x2e` passes, it sets bit `0x04` (unrelated to the `0x02` gate -- a different flag
+entirely) and then calls a **third** function pointer, stored on the *list node* itself at
+`node+8` (not the descriptor), in a loop while state stays `1`. Extending `PS2X_PENDLIST_DUMP` to
+print this pointer (`nodeCb2`) showed real, valid functions for both stuck entries:
+`0x27c150`/`0x293d00`. Decompiling `0x27c150`: a textbook 16-tick volume-fade stepper (`param_1[0]`
+is a tick counter; while `<0x10` it ramps volume via `FUN_0024f590`/`FUN_0012c850`/`FUN_0012b660`
+and returns `0` i.e. "still running"; once `>=0x10` it snaps to final volume and calls
+`FUN_00161860(0x27c0c0)`, returning `1` i.e. "done").
+
+Adding a direct dispatch tracer (`PS2X_TRACE_FADECB_CALLS`, new env var) for `targetPc==0x27c150`
+proved the fade genuinely completes: **exactly 17 calls** total (matching 16 ramp ticks + 1 final
+"done" call), all between tick 16200-18000, then never called again for the rest of a 900s run.
+The fade is not the blocker -- it runs and finishes correctly. But `FUN_00161860` turned out to be
+a complete red herring for *this* list entry: it only writes `*(iGpffff8668+8) = param_1`
+(`iGpffff8668` is a *different* global, at `iGpffff8664+4`/gp-0x7998, not the pending-list's own
+mgr object) -- a one-shot "next step" notification slot, immediately invoked elsewhere in
+`FUN_00161960` with `descriptor+0x50` as its argument. Decompiling the chained target
+(`0x27c0c0`) shows it is itself just another counter/wait step (60 ticks or a global flag) that
+chains to yet another step (`0x27c040`) on completion -- **this is a wholly separate, independently
+progressing global sequencer**, unrelated to the pending-list entry's own state field. Confirmed via
+the correlated dump: `nodeCb2` stays `0x27c150` and `state` stays `0x1` for the *entire rest of the
+900s run* after the fade's 17th call, proving nothing in this chain ever touches the list entry
+itself.
+
+**So the pending-list entry is inert bookkeeping once its fade finishes -- but something else in
+the game depends on it being *removed*, and that dependency is real.** Checked whether anything
+calls `FUN_00161090(0x7000)` to test for exactly this: `FUN_002309b0` (one of the 40 callers
+enumerated earlier in this section) is a cutscene/dialogue bytecode-VM step function -- the shape
+`*(int*)(param_1+8)` as a program-counter-like field, advanced by `*(byte*)(iVar1+2)*4` (an
+instruction-length field) only on success -- and its entire body is: call `FUN_00161090(0x7000)`;
+if it returns `0` (no pending `0x7000` entries), advance the script PC and return `true`; otherwise
+return `false` (stall, retry next time this script step is polled). Since the two stuck entries
+created at tick~16800 never leave state `1` (because `FUN_00161d00`'s hardcoded `param_5=0` never
+lets the `+0x1a` bit `0x02` / `+0xc` sub-pointer that `LAB_001619d8`'s *other* arm needs ever get
+set, so they can never reach state 2/3 and never get removed from the list),
+`FUN_00161090(0x7000)` can never return `0`, and this script step can never advance. **This is the
+complete, source-verified causal chain from the originally-observed "stuck past the dialogue
+screen" symptom down to a specific function and a specific never-satisfied condition.**
+
+This is a genuinely difficult one to "fix" safely: `FUN_00161d00`'s `param_5=0` is an
+original-game, hardcoded literal (not a recomp bug), so the real original-hardware behavior must
+rely on *something else* -- not found yet -- that sets bit `0x02` / populates the `+0xc`
+sub-pointer on a `0x7000` descriptor from outside `FUN_00161d00` once its audio task (the fade)
+genuinely finishes, most plausibly inside the audio subsystem itself (candidates: the other
+branches of `FUN_00166be0` not yet checked line-by-line, or a generic "resource finished" sweep
+elsewhere in the `0x27`-`0x29` range) rather than forcing a bit directly, which would risk masking
+a real missing call instead of fixing it. **Next, concretely:** find what (if anything) is
+*supposed* to call a "finalize/complete" counterpart to `FUN_00161d00` for a `0x7000` descriptor
+once its fade genuinely finishes -- grep/decompile candidates in the audio range that take a
+descriptor-shaped pointer and write directly to `+0x1a`/`+0xc`, since none of the three
+`FUN_0027c2e0`/`FUN_00293b70`/`FUN_002943d0` branches checked earlier do this themselves at
+creation time, and it is not yet confirmed whether any of them (or something downstream) does it
+later.
