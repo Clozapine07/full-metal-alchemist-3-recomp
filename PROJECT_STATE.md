@@ -10112,13 +10112,55 @@ reads) despite `+4` reading `1` externally -- rather than the write happening an
 
 Added `+0x90` on the *real* `0x488f00` base to `PS2X_TRACE_166360_PROGRESS` (the existing `+0x90`
 field was only ever on the wrong `mgr+0xc` address) to check the bit-3 condition directly instead
-of continuing to infer it. Rebuilt; not yet run.
+of continuing to infer it.
 
-**Next, concretely:** (1) run with the corrected `+0x90` field and see whether bit `0x08` is set
-on the real base -- this is the fork point: if case 1 truly never fires despite `+4=1`/`+2=0`
-reading stably every tick, that points toward either a double-buffering/synchronization issue
-between this diagnostic's RDRAM view and the game's own (worth comparing against how
-`g_ps2CurrentVSyncTick`/frame-mirroring already works) or a deeper misunderstanding of which
-object `0x488f00` actually is during this specific window; (2) `entry_00182c40` is a bound Ghidra
-Function -- the same should be done for the caller of `FUN_002c68a0` once it's located, instead of
-reading disassembly by hand through screenshots.
+**Ran with the corrected `+0x90` field (`repro_check23`, 500s): it reads `0x0` the entire run.**
+Bit 3 is clear on the real base, so the case-1-reverts-to-case-3 theory doesn't apply here at all
+-- re-examining, that was a misattribution: `FUN_00165d90` (case 1 of the *outer* `+2` switch) is
+only even reached when `+2==1`, which it never is. The `+4` field I'd been tracing this whole time
+belongs to **case 0** (`FUN_00166120`) alone, which runs every tick since `+2` stays `0`. Case 0's
+own logic was already independently confirmed correct via full disassembly (section BF): with
+`+4=1`,`+0x76=0`, it takes the `0x1662c0` branch, calls `FUN_00136de0(0xf)`, and the *very next
+instruction*, unconditionally, is `+0x77=1`. No branch guards it.
+
+**Checked the generated C++ translation of both functions for a recompiler bug, since two crashes
+this window already came from trusting an inference over the actual executed code.** Both
+`FUN_00166120_0x166120.cpp` and `FUN_00136de0_0x136de0.cpp` match the disassembly exactly --
+`WRITE8(ADD32(GPR_U32(ctx,16), 119), ...)` right after the `jal`, and the callee's own `jr $ra`
+correctly leaves `ctx->pc` pointing at the untouched return address (nothing in the callee ever
+writes register 31). So the translation itself isn't wrong either.
+
+**Found the actual mechanism that can swallow this write silently: `dispatchGuestBranch()`'s own
+contract.** Every `jal`/`jalr` in a generated TU goes through `runtime->dispatchGuestBranch(...)`,
+and the *calling* TU does `if (!dispatchGuestBranch(...)) { return; }` -- so if that call returns
+`false`, `FUN_00166120` itself returns immediately, abandoning the `+0x77=1` write that comes
+after it in program order. Read `dispatchGuestBranch`'s body
+(`ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp:1611-2318`): the final line is
+`return ctx->pc == fallthroughPc;` -- i.e. the call only counts as "returned normally" if
+`ctx->pc` ends up exactly at the expected post-call address once the callee (and anything *it*
+calls) finishes. This is a real, generic failure mode distinct from anything guessed so far in
+this investigation, and it would explain the mystery precisely: if anything nested inside
+`FUN_00136de0(0xf)`'s call chain leaves `ctx->pc` somewhere unexpected, `FUN_00166120` silently
+aborts every single tick, forever, with no crash and no log -- exactly the observed symptom.
+
+**Implemented `PS2X_WRITE_WATCH=<hex addr>`, a live write tracer, to settle this directly instead
+of reasoning further about control flow from static reads.** `ps2TraceGuestWrite()`
+(`ps2recomp/ps2xRuntime/include/ps2_runtime.h`) was a retired no-op stub already wired into every
+`WRITE8`/`16`/`32`/`64` macro -- implemented it to log the first 64 writes that touch one watched
+byte, live, from inside the write itself (`[writeWatch] addr=... op=... writeAddr=... byteVal=...
+pc=...`), which sees a write immediately followed by an overwrite in the *same* tick that a
+300-tick periodic poll could never catch. This is a header change (`ps2_runtime.h` is included by
+all ~43k generated TUs), so unlike every other diagnostic this window it forces a full rebuild,
+not an incremental one -- rebuild launched, will take considerably longer than the usual ~1-2
+minute incremental builds.
+
+**Next, concretely:** (1) once the full rebuild finishes, run with `PS2X_WRITE_WATCH=0x488f77`
+(plus the existing force/trace env vars) and read the live log -- if it shows writes happening
+(with `pc` confirming they're from `0x1662cc` inside `FUN_00166120`) but the periodic trace still
+reads `0x0` afterward, that proves something *else* resets it between ticks (next step: watch
+`0x488f76` too, and consider `FUN_00276630`); if it shows ZERO writes ever, that proves
+`FUN_00166120` genuinely never reaches `0x1662cc` despite every static read saying it must --
+next step would be instrumenting `dispatchGuestBranch` itself (or checking `PS2X_CALL_WATCH`) to
+see if the `FUN_00136de0` call returns `false` and gets silently swallowed; (2) `entry_00182c40`
+is a bound Ghidra Function -- the same should be done for the caller of `FUN_002c68a0` once it's
+located, instead of reading disassembly by hand through screenshots.
