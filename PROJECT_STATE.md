@@ -11301,3 +11301,29 @@ that nothing ever satisfies... the same bug family as AZ/CT/CU/CW"). Added
 `vsyncTick>=3200` instead of the dialogue PC, to read this thread's own status/waitReason/waitId
 and the vblank semaphore's count/waiters directly, once, just past the freeze point -- the most
 direct possible confirmation (or refutation) of this hypothesis.
+
+**Ran it -- confirms the game is blocked on a real kernel-level semaphore wait, not a guest-logic
+bug.** At `vsyncTick=3200`, `vblankSignalSemaId=27` (read directly from `*(0x3346C4)`, the id the
+vblank ISR signals). `threadCount=10`; of those, **9 of 10 threads are genuinely `EeThreadStatus::
+Waiting`** (status=2) each on a distinct semaphore, and the single `Dormant` one (thread 1,
+`pc=0x296860`, `prio=0`) has a PC nowhere near our loop, so it is unrelated. `runningThreadId=0` is
+the scheduler's own "idle, nothing ready" sentinel (`m_currentThreadId` defaults/resets to 0 when
+no thread is runnable, confirmed by reading `EeScheduler.cpp`), not a real thread id -- consistent
+with every tracked thread being parked. **Thread 3** (`pc=0x127690`, `prio=5`) has `waitId=27` --
+the exact semaphore id the vblank ISR signals -- and sema 27's own state is `count=0 maxCount=16
+waiters=1`, matching exactly one waiter. This is the strongest candidate for the thread that should
+be running `FUN_0012caf0`'s loop (which blocks on `WaitSema` via `FUN_00127588` every iteration,
+confirmed by reading `WaitSema`'s real implementation in `Kernel/Syscalls/Sync.cpp`: it genuinely
+calls `EeScheduler::waitSemaphore`, which does properly call `blockCurrent` with
+`EeWaitReason::Semaphore` when the sema's count is 0 -- not a host-level spin, a real scheduler
+block). Two of the other waitIds (32, 69) match semaphore ids this project's own earlier
+(`fma3-boot-root-cause` memory) investigation already flagged as "never-signalled command/event
+semas posted by vtable-dispatched game code that never runs" from a much earlier boot stage --
+likely unrelated/already-known-idle, not re-investigating those here. **Next: settle definitively
+whether sema 27 itself stops being signaled around the same vsyncTick window.** `Sync.cpp` already
+has `PS2X_SEMA_TRACE` instrumentation on every `SignalSema`/`iSignalSema`/`WaitSema` call (id,
+pc/ra). Running with it now (alongside `PS2X_PENDLIST_DUMP` for cross-reference) to check whether
+`id=27` signals genuinely stop arriving past `vsyncTick~2981-2988`, which would close the loop:
+vblank ISR stops signaling sema 27 -> thread 3 never wakes from `WaitSema` -> `FUN_0012caf0`'s loop
+never reaches `FUN_001612c0` again -> the pump/stepCb freeze follows as a downstream symptom, not
+a cause.
