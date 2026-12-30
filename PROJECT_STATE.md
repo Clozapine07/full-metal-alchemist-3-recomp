@@ -11345,3 +11345,11 @@ point at all, and -- if so -- the real semaphore id it resolves to (read from `a
 different wrapper struct (`0x3346e0`) than sema 27's (`0x3346c4`, the vblank ISR's own). This
 settles both open questions in one shot: whether the loop even reaches this far each iteration,
 and if so, which real semaphore (not an assumed one) it is actually waiting on.
+
+**Ran it -- zero hits, ever, across a 400s run past vsyncTick~5974. Traced it to a bug in the
+tracer itself, not a real finding.** Re-read the generated C++ (`FUN_0012caf0_0x12caf0.cpp`)
+directly: the `jal 0x127588` is actually at `0x12ce90`, not `0x12ce88` as assumed (`0x12ce88` is
+`lui a0,0x33`; `0x12ce8c` is `addiu a0,a0,0x46e0`; the JAL is the THIRD instruction, at `0x12ce90`,
+delay slot `li a1,0x1` at `0x12ce94`, so `ra=0x12ce90+8=0x12ce98` -- confirmed against the
+generated code's own `dispatchGuestBranch(..., 0x127588u, 0x12CE90u, 0x12CE98u, ...)` call).
+Fixed the condition to `ra==0x12ce98` and rebuilt; re-running now.
