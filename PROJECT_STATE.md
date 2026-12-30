@@ -10260,3 +10260,75 @@ if nothing changes, dump `+0x68`/`+0x6c` as pointers (they look plausible) to se
 reference, since those may be the resource/text-data this widget actually displays; (3)
 `entry_00182c40` is a bound Ghidra Function -- the same should be done for the caller of
 `FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
+
+### section BK -- `PS2X_FORCE_NODE90_BIT20_REAL` confirmed real progress; new blocker identified
+
+**The force genuinely fires on the real object.** Added a one-shot debug print
+(`PS2X_FORCE_NODE90_BIT20_REAL_DEBUG=1`) right at the force site in `dispatchGuestBranch`, logging
+`a0`/before/after for the first 8 hits. Confirmed: `a0=0x488f30` every time, `before=0x0
+after=0x20` on hit 0, staying `0x20` thereafter -- the write genuinely lands on the real object,
+every call.
+
+**`PS2X_CALL_WATCH_DUMP`'s one-shot dump is captured *before* the force runs in code order**, so
+it can never show the force's effect (both blocks run pre-`targetFn`, but the dump block is
+earlier in the file). Re-ran instead with the existing `PS2X_TRACE_166360_PROGRESS` diagnostic
+(already wired for both `0x488f00` and `0x488f30`'s fields, just hadn't been combined with the new
+force env var yet) -- `repro_check36` (600s wall-clock; 300s wasn't enough this time, apparently
+due to CPU contention with the user's own PCSX2 instance also running):
+
+```
+real(0x488f30): +2=0 +4=2 +0x76=0x0 +0x77=0x1 +0x90=0x20 +8=0x173a290 | gate136d80=3
+```
+
+**Real forward progress, confirmed:** `+4` advanced from the permanently-stuck `0` (every prior
+force on the wrong object, `0x488f00`, section AT onward) to `2`, and **`+0x77` is finally `1`** --
+the exact byte the entire earlier investigation (sections AT-BH) was chasing on the wrong address.
+Stable at `+4=2` across 75 samples (tick=13500 through 35400+, every 300 ticks) -- a new plateau,
+not a crash or silent abort.
+
+**No new visual milestone, though** -- captured frames (tick=10200 and tick=18200, bracketing the
+transition) are pixel-identical to each other, and show the icon + text-prompt + name-tag box all
+rendered together already, even *before* mgr reaches `0x166360` (tick~13076) and before `+4`
+settles at `2`. So this combined on-screen state was already the steady visual prior to the
+force's effect; the newly-unlocked `+4=2` progress is happening "behind" an already-complete
+screen, not producing new pixels (yet).
+
+**Re-decompiled `FUN_00166120` in full (not just the `sVar1==0` branch) to find what blocks
+further progress from `+4=2`.** Critically: the `sVar1 != 2` guard means the big case-0/case-1
+block (which sets `+0x76`/`+0x77`, calls `FUN_00136de0`, etc.) **only runs when `+4` is NOT 2** --
+when `+4==2`, every call falls straight through to:
+
+```c
+lVar3 = FUN_00136d80();            // reads global halfword at gp-0x7b3c == 0x32B534
+if (lVar3 == 0 && *(char*)(param_1+0x77) != 0) {
+    *(short*)(param_1+2) = 1;      // -> case 1
+    *(short*)(param_1+4) = 0;
+    return 1;
+}
+LAB_00166340:
+FUN_00233fb0(param_1 + 8, 0);
+return 0;                           // dispatchGuestBranch sees this as a mismatch -> silent abort
+```
+
+With `+0x77=1` (now true) but `gate136d80=3` (nonzero), the `+2=1` handoff never fires -- **this is
+the new, real blocker**: `FUN_00136d80()` (a 2-instruction stub, confirmed via disassembly:
+`jr ra; lh v0,-0x7b3c(gp)`) is a pure getter, not a setter, and it's a *global* value (not indexed
+by `param_1`), so whatever writes `0x32B534` is some other, not-yet-located piece of code. Checked
+`get_xrefs_to(0x32B534)` (0 results -- Ghidra doesn't resolve the gp-relative write as a proper
+xref to the absolute address) and decompiled the two neighboring helpers called in the same
+case-1 block (`FUN_00136d00`, `FUN_00136cd0`) -- neither touches this offset (they write
+`gp-0x7b38`..`gp-0x7b04` and `gp-0x7f64`/`gp-0x7b04`/`gp-0x7b00` respectively, close but distinct
+globals in the same cluster).
+
+**Decided to find the setter live instead of searching disassembly by hand**, using the existing
+`PS2X_WRITE_WATCH` diagnostic (already built, section BF/BG) pointed at `0x32B534` directly --
+`repro_check37`, launched with the standard env vars plus `PS2X_FORCE_NODE90_BIT20_REAL=1`,
+600s budget. Result not yet checked as of this write-up.
+
+**Next, concretely:** (1) check `repro_check37`'s `[writeWatch]` hits for `0x32B534` -- the PC of
+the writer identifies the real gate; (2) once found, decompile that function to understand what
+condition drives `gate136d80` from `3` back to `0` (likely a counter/ref-count of some
+async/resource-busy kind, given the surrounding cluster of tiny getter/setter stubs); (3) if nothing
+writes it in a 600s run, it may need an external trigger (a resource finishing async load) --
+consider tracing calls to whatever decrements it, or check whether `0x32B534`'s value is seeded at
+load time and simply counts down once per some other event entirely outside this call path.
