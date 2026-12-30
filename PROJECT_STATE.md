@@ -11443,3 +11443,21 @@ after the freeze (meaning `FUN_0012caf0`'s own C++ call frame is still alive and
 reaching any of the hooked call sites for some other reason) or stops in lockstep with everything
 else (meaning the function has genuinely returned all the way back out to `entry`, which never
 calls it again).
+
+**Ran it -- conclusive: the counter freezes permanently.** Advanced normally (929 -> 967 -> 1003
+-> ... -> 1431) tick after tick through `tick=20400` (`vsyncTick=2925`), then jumped to 1459 by
+`tick=21000` (`vsyncTick=3362`) and **never changed again** for the rest of the 400s run (still
+1459 at `tick=23400`/`vsyncTick=5764`, 2400+ vsyncTicks later). This proves `FUN_0012caf0`'s own
+C++ call frame has genuinely stopped executing -- not merely stuck somewhere unhooked while still
+alive. Since every individually-traced call in the loop body already checks out clean through its
+own last iteration, the only remaining unverified spot is the loop preamble's branch logic and
+retry-drain loop (`0x12ce54`-`0x12ce88`) on whichever specific iteration is actually the last one.
+Re-examined the retry-drain-loop hit counter: its print condition (`hit<50 || hit%100000==0 ||
+vsyncTick in [2900,3100]`) could in principle miss a real but moderate-length spin that starts and
+stays outside that exact vsyncTick window without ever reaching 100000 hits within a 400s run's
+time budget -- so "only 5 hits ever printed" doesn't yet prove "only 5 hits ever happened".
+Promoted the hit counter from a function-local static to a file-scope global
+(`g_ps2MainloopRetryPollHits`) so its live, unconditional value can be read directly from the host
+monitor loop's existing poller, alongside the iteration counter -- this will show a genuine
+runaway spin as an ever-growing number even if it never crosses any of the existing print
+thresholds.
