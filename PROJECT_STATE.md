@@ -11121,3 +11121,25 @@ being invoked at all post-freeze (if the hit count keeps climbing, the bug is *i
 `FUN_00161960`'s own traversal/early-exit logic; if it stops climbing, the bug is back in
 `FUN_001612c0` or its own gating of this specific manager) before any more hypotheses about the
 "why" are built on unverified ground.
+
+**Ran it -- confirmed the pump call count genuinely stops increasing well before the run ends.**
+`repro_check89`'s `PS2X_TRACE_PUMP_CALLS` logged exactly three lines (`hit=0`, `hit=500`,
+`hit=1000`, the last at `vsyncTick=2058`) and never `hit=1500`, across the full 900s run (final
+`[pendlist]` sample at `tick=53400`, same as every prior run) -- `FUN_00161960` is called roughly
+1000-1499 times total and then never again, while the game's own VSync/tick counters keep
+climbing for the rest of the run. Combined with the already-confirmed `mgrState=0x1` constant and
+`FUN_001612c0` being called unconditionally every frame from the game's own top-level loop
+(`FUN_0012caf0`, provably still running), the only remaining explanation is that the specific
+manager object (`rootPtr=0x488f00`) becomes **unreachable from `FUN_001612c0`'s own traversal**
+without its `+0x2f` state ever changing -- i.e. something *other* than `FUN_001612c0`'s own
+orderly state==3 removal path unlinks it from the master manager list (`piGpffff8660`, abs
+`0x32B6D0`, one word before `iGpffff8664` -- derived via the same gp-base arithmetic as every
+other corrected address this session: `gp = 0x32B6D4 + 0x799C = 0x333070`, confirmed by checking
+the low-16-bits signed offset for the `...8660` suffix matches `-0x79A0`). **Added a direct
+`mgrReachable` check** to `PS2X_PENDLIST_DUMP`: walks `piGpffff8660`'s own linked list (capped at
+256 hops) and reports whether `rootPtr` is still reachable from it. **Next, concretely:** re-run
+and read `mgrReachable=` across the freeze boundary -- `1` before and `0` after would confirm
+silent detachment outright and justify a `PS2X_WRITE_WATCH` on this manager's own `next`-pointer
+field (`rootPtr+0x04`, the field every list-unlink in this codebase writes through) to name the
+exact detaching PC; staying `1` throughout would mean the traversal itself has a different,
+still-unexplained gap and rule out detachment cleanly.
