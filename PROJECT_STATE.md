@@ -10638,3 +10638,37 @@ unrelated reason. **The next concrete, sourced step is to read the pending-list'
 (walk `iGpffff8664+0x14` via the chain at `+4`, dumping each entry's `+0xc`-resolved resource-type
 id and its `+0x12` done flag) during an active run, rather than continuing to force downstream gates
 or guess at the IOP-emulation layer without first confirming what the list actually contains.
+
+**That live read was done, and it changes the diagnosis again -- a real correction, not a guess.**
+Added `PS2X_PENDLIST_DUMP` and ran it with the full section-BO force chain active, sampling every
+600 ticks through tick=53400: **`iGpffff8664` (the manager-object pointer `FUN_00161090` loads
+before ever touching the list, disassembly: `lw v1,-0x799c(gp)`, abs `0x2B96D4`) reads as `0x0` at
+every single sample, for the entire run.** `FUN_00161560` (the scheduler-node allocator used
+throughout this whole investigation's dispatch chain, confirmed via its field layout matching
+`PS2X_MGRLIST_DUMP`'s own `+8`/`+0x2c`/`+0x2f` node fields exactly) only ever *reads* `iGpffff8664`
+to copy its current value into a new node's `+0x20` field -- it does not set it. Added
+`PS2X_WRITE_WATCH=0x2B96D4` (the existing section-BG per-byte live write tracer) for a full 900s
+run with the same force chain: **zero writes to this address the entire run.**
+
+**Revised understanding: `FUN_00161090` is not reading a "pending resource list that never
+completes" -- it is reading through a manager-object pointer that is null at this point in boot,
+and its exact return value for any given resource id is whatever follows from that, not a
+meaningful completion signal.** (With `v1==0`, `FUN_00161090`'s own `lw a1,0x14(v1)` effectively
+reads from guest address `0x14` rather than null-faulting -- MIPS has no hardware null-pointer trap
+here, so the function does not crash; it just contines with whatever word sits at that low address,
+most plausibly zero from the EE's own zeroed reset-vector region, which is what produces the
+observed resource-ids-always-count-as-0 behavior -- but this is read-through-null arithmetic, not
+real list state, and that distinction matters for what to trust from this subsystem next.) This
+does **not** retract the forcing work in the main section BO above -- `PS2X_FORCE_161090_10_EMPTY`,
+scoped to specific return addresses, was empirically shown (via the hit/miss debug trace, correlated
+against `PS2X_MGRLIST_DUMP`) to be the thing that let `FUN_00166b60` genuinely proceed into
+`FUN_00166ad0`'s chain, and that effect is real and reproducible regardless of how it is best
+described. What changes is the *framing*: this was never a dialogue-specific "IOP never signals
+completion" bug to fix at the IOP layer. It is further confirmation that `0x488f30`'s resource/scene
+"manager" context (whatever creates and assigns `iGpffff8664`) is never entered during this boot
+path at all -- consistent with this investigation never having found any caller that *writes*
+`iGpffff8664`, only ones that read it. **Next, concretely:** find what construction/area-entry
+code is supposed to allocate the object `iGpffff8664` points at and why this recomp's boot path
+never reaches it, rather than continuing to chase individual `FUN_00161090` call sites -- the
+answer likely lies earlier in the scene/area-load sequence than anything traced so far in section
+BO, not in the IOP-RPC layer confirmed healthy in the addendum above.
