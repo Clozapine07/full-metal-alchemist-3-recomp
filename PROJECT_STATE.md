@@ -11353,3 +11353,20 @@ directly: the `jal 0x127588` is actually at `0x12ce90`, not `0x12ce88` as assume
 delay slot `li a1,0x1` at `0x12ce94`, so `ra=0x12ce90+8=0x12ce98` -- confirmed against the
 generated code's own `dispatchGuestBranch(..., 0x127588u, 0x12CE90u, 0x12CE98u, ...)` call).
 Fixed the condition to `ra==0x12ce98` and rebuilt; re-running now.
+
+**Ran the corrected tracer -- real answer at last.** Real semaphore: `semaId=0x1c` = **28**, not
+27. 2919 successful calls (`hit=0..2918`), then **this call site stops being reached at
+all**, last at `vsyncTick=2983` -- essentially the same iteration as the already-known
+`FUN_001612c0` freeze (`vsyncTick~2981`), confirming both are the same stall, just two different
+instructions inside the same loop body. Critically, cross-referencing the earlier thread/sema
+snapshot (`vsyncTick=3200`): **sema 28 was `count=1, waiters=0`** -- a pending, UNCONSUMED signal
+with nobody blocked waiting on it. So the thread is NOT stuck inside `WaitSema(28)` itself; it
+successfully returns from its last call (consistent with 2919 successful hits), and simply never
+comes back around to call it again. The stall is somewhere AFTER the `FUN_001612c0` call
+(`0x12cef8`) and BEFORE the next iteration's `WaitSema(28)` call (`0x12ce90`) -- i.e. inside
+`FUN_00137bf0` (`0x12cf00`, confirmed `ra=0x12CF08` directly from the generated C++, not
+re-guessed from disassembly this time), `FUN_001370c0` (`0x12cf0c`, `ra=0x12CF14`), or the loop's
+own non-blocking poll preamble (`0x12ce40`-`0x12ce88`, reached only on the NEXT iteration). Added
+`PS2X_TRACE_MAINLOOP_POSTSCHED`: traces both of those calls directly to see which (if either) is
+the last one actually reached each iteration -- this will localize the stall to one specific
+instruction range inside one specific callee, the tightest scope yet.
