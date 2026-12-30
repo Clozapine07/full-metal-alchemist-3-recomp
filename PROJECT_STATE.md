@@ -10154,13 +10154,54 @@ all ~43k generated TUs), so unlike every other diagnostic this window it forces 
 not an incremental one -- rebuild launched, will take considerably longer than the usual ~1-2
 minute incremental builds.
 
-**Next, concretely:** (1) once the full rebuild finishes, run with `PS2X_WRITE_WATCH=0x488f77`
-(plus the existing force/trace env vars) and read the live log -- if it shows writes happening
-(with `pc` confirming they're from `0x1662cc` inside `FUN_00166120`) but the periodic trace still
-reads `0x0` afterward, that proves something *else* resets it between ticks (next step: watch
-`0x488f76` too, and consider `FUN_00276630`); if it shows ZERO writes ever, that proves
-`FUN_00166120` genuinely never reaches `0x1662cc` despite every static read saying it must --
-next step would be instrumenting `dispatchGuestBranch` itself (or checking `PS2X_CALL_WATCH`) to
-see if the `FUN_00136de0` call returns `false` and gets silently swallowed; (2) `entry_00182c40`
-is a bound Ghidra Function -- the same should be done for the caller of `FUN_002c68a0` once it's
-located, instead of reading disassembly by hand through screenshots.
+**Ran with `PS2X_WRITE_WATCH=0x488f77` (`repro_check24`, 200s): 7 total writes touched the byte,
+and every single one was a bulk zero-clear (`WRITE128`/`WRITE32`) from completely unrelated code
+(`pc=0x160d9c`, `0x151a38`, `0x11e744`) -- none from `0x1662cc`.** Proves `FUN_00166120` genuinely
+never reaches that instruction; it isn't a write-then-revert, the write never happens at all.
+
+**Used the existing `PS2X_CALL_FRAME_WATCH=0x136de0` to see every call into the suspect callee
+directly (`repro_check25`, 200s): only 6 calls total in the whole run, from 6 entirely different
+sites (`0x1645a4`, `0x164238`, `0x307094`, `0x306ea8`, `0x22a630`, `0x22e818`) -- none from
+`0x1662c8`.** `FUN_00166120` itself never even calls `FUN_00136de0`.
+
+**Used `PS2X_CALL_WATCH=0x166120` alone (`repro_check26`, 160s) and got zero hits -- `FUN_00166120`
+is never entered via `dispatchGuestBranch` at all, not even once, despite the state tracer showing
+`mgr` sitting at `0x166360` continuously for thousands of ticks.** This upended the entire
+investigation's working assumption. Re-ran with a longer wall-clock budget to make sure the run
+actually got far enough (`PS2X_CALL_WATCH` adds per-call overhead that slows real tick throughput;
+`repro_check27`'s 160s window died at tick 2628, short of the usual ~9600 needed -- confirmed by
+`mgrStateTrace` stalling early) -- `repro_check28`, 500s, reached `0x166360` at tick 7543 and
+**did** log hits for both `0x166360` and `0x166120`:
+
+```
+[call:watch] target=0x166360 src=0x161394 ra=0x16139c a0=0x488f30 n=1..4
+[call:watch] target=0x166120 src=0x166590 ra=0x166598 a0=0x488f30 n=1..4
+```
+
+**The real object being dispatched the whole time is `0x488f30`, not `0x488f00`.** Every force and
+every trace since section AU has been applied to the wrong address -- `0x488f00` merely also has
+`pollFn==0x166360` (almost certainly a second, unrelated manager instance idling in the same
+generic shared-code state; `FUN_00166120`/`FUN_00166360` are evidently reused across multiple
+manager objects, not a singleton). The earlier `PS2X_VERIFY_CURROBJ_PTR` "confirmation" of
+`0x488f00` (section BB) was real but incomplete: it correctly read `*0x32B6D4==0x488f00` at the
+moment it sampled, but `0x32B6D4` is the *generic* "whichever manager the list-walker is currently
+on" global, and with multiple managers parked at the same state, which one it holds at any given
+300-tick sample is not necessarily the one actually driving the dialogue UI.
+
+Added a second one-shot force (`PS2X_FORCE_SUBSTATE4`, extended) targeting `0x488f30+4` directly,
+gated on `0x488f38==0x166360`, alongside the existing (now known-irrelevant, kept for comparison)
+`0x488f00` force. Replaced the long-retired, already-disproven "mgr+0xc" block in
+`PS2X_TRACE_166360_PROGRESS` with `0x488f30`'s own `+2`/`+4`/`+0x76`/`+0x77`/`+0x90`/`+8` fields.
+Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with both forces active and read the extended tracer -- if
+`0x488f30`'s `+2` actually advances (or its `+0x77` responds to the force where `0x488f00`'s never
+did), that confirms it as the real dialogue-manager object and section AU's visual-change
+milestones were a side effect of the unrelated `0x488f00`/bit-0x20 force rather than the direct
+cause; (2) if `0x488f30` turns out to be a completely different, unrelated manager (e.g. by
+checking what else reads/writes it, or its own distinguishing fields), keep widening
+`PS2X_CALL_WATCH`'s target list (`0x166120,0x166360`, uncapped hit count rather than 4) to see if
+a *third* object besides `0x488f00`/`0x488f30` also dispatches through these functions, since nothing
+yet proves these are the only two; (3) `entry_00182c40` is a bound Ghidra Function -- the same
+should be done for the caller of `FUN_002c68a0` once it's located, instead of reading disassembly
+by hand through screenshots.
