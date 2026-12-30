@@ -10398,3 +10398,62 @@ diagnostics (`PS2X_WRITE_WATCH`, `PS2X_TRACE_166120_PERCALL`, `PS2X_TRACE_166360
 general-purpose and reusable; (3) if a confirm press there does nothing, use `PS2X_CALL_WATCH` on
 `0x161960` and the node's own destructor slot (`node[4]`, read via a fresh dump once the node
 address is known precisely) to find what object, if any, takes over once `0x488f30` retires.
+
+### section BM -- ruled out pad-input timing, button mapping, and sticky-release as the blocker
+
+**First, discovered `PS2X_FRAME_DUMP`'s tick argument is a different counter than the one used
+everywhere else.** It reads `rt->eeScheduler().currentVSyncTick()`, not the generic per-instruction
+`tick` used by `mgrStateTrace`/`run:tick`/`PS2X_TRACE_166360_PROGRESS` -- explains two failed
+capture attempts (`repro_check47`/`48`, zero frames each, despite the generic tick clearly passing
+the configured start value both times). Switched to a blanket capture
+(`PS2X_FRAME_DUMP=100,100,300,<prefix>`, no assumption about the relationship between the two
+counters) and it worked immediately (`repro_check50`, all 300 frames captured).
+
+**Result: frames 0-29 all differ (boot animating normally), but frames 30 through 299 -- 270
+consecutive captures spanning deep into the run -- are all pixel-identical**, matching the known
+steady-state screen (icon + button-prompt text + styled name-tag box). The dialogue genuinely does
+not advance, regardless of how long the run continues or how many scripted button presses occur
+in that span.
+
+**Investigated two candidate explanations for *why* pad input isn't landing, both now ruled out:**
+
+1. **`PS2X_PAD_RELEASE_NEAR_CONFIRM=1`** (part of this investigation's "standard" env config the
+   entire session) sticky-releases *all* forced pad input, for the rest of the run, the instant
+   mgr's poll-fn pointer reaches `0x22a660`/`0x22a5b0` -- which happens very early (tick ~2000-2400,
+   long before the dialogue screen is even reached). This raised a real concern that every later
+   `pad_script.txt` entry (including all the ones seemingly timed for the tick ~13000+ window) was
+   being silently dropped the entire session.
+2. **The pad script presses `0x4000` (`kPadBtnCross`, confirmed in `Pad.cpp`), not `0x2000`
+   (`kPadBtnCircle`)** -- for a Japanese RPG (confirmed via the PCSX2 title screen,
+   "鋼の錬金術師3"/Fullmetal Alchemist 3), confirm is conventionally Circle, not Cross; pressing the
+   wrong face button the whole investigation would also explain a dialogue that never advances.
+
+**Tested both fixes together (`repro_check51`): dropped `PS2X_PAD_RELEASE_NEAR_CONFIRM` entirely
+and generated a pad-script variant with `0x4000` swapped to `0x2000`.** Confirmed via log
+(`grep -c releaseNearConfirm` => 0 hits) that the release path never fired this run, so the full
+script was genuinely applied throughout a run reaching tick=52920 (well past the dialogue screen).
+**Identical result: the same 270 consecutive identical frames, same steady-state hash.** Neither
+the sticky-release nor the button-mapping was the real blocker (though both are real, worth-fixing
+issues for future runs regardless, since dropping input silently and pressing the culturally-wrong
+button are both footguns independent of this specific investigation).
+
+**Reframing again:** with pad input now solidly ruled out (correct button, genuinely applied,
+long run, still nothing), this looks like another instance of this project's known, recurring
+category of bug -- **a real async IOP resource completion that the project's IOP stand-in cannot
+provide**, the same root cause documented for the `FUN_00161090(0x110)`'s permanently-empty list
+at `0x32CA20` (section CV) and for `0x488f30`'s own `gate136d80` dependency chain. The dialogue may
+be waiting on an actual resource load (voice line, texture, save-data check) to signal completion
+via the IOP, not on player input at all.
+
+**Next, concretely:** (1) `FUN_00166360`'s own decompile (already read, section BL) calls
+`FUN_00161090(0x2010)` and `FUN_00161090(0x2011)` unconditionally every invocation, each setting a
+"cooldown" byte (`+99`/`+100` on mgr) to 2 when the call returns nonzero -- check via
+`PS2X_CALL_WATCH` whether either ever returns nonzero during the stuck window, since these read
+like IOP-request-completion polls, the same shape as the already-documented `0x110`-list pattern;
+(2) if confirmed permanently empty/zero like the `0x110` list, that's the real root cause --
+pursuing further requires either implementing more of the IOP stand-in's resource-completion path
+(risky, broad) or a targeted, env-gated force (in the established house style:
+`PS2X_FORCE_<name>`) that simulates "the resource completed" for just this one call, the same
+pattern already used successfully for `PS2X_FORCE_NODE90_BIT20_REAL`; (3) stop pursuing
+`0x488f30`'s own internal state (`+4`, `gate136d80`) further -- it is conclusively a red herring,
+a transient animation helper whose retirement is normal, not a blocker.
