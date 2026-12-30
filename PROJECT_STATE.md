@@ -10332,3 +10332,69 @@ async/resource-busy kind, given the surrounding cluster of tiny getter/setter st
 writes it in a 600s run, it may need an external trigger (a resource finishing async load) --
 consider tracing calls to whatever decrements it, or check whether `0x32B534`'s value is seeded at
 load time and simply counts down once per some other event entirely outside this call path.
+
+### section BL -- `gate136d80` is a looping tween, not stuck; the real blocker is object retirement
+
+**Found the writer via `PS2X_WRITE_WATCH=0x32B534` (`repro_check37`):** PC `0x137c0c`, inside
+`FUN_00137bf0` -- a generic, four-slot ease/tween interpolation updater (position, color, a
+third 4-component group, and an alpha/opacity group), each slot decrementing its own duration
+counter once per call and linearly interpolating a value toward a target over that many remaining
+calls. `gate136d80` (`sGpffff84c4`) is just slot 1's duration counter -- **not a stuck flag, a
+normal fade/slide animation timer.** Confirmed via raw write sequence: seeded to `0x1e` (30) at
+`pc=0x136e04`/`0x136dc4`, decrements steadily via `0x137c0c` down to `0`, then **immediately
+reseeds to `0x1e` again** and repeats -- a genuinely looping animation (e.g. a pulsing/blinking
+button-prompt icon), confirmed over multiple full cycles in `repro_check39` (176 raised-cap write
+hits, cap raised from 64 to 512 in `ps2_runtime.h`).
+
+**This explains why `PS2X_TRACE_166360_PROGRESS` always read `gate136d80=3` for 22000+ ticks
+straight (`repro_check36`) -- aliasing.** The 300-tick sample interval happened to be a near-exact
+multiple of the animation's own period, so every sample caught the same phase. Added
+`PS2X_TRACE_166360_FINE` (10-tick sampling) to check -- still never caught `+4=2` paired with
+`gate136d80` at 0/1/2 (`repro_check41`), so even finer resolution was needed.
+
+**Added `PS2X_TRACE_166120_PERCALL`: traces every single invocation of `FUN_00166120` directly
+(no tick-based sampling at all).** Result, reproduced identically across two separate runs
+(`repro_check43` at 300s, `repro_check44` at 1200s -- same 27 log lines, same stop point both
+times): `FUN_00166120(0x488f30)` is called **exactly 14 times, ever**, then never again --
+confirmed not a crash (`repro_check44`'s `[run:tick]` log shows the game running cleanly to
+tick=71280, far past the stop point). `+4` reaches `2` by hit=1 and `+0x77` is `1` from hit=1
+onward; `gate136d80` counts down `14,13,...,3` across hits 2-13 (one decrement per hit, in
+lockstep -- not a 1:1 global/per-object rate mismatch, both driven by the same per-manager-cycle
+loop). Then: nothing. No 15th hit, ever, regardless of run length.
+
+**Added `PS2X_TRACE_166360_CALLS` to watch the actual caller, `FUN_00166360(0x488f30)`, directly
+(independent of its own internal case-0 dispatch to `FUN_00166120`) -- `repro_check46` (900s):
+also exactly 14 hits, `+2=0` (case 0) every single time, then nothing.** So the object's own
+dispatch state (`+2`) never changes; the entire **outer scheduling mechanism stops invoking this
+object's pollFn at all** after 14 cycles -- this is not a bug in `FUN_00166120`'s gate logic, it's
+the object itself leaving whatever list drives its polling.
+
+**Decompiled the generic list-walker (`FUN_001612c0`, call site `0x161394`) that invokes pollFns.**
+Each list node carries its own one-byte lifecycle state at `node+0x2f` (**separate from the
+polled object's own `+2`/`+4` fields** -- the object we've been examining, `0x488f30`, is itself
+at `node+0xc`, i.e. the list node's own base address is `0x488f24`): state `1` = active, keep
+polling every tick, and after a poll returns 0 (normal per-tick yield) call `FUN_00161960()`
+(a second-level child-task retirement sweep); state `2` = tearing down -- propagate retirement to
+any children (`node[5]`, a child-list head) and, once no children remain and an optional
+"ready to retire" callback (`node[3]`) agrees, flip to state `3`; state `3` = fully retired --
+unlinked from the list and its destructor (`node[4]`) invoked. **This is a complete, intentional
+object-lifecycle system, not a dispatch bug** -- `0x488f30` most likely is a short-lived
+"entrance/intro animation" controller (consistent with the looping tween it drives and the
+already-rendered icon+prompt+nametag content) that is *designed* to retire once its job is done,
+very plausibly handing the dialogue off to a different, persistent object this investigation
+hasn't located yet.
+
+**Reframing the whole investigation:** continuing to chase `gate136d80`/`+4` on `0x488f30` is very
+likely chasing a transient helper that's supposed to disappear, not the actual blocker to
+progressing the in-game dialogue. The two visual milestones already achieved (icon+text, then the
+restyled name-tag box) may already represent everything this object was ever going to produce.
+
+**Next, concretely:** (1) the pad script's scripted confirm presses were all timed for a much
+earlier moment in boot -- none land anywhere near tick ~13100-14000, when `0x488f30` finishes its
+14-poll lifecycle and retires. Add a confirm press (or a short burst of them) in that window and
+check whether the dialogue actually advances to new content once this helper object is out of the
+way; (2) if that advances things, the earlier gate-chasing work was a detour but not wasted -- the
+diagnostics (`PS2X_WRITE_WATCH`, `PS2X_TRACE_166120_PERCALL`, `PS2X_TRACE_166360_CALLS`) are now
+general-purpose and reusable; (3) if a confirm press there does nothing, use `PS2X_CALL_WATCH` on
+`0x161960` and the node's own destructor slot (`node[4]`, read via a fresh dump once the node
+address is known precisely) to find what object, if any, takes over once `0x488f30` retires.
