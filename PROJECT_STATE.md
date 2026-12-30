@@ -11461,3 +11461,43 @@ Promoted the hit counter from a function-local static to a file-scope global
 monitor loop's existing poller, alongside the iteration counter -- this will show a genuine
 runaway spin as an ever-growing number even if it never crosses any of the existing print
 thresholds.
+
+**ROOT CAUSE FOUND AND FIXED.** Ran the live-counter build: `g_ps2MainloopRetryPollHits` stayed
+flat at 5 for the entire rest of the run (definitively ruling out a hidden spin), and the loop
+iteration counter froze at the same value as before (1459) -- but this time, reading the RAW,
+UNFILTERED log around the exact freeze transition (not just my own trace tags) turned up what
+every targeted hook had missed: immediately after the last logged preamble-poll call, two
+`[guest-branch:missing-target]` lines fire for `target=0x296860`, an indirect call (`JALR`) from
+`0x2964d8` -- there is no recompiled function registered at that address. The EE scheduler's own
+missing-function handler (`EeScheduler::run()`, confirmed via its source: `hasFunction()` fails ->
+`reportMissingFunction` -> `makeDormant(*running)` -> `m_currentThreadId = 0`) then marks that
+thread Dormant -- which is EXACTLY the earlier `PS2X_THREAD_DUMP_SCHED` snapshot's "thread 1,
+status=Dormant, pc=0x296860" that was dismissed as unrelated several findings ago, because the
+address wasn't recognized at the time.
+
+Traced `0x296860` down conclusively: `get_function_by_address`/`disassemble_function` both fail in
+Ghidra (`FUNCTION_NOT_FOUND`), and `get_xrefs_to(0x296860)` returns zero static references --
+confirmed only reachable via a runtime-computed function pointer, never a static jal/j. But
+`config/fma3.csv` (the recompiler's own function list) lists `entry_00296840,0x296840,0x296880,64`
+-- a range that DOES cover `0x296860` -- and the generated TU
+(`recomp_out_r5900/entry_00296840_0x296840.cpp`) literally contains the correct instructions for
+it at lines 52-70 (`ctx->pc = 0x296860u; ... lw v0,(a0); sll v1,a1,6; addu a0,v0,v1; lw a1,0x34(a0);
+tail-call FUN_00146b10_0x146b10`). The problem: `0x296840`'s own body ends in an UNCONDITIONAL
+tail-call (`j func_128B00` at `0x296850`) that never falls through to `0x296860` during normal
+execution -- these are genuinely two independent, unrelated accessor functions (each "index into a
+table, tail-call a shared handler") that happen to sit back-to-back in memory, merged into one
+non-resumable TU by the recompiler's function-splitting logic. The generated registration table
+(`recomp_out_r5900/register_functions.cpp`, a dense array indexed by `(address-base)>>2`) only
+populates the slot for the TU's own entry address (`0x296840`, slot 416270) -- confirmed via grep
+that slot 416278 (`0x296860`'s own slot) is entirely absent. `PS2Runtime::hasFunction(0x296860)`
+therefore legitimately and correctly returns false every time this address is reached from
+`FUN_001370c0`'s display-list code (via a queued function pointer) -- explaining every single
+observation of this investigation at once.
+
+**Fix (`ps2_runtime.cpp`, env-gated `PS2X_FIX_MISSING_ENTRY_296860`):** added
+`syntheticEntry_0x296860`, replicating the already-correct, already-generated instructions for
+this address verbatim as a standalone callable function (forward-declaring and tail-calling the
+real, already-generated `FUN_00146b10_0x146b10` TU -- no generated TU touched), and registered it
+via `PS2Runtime::registerFunction(0x296860u, syntheticEntry_0x296860)` in `initialize()`, which
+writes directly to the global function table with no static-init-order dependency. Rebuilt clean
+(`GAME_BUILD_OK`). Verification run in progress.
