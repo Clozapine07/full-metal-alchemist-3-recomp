@@ -10915,3 +10915,48 @@ at the two obvious candidate addresses checked (`0x161730` is a getter, `0x16174
 still inside that same getter, `0x161758` has no function start) -- finding the rest of this setter
 family (or confirming it doesn't exist and the real mechanism is a periodic sweep instead) is the
 concrete next step for a future session.
+
+**Found the rest of the setter family and a real completion sweep -- but it only reaches entries
+this `0x7000` path never links up, and re-reading `FUN_00161960` in full surfaced an unresolved
+discrepancy between the decompile and the empirical trace that must be flagged honestly rather than
+papered over.** Disassembling/decompiling the gap after the `0x161730` getter found two more
+siblings: `FUN_00161760(priority)` (writes `(*(iGpffff8668+0xc))+0x19`, the priority byte, via the
+"current descriptor" global rather than a passed handle -- a same-effect variant of
+`FUN_00161710`) and `FUN_00161770(resId)` (writes `+0x12`, unrelated). More importantly,
+`FUN_00161780(mask1, mask2)` is a genuine **completion sweep**: it walks the same pending list,
+and for every entry whose *own* sub-pointer (`descriptor+0xc`) equals the current "active descriptor"
+global (`iGpffff8668+0xc`) and whose resId matches under the given mask, it sets
+`descriptor+0x18 = 2` directly -- i.e. this is exactly the kind of external "finalize" call the
+previous entry predicted must exist. But `get_xrefs_to(0x161780)` shows only 13 callers
+(`0x17d4e0/0x17d570`, `0x204a14`, `0x2422ac`, `0x249694`, `0x2479c8`, `0x248374`, `0x28e1d0`,
+`0x28e50c`, `0x28fbd0`, `0x2927e0`, `0x251fa4`, `0x2460a4`), none in the `0x27c`/`0x293`/`0x294`
+audio-fade range already explored -- so even if this sweep runs for other resource types, nothing
+currently wires it to `id=0x7000`/our two descriptors, and it could not match them anyway since
+their `+0xc` is null (the match condition requires `descriptor+0xc` to already equal the active
+descriptor, which is precisely the field the `0x7000` submitters never populate).
+
+Re-reading `FUN_00161960` in full (not just the earlier byte-level disassembly fragment) to check
+exactly what happens after the fade's "done" (`lVar5==1`) call surfaced something that does not
+yet add up. For `state==1`, control reaches `LAB_001619d8`; since `flag1a` lacks bit `0x02`, it
+falls into the `else` arm matching the earlier `pc=0x161a60` write-watch hit, which: sets bit `0x04`
+(no-op given it is already set after the first pass), calls `nodeCb2` once outside a `while`, then
+loops `while (lVar5 != 0 && state == 1) { lVar5 = nodeCb2(...); }`. Nothing in this arm, nor in
+`FUN_0027c150`'s own "done" path (volume-set calls plus `FUN_00161860`), ever changes `state` or
+stops `nodeCb2` from returning `1` again (its counter only ever increases past the `0x10` threshold
+once reached) -- read literally, once the fade signals "done" this `while` should spin forever on
+that single call to `FUN_00161960`, hanging the EE main loop. That is not what happens: the
+`PS2X_TRACE_FADECB_CALLS` run showed exactly 17 total calls (never 18+, never capped at the
+trace's own 50-hit limit) and `PS2X_PENDLIST_DUMP` kept printing fresh, advancing `tick` values
+(`18000` through `34800`+) immediately after and for the rest of the run, with the game clearly
+still running (not hung). **This is a genuine, unresolved discrepancy between the static decompile
+and the dynamic trace** -- not something to wave away. Possibilities not yet checked: a condition
+or offset misread in this transcription of the decompile (re-verify against raw disassembly at
+`0x161a60`-`0x161ae0` instruction-by-instruction rather than trusting the decompiler's C
+reconstruction of the loop); a recompiler-specific quirk in how an indirect call through
+`puGpffff8668[2]` is translated when the target address changes between calls (it does not, here,
+but the dispatch mechanism itself is worth double-checking); or a wrong assumption about which
+list node `puGpffff8668` refers to on later loop iterations. **Next, concretely:** disassemble
+`0x161a60` through the `goto joined_r0x00161984` instruction-by-instruction (not decompiled text)
+to settle whether the `while` loop is really unconditional on `state`, or whether this transcription
+missed a branch -- this is a precondition for trusting any further reasoning about why `state`
+never advances, and should be done before attempting any fix.
