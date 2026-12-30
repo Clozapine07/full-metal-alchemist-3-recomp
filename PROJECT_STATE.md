@@ -10960,3 +10960,55 @@ list node `puGpffff8668` refers to on later loop iterations. **Next, concretely:
 to settle whether the `while` loop is really unconditional on `state`, or whether this transcription
 missed a branch -- this is a precondition for trusting any further reasoning about why `state`
 never advances, and should be done before attempting any fix.
+
+**Resolved the discrepancy via raw instruction-level disassembly of `0x161990`-`0x161aac` -- the
+earlier decompile reading was simply wrong about which function pointer the loop calls, and the
+real mechanism is a self-chaining four-step sequence that genuinely should complete.** At
+`0x161a64`-`0x161a6c`, the call target is `*(iGpffff8668 + 8)` -- the SAME global one-shot slot
+`FUN_00161860` writes -- not `puGpffff8668[2]` (`nodeCb2`) as the decompiled C text rendered it
+(Ghidra's decompiler conflated the two `lw`s through `iGpffff8668` into something that read like a
+per-node field access; the disassembly is unambiguous: `lw v0,-0x7998(gp); lw v0,0x8(v0); jalr v0`,
+twice, once before the loop and once inside it, each time re-reading the *global* slot fresh).
+`iGpffff8668` itself is simply `puGpffff8668` (the *list node currently being visited*), copied in
+at the top of each node's processing (`sw s1,-0x7998(gp)` at `0x161990`) -- so `iGpffff8668+0xc`
+also means "the current node's descriptor" wherever it is read elsewhere (explains
+`FUN_00161800` below). Since each step function can overwrite this same global before returning,
+the pump naturally advances to a *different* callee on its next read, which is why the loop does
+not spin: `FUN_0027c150`'s "done" call (hit 17) calls `FUN_00161860(0x27c0c0)`, silently re-arming
+the slot, then returns `1`; the loop sees nonzero and calls *the global again* -- now `0x27c0c0`,
+not `0x27c150` -- which immediately returns `0` (still waiting on its own, freshly-incremented
+counter) and the loop exits normally. `PS2X_TRACE_FADECB_CALLS` watching only `0x27c150` could
+never see this, which is exactly why it looked like total silence after hit 16.
+
+Decompiled the rest of the chain: `FUN_0027c0c0` (wait until its own counter, sharing the same
+`descriptor+0x50` slot, reaches `0x3c`=60 **and** a flag byte `cRam0032b888` is zero; re-arms to
+`0x27c040` and sets `DAT_0032b288=1` on completion) -> `FUN_0027c040` (wait for
+`FUN_001681b0()==0`; on success resets the counter to `0`, sets `uRam0032b88c=1`, re-arms to
+`0x27bf90`) -> `FUN_0027bf90` (a second 16-tick fade, this time ramping volume 0->0x80 i.e. fade
+*in*; **always returns `0`**, but once its counter reaches `0x10` it calls `FUN_00161800()`
+instead of re-arming the chain further). `FUN_00161800` is the real completion step this whole
+investigation has been looking for: `if (*(byte*)(*(iGpffff8668+0xc)+0x18) < 2) *(...)+0x18 = 2;`
+-- it sets the *current node's descriptor's own state byte* to `2` directly, which on the pump's
+next visit to this node routes through the top-level switch's `state==2` case (`LAB_00161ad0`),
+checks the completion callback at `+0x0` (null for both our entries, so the "already done" path
+is taken immediately), sets `state=3`, and unlinks/frees the node. **This means the chain is
+designed to terminate and remove the entry from the list normally -- the earlier conclusion that
+`id=0x7000` entries are permanently, structurally stuck by design was wrong, and bit `0x02` /
+`+0xc` (the `FUN_00161d00` parameter-5 gap documented above) turns out to be a red herring for
+*this* resource type: that gate only matters for the "normal" completion path taken by resources
+whose sub-pointer and priority are set via `FUN_00161710`/`FUN_00161720`/`FUN_00161780`'s sweep --
+audio fades are deliberately routed through the `else` arm's self-chaining step sequence instead,
+and `FUN_00161800` is its own, independent exit from that sequence.**
+
+Given the fade-out (step 1) empirically finished by tick ~18000 and the dump at tick=34800 (16800
+ticks / ~28 real seconds later) still showed `state=0x1`, the entries must be parked in step 2 or
+3 of the four-step chain, not step 4 -- step 2's wait (`<0x3c` ticks of its own counter, assuming
+one counter-increment per pump visit to this node) should complete far sooner than 16800 ticks
+unless either its own flag (`cRam0032b888`) is persistently nonzero, or `FUN_001681b0()` in step 3
+never returns `0`. **Fixed `PS2X_PENDLIST_DUMP`'s long-standing `fadeCtr` offset bug** (was
+reading `descPhys+0x14`, always zero-init padding; now reads `descPhys+0x50`, the real, live,
+shared step-chain counter) and **widened `PS2X_TRACE_FADECB_CALLS`** to watch all four chain-step
+addresses (`0x27c150`/`0x27c0c0`/`0x27c040`/`0x27bf90`), not just the first. **Next, concretely:**
+re-run with both fixes and read the live `fadeCtr` value plus which step addresses actually fire,
+to pin down exactly which of the four steps the entries are parked in and why -- this is the
+direct, mechanical continuation of the investigation, now finally pointed at the right code.
