@@ -11099,3 +11099,25 @@ itself. **Fixed:** `globalThreshold` and `mgrState` now read from `rootPtr + 0x2
 0x2f` (reusing the already-computed, already-correct `rootPtr`), matching every other working
 field in this dump (`listHead`, etc.). **Next, concretely:** re-run with the fix and read
 `mgrState=` across tick=18000 for real this time.
+
+**Ran it with the corrected addressing -- `mgrState` reads `0x1` at every single sample,
+including long after the freeze.** This refutes the "manager races ahead" hypothesis just as
+directly as the priority-threshold one was refuted: the manager never leaves state 1, so
+`FUN_001612c0`'s own `if (mgrState==1) FUN_00161960();` call should, on a literal reading of its
+decompile, still fire every time this manager is visited. Checked `FUN_001612c0`'s own caller via
+`get_xrefs_to`: exactly one, `FUN_0012caf0`, which decompiles as the **top-level game loop itself**
+-- `do { ... FUN_001612c0(); FUN_00137bf0(); FUN_001370c0(...); iGpffff8410++; } while(true)`,
+called unconditionally every iteration, with VBlank waits (`FUN_00127588(0x3346e0,...)`) and a
+running frame counter. Since the game demonstrably keeps running (tick keeps advancing in every
+dump sample through the end of each 900s run), this loop is not stuck, and `FUN_001612c0` is
+provably still being called every frame -- yet the chain stops advancing regardless. The remaining
+explanation is that `FUN_00161960` either stops being reached from inside `FUN_001612c0` for this
+specific manager by some condition not yet modeled, or runs but no longer reaches this specific
+list node (e.g. an early-exit via the `uGpffff866c`/`uGpffff8670` reentrancy flags, or the list
+traversal itself skipping it). **Added `PS2X_TRACE_PUMP_CALLS`**, a direct dispatch-level call
+counter on `FUN_00161960` itself (hit count logged every 500 calls, with the global VSync tick for
+rough correlation) -- this settles, with no further inference needed, whether the pump is still
+being invoked at all post-freeze (if the hit count keeps climbing, the bug is *inside*
+`FUN_00161960`'s own traversal/early-exit logic; if it stops climbing, the bug is back in
+`FUN_001612c0` or its own gating of this specific manager) before any more hypotheses about the
+"why" are built on unverified ground.
