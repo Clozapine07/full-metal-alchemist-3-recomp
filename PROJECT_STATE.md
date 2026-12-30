@@ -10457,3 +10457,54 @@ pursuing further requires either implementing more of the IOP stand-in's resourc
 pattern already used successfully for `PS2X_FORCE_NODE90_BIT20_REAL`; (3) stop pursuing
 `0x488f30`'s own internal state (`+4`, `gate136d80`) further -- it is conclusively a red herring,
 a transient animation helper whose retirement is normal, not a blocker.
+
+### section BN -- the 0x2010/0x2011 force was tested and ruled out; no successor object ever appears in the scheduler list
+
+**Added `PS2X_TRACE_161090_CALLS`** (traces every `FUN_00161090` call with `a0` in
+`{0x110, 0x2010, 0x2011}`, logging the argument and return value) **and confirmed the prediction
+from section BM precisely:** across a run reaching tick=51120, `FUN_00161090(0x110)` returns ready
+(`v0=1`) on all but its first call, while `FUN_00161090(0x2010)` and `FUN_00161090(0x2011)` return
+`v0=0` on every one of 104 calls each. Clean, reproducible confirmation that these two resource
+polls never complete.
+
+**Added `PS2X_FORCE_161090_2010_2011_READY`** (forces `v0=1` via `setReturnU32` for exactly these
+two call sites, same targeted-force pattern as `PS2X_FORCE_NODE90_BIT20_REAL`) and verified via the
+trace flag that it genuinely takes effect (`v0=0x1` confirmed for all 104+14 calls in a follow-up
+run). **Tested with frame capture: identical result, same 270-consecutive-identical-frame steady
+state as every prior attempt.** Forcing these two resource-completion polls ready is not, by
+itself, sufficient to advance the dialogue.
+
+**Why this isn't actually surprising, on a closer re-read of this file's own section BM text:**
+these two calls were already documented (`FUN_00166360`'s decompile) as feeding a *cooldown* byte
+(`+99`/`+100` on mgr, set to `2` when nonzero) -- i.e. a rate-limit on how often something is
+retried, not a one-shot "resource arrived, advance now" gate. Returning ready just lets that retry
+happen sooner; it was never going to unconditionally unstick anything downstream by itself. A
+plausible hypothesis, correctly tested and correctly falsified, rather than assumed.
+
+**Checked for a successor object via `PS2X_MGRLIST_DUMP`** across the same force-active run,
+sampling every 600 ticks through tick=53400 (900s budget): **the scheduler list never contains more
+than its single existing node (`0x488f00`) at any point.** Over the course of boot it transitions
+through several poll functions (`0x164130` -> `0x22e790` -> `0x22e6b0` -> `0x166850` ->
+`0x166360`), consistent with the already-documented boot sequence, then settles permanently on
+`poll0x166360` and stays there for the rest of the run -- no second node is ever linked in, with or
+without the `0x2010`/`0x2011` force active. **Caveat:** this dump's `node90`/`phase`/`node77`
+fields read the *head node's* own `+0x90`/`+4`/`+0x77` (i.e. mgr's own `0x488f00+0x90` etc, per
+`PS2X_MGRLIST_DUMP`'s existing code, which reads `headNode` fresh from `0x32B6D0` rather than the
+already-known real object `0x488f30`) -- so the `node90=0x0`/`phase=0x0` readings in this dump are
+*not* new information about `0x488f30`'s own state (already traced precisely in section BL via
+`PS2X_TRACE_166120_PERCALL`); they simply confirm mgr's own wrapper fields were never touched,
+which was already expected.
+
+**Where this leaves the investigation:** three independent, carefully-tested hypotheses for why the
+dialogue doesn't advance -- wrong confirm button, sticky pad-release, and the `0x2010`/`0x2011`
+IOP-resource gate -- have each been tested live and ruled out, not assumed. The screen is
+conclusively, reproducibly stuck at the same single steady-state frame regardless of all three
+fixes applied together. The remaining open question is squarely back on `FUN_00166360`'s own
+14-case dispatcher (per section CX continued 13): `node+2`'s switch selector has been independently
+confirmed stable at `sub0` (case 0, `FUN_00166120`) across every sample in every run this entire
+investigation -- it never advances to any of the other 13 cases. Since case 0's own internal
+machinery (phase, `+0x77`, `gate136d80`) has now been traced in full detail (section BL) and found
+to retire normally rather than stall, the open question is why the *outer* selector at `node+2`
+never leaves 0 even once `0x488f30` itself has finished and gone -- i.e. what (if anything) is
+supposed to write a new value to `node+2` after case 0 completes, and whether that write is gated
+on something this investigation hasn't located yet.
