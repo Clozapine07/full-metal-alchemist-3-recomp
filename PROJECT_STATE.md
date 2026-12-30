@@ -10672,3 +10672,44 @@ code is supposed to allocate the object `iGpffff8664` points at and why this rec
 never reaches it, rather than continuing to chase individual `FUN_00161090` call sites -- the
 answer likely lies earlier in the scene/area-load sequence than anything traced so far in section
 BO, not in the IOP-RPC layer confirmed healthy in the addendum above.
+
+**Correction to the correction: the gp-relative address above was computed wrong, and the
+corrected data overturns the "null manager" framing too.** `0x333070 - 0x799c` is `0x32B6D4`, not
+`0x2B96D4` -- a manual hex-subtraction transposition, caught by redoing it in PowerShell
+(`"{0:X}" -f (0x333070 - 0x799c)`) rather than trusting the arithmetic a second time. `0x32B6D4` is
+exactly `0x32B6D0 + 4` -- immediately adjacent to the mgr/scheduler-list head this entire
+investigation already tracks, consistent with this file's own much earlier notes (lines ~5700,
+6437) that already identified this slot as "mgr"/`iGpffff8664`. The same error affected
+`uGpffff813c` (`FUN_0022d610`'s getter, disassembly `lh v0,-0x7ec4(gp)`): correct absolute address
+is `0x32B1AC`, not `0x3291AC` (the `0x3291AC` figure was inherited from an earlier session's
+summary and re-stated here without re-deriving it -- also now fixed in `ps2_runtime.cpp`,
+`PS2X_TRACE_164E10_GATE`). Both addresses are corrected in the runtime source as of this write-up.
+
+**Re-ran `PS2X_PENDLIST_DUMP` and `PS2X_WRITE_WATCH` with the corrected address and got real data
+for the first time.** `root=0x488f00` -- confirmed, `iGpffff8664` *is* the known mgr object, not a
+null/uncreated one; the "null manager" diagnosis above was itself an artifact of watching the wrong
+address, not a real finding. The list **does** contain real entries, and they are **not** stuck:
+an `id=0x110` entry appears transiently around tick=3000 and is gone again by the next samples --
+consistent with normal servicing, not a stuck gate. **What actually never clears is a different,
+previously-untested resource id: `0x7000`.** Two entries with `id=0x7000, done=0x0` appear at
+exactly tick=16800 (correlates precisely with `PS2X_FORCE_NODE90_BIT08_REAL` taking effect per the
+earlier `repro_check64` correlation) and persist with `done=0x0` through the rest of every run
+sampled, out to tick=53400. `PS2X_WRITE_WATCH` on the exact done-flag byte of one of these entries
+(`0x49904E`) shows exactly 7 writes total across a 900s run, **all from the same PC (`0x160d98`,
+`FUN_00160d80`, the generic allocator's own zero-init call inside `FUN_00161560`)** -- i.e. the
+flag is zeroed once at allocation time and never touched again by anything afterward. This is a
+real, confirmed "never completes" bug, just for a different resource id than every one chased in
+sections BM/BN/BO/the addendum above (`0x110`/`0x2010`/`0x2011`/`0x10` all turned out to be
+red herrings -- genuinely serviced, just not the actual blocker).
+
+**Checked whether raw CD-ROM/DVD reads (the natural owner of a "load this resource" id, given
+`MUSDVD.IRX` from the addendum above) are the missing piece: they are not.** `PS2X_CDVD_TRACE` +
+`PS2X_IOP_RPC_TRACE` across the same 900s window show CD-ROM sector reads genuinely succeeding
+(`[cdvd:read] ... ok=1`, dozens of successful multi-sector reads throughout) and the expected
+`ncmd` polling (`fno=1`/`fno=14`) running normally. Resource id `0x7000`'s stall is not a raw
+disc-read problem. **Next, concretely:** find what submits id-`0x7000` requests (the entries live
+at `0x49903c`/`0x4990dc`, spaced exactly `0xa0` apart -- the same allocation size `FUN_00161560`
+uses elsewhere, strongly suggesting the same generic allocator with a different "poll handler" /
+task-type argument) and what is supposed to walk the list and mark this specific id's entries done
+-- neither has been located yet. That producer/completer pair, not the IOP-RPC layer or the CDVD
+layer (both independently confirmed healthy), is where this investigation should continue.
