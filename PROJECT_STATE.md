@@ -11143,3 +11143,28 @@ silent detachment outright and justify a `PS2X_WRITE_WATCH` on this manager's ow
 field (`rootPtr+0x04`, the field every list-unlink in this codebase writes through) to name the
 exact detaching PC; staying `1` throughout would mean the traversal itself has a different,
 still-unexplained gap and rule out detachment cleanly.
+
+**Ran it -- `mgrReachable=1` at every sample, including the latest (tick=52800), refuting silent
+detachment from `piGpffff8660` too.** Re-verified `FUN_001612c0` at the raw disassembly level
+(`0x1612c0`-`0x161558`, 166 instructions) rather than trusting the decompile further, since two
+hypotheses built on decompiled C text have now been refuted in a row. Confirmed: the STATE==1
+branch (`0x161354`-`0x1613a4`) calls the per-manager "step" callback (`manager+0x08`, arg
+`manager+0x30` -- NOT `manager+0xc` as the decompile's C text implied) in a do-while gated on
+`state==1`, then at `0x1613a8` re-checks `state==1` and calls `FUN_00161960` directly at
+`0x1613bc` if so -- unconditionally, with no other gate. Since `mgrState` has been confirmed to
+sit at exactly `0x1` for our manager throughout, this call *should* fire every single time
+`FUN_001612c0`'s traversal reaches this manager. Also noted: `s0` (the "next manager" pointer,
+`manager+0x4`) is computed once per iteration in a branch-delay slot (`0x161344`) and held live
+across the *entire* processing of the current manager, including the call to `FUN_00161960` --
+if anything called along that path fails to preserve callee-saved MIPS registers correctly
+through the recompiler's register-context model, `s0` could be silently clobbered, truncating
+the manager scan before it ever reaches a LATER manager in the list -- a mechanism that would
+leave every one of our directly-read fields (`mgrState`, `mgrReachable`, `listHead`) exactly as
+observed (untouched, because the scan simply never gets there) while still explaining why the
+pump call count stops. **Upgraded `PS2X_TRACE_PUMP_CALLS`** to log the manager pointer at the
+moment of each call (read directly from `iGpffff8664`, since `FUN_00161960` takes no argument and
+relies on that global) for every one of the first 2500 hits, plus any hit for manager `0x488f00`
+specifically beyond that -- this will show directly whether later pump calls (if any) are for
+*other* managers while ours simply stops appearing (confirming a scan-truncation-before-reaching-
+us bug) or whether the call stream stops advancing for literally every manager (a much more
+global failure, pointing elsewhere entirely).
