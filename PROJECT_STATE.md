@@ -10194,14 +10194,35 @@ gated on `0x488f38==0x166360`, alongside the existing (now known-irrelevant, kep
 `PS2X_TRACE_166360_PROGRESS` with `0x488f30`'s own `+2`/`+4`/`+0x76`/`+0x77`/`+0x90`/`+8` fields.
 Rebuilt; not yet run.
 
-**Next, concretely:** (1) run with both forces active and read the extended tracer -- if
-`0x488f30`'s `+2` actually advances (or its `+0x77` responds to the force where `0x488f00`'s never
-did), that confirms it as the real dialogue-manager object and section AU's visual-change
-milestones were a side effect of the unrelated `0x488f00`/bit-0x20 force rather than the direct
-cause; (2) if `0x488f30` turns out to be a completely different, unrelated manager (e.g. by
-checking what else reads/writes it, or its own distinguishing fields), keep widening
-`PS2X_CALL_WATCH`'s target list (`0x166120,0x166360`, uncapped hit count rather than 4) to see if
-a *third* object besides `0x488f00`/`0x488f30` also dispatches through these functions, since nothing
-yet proves these are the only two; (3) `entry_00182c40` is a bound Ghidra Function -- the same
-should be done for the caller of `FUN_002c68a0` once it's located, instead of reading disassembly
-by hand through screenshots.
+**Ran with both forces active (`repro_check29`, 600s): the old `0x488f00` force still fires and
+still sits frozen exactly as before (`+2=0 +4=1` forever, unchanged from every prior run) -- but
+the NEW `0x488f30` force's own gate (`+8==0x166360`) never fired even once across the whole run.**
+`0x488f30`'s own `+8` field read a completely different, stable value the entire time:
+`0x173a290` -- not a poll-fn pointer matching anything expected, and not a value that ever became
+`0x166360`.
+
+**Checked `PS2X_MGRLIST_DUMP` (an existing diagnostic, not new this session) to see whether
+`0x488f30` is even in the same manager list as `0x488f00` -- it is not.** The dump confirms the
+walked list (`piGpffff8660`/`0x32B6D0`) has exactly **one** entry, `0x488f00`, the whole run, and
+that entry's own `poll`/`prio` *do* legitimately change over time on their own (`poll` cycles
+through `0x3071c0`, `0x22a5b0`, `0x22e790`, `0x22e6b0`, `0x22e5c0`, finally `0x166360` at
+tick=10800 -- exactly matching every prior `mgrStateTrace` run -- with `prio` jumping from `0x100`
+to `0x2000` at the exact same tick). So `0x488f00` genuinely is a real, live, correctly-tracked
+list entry; it simply isn't the object `FUN_00166120`/`FUN_00166360` are actually called with.
+`0x488f30` must belong to some *other* dispatch mechanism (a second list head not covered by
+`PS2X_MGRLIST_DUMP`, a different pollFn-offset convention, or a parent/child relationship between
+the two addresses) -- not yet determined.
+
+Added `PS2X_CALL_WATCH_DUMP=1` (paired with `PS2X_CALL_WATCH`): on the first hit for a watched
+target, dumps the raw first 0x40 bytes of the actual `a0` passed in, so `0x488f30`'s real layout
+can be read directly instead of continuing to assume it mirrors `0x488f00`'s. Rebuilt; not yet
+run.
+
+**Next, concretely:** (1) run with `PS2X_CALL_WATCH=0x166120,0x166360 PS2X_CALL_WATCH_DUMP=1` and
+read the raw byte dump of `0x488f30` -- look for which offset actually holds a code-address-shaped
+value (candidates 0x166xxx early on, something else once it progresses) to find its real poll-fn
+offset, and compare the rest of the layout (where does `+2`/`+4`-equivalent live?) against
+`0x488f00`'s; (2) once the real offset is known, point `PS2X_TRACE_166360_PROGRESS` and
+`PS2X_FORCE_SUBSTATE4` at the correct fields on `0x488f30` instead of guessing `+4`/`+8` by
+analogy; (3) `entry_00182c40` is a bound Ghidra Function -- the same should be done for the caller
+of `FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
