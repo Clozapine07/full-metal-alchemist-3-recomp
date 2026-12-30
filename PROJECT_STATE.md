@@ -10749,3 +10749,36 @@ to be an EE-side bookkeeping gap (nothing in the list's own done-flag ever gets 
 creation, per the write-watch above), not an IOP-side signal gap. The RPC-trace and CDVD-trace
 findings above (all RPC calls `handled=1`, CD reads succeeding) still stand; the IOP side overall
 continues to check out as healthy at every layer tested so far.
+
+**Found the real pump/state-machine function and pinned the exact byte-level blocker.**
+`PS2X_WRITE_WATCH=0x488F14` (the mgr object's own list-head field, `0x488f00+0x14`) across a full
+900s run shows exactly two call sites ever touch it: `pc=0x161b9c`/`pc=0x161eb0`, both inside a
+single large function `FUN_00161960` (`0x161960`-`0x161cf3`), plus `pc=0x160d9c`
+(`FUN_00160d80`'s zero-init, already known). `FUN_00161960` decompiles to the actual service "pump"
+for this pending list: it walks every node, and each node's descriptor (`entry+0xc`) carries a
+one-byte state machine at descriptor+0x18 (values 0/1/2/3) plus a completion-check **function
+pointer at descriptor+0x0**. State 3 removes the node from the list (the only removal path, and
+the only place the EE side ever rewrites `iGpffff8664+0x14`); state 2 calls the function pointer
+and advances to 3 only if it returns `0`; state 1 only advances to 2 if **bit `0x02` of
+`descriptor+0x1a`** is set *and* a secondary count stored through `*(descriptor+0xc)+0x18`
+(a second-level pointer dereference) exceeds 1; state 0 just advances unconditionally to 1.
+
+Extended `PS2X_PENDLIST_DUMP` to print the descriptor's state byte, the `+0x1a` flag byte, the
+second-level sub-pointer (`*(descriptor+0xc)`), and the completion callback pointer. For both stuck
+`id=0x7000` entries, every sample across a full run reads identically: **`state=0x1`,
+`flag1a=0x04`, `sub=0x0` (null), `cb=0x0` (null)**. This pins the blocker exactly: the entries never
+leave state 1 because bit `0x02` of `descriptor+0x1a` is never set (a different bit, `0x04`, is set
+-- something touches this byte, just not the bit this gate needs) and the second-level sub-pointer
+at `descriptor+0xc` is null, so even if the bit were set the count check would read through a null
+pointer. The completion-check callback at `descriptor+0x0` is still null too, consistent with never
+reaching state 2 to need it. **This is categorically different from every force tried in sections
+BM-BO**: those targeted control-flow gates on the *caller* side (`FUN_00161090`'s return value);
+this is the actual resource-request object's own internal state, several levels downstream, and
+forcing it directly (e.g. flipping bit `0x02` or fabricating a sub-pointer) would be forcing data
+the recomp itself should have produced, not a control-flow shortcut -- not attempted here, since
+AGENTS.md's "never guess" rule applies equally to force-patching guest state without first finding
+*what's supposed to populate it*. **Next, concretely:** find what EE-side code is supposed to set
+bit `0x02` of a freshly-created `id=0x7000` descriptor's `+0x1a` byte and populate its `+0xc`
+sub-pointer (this is almost certainly done once, at or shortly after creation, by whatever
+allocates the descriptor in the first place -- still not located) and confirm whether that code
+path is simply never reached during this boot sequence, or runs but writes the wrong bit.
