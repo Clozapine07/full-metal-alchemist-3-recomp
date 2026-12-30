@@ -11168,3 +11168,32 @@ specifically beyond that -- this will show directly whether later pump calls (if
 *other* managers while ours simply stops appearing (confirming a scan-truncation-before-reaching-
 us bug) or whether the call stream stops advancing for literally every manager (a much more
 global failure, pointing elsewhere entirely).
+
+**Ran it -- every single one of the 1459 pump calls across the full 900s run is for the SAME
+manager (`0x488f00`); there is only one manager in the game, period.** This rules out "scan
+truncated before reaching us" outright -- there is nothing else in the list to reach. Calls stop
+permanently at `vsyncTick=2991` (roughly the first minute or two of a 900-second run) and never
+resume, even though the pendlist dump keeps showing this exact manager, `mgrState=1`,
+`mgrReachable=1`, unchanged all the way to `tick=53400`. Re-verified `FUN_0012caf0` (the top-level
+game loop) at the raw disassembly level too: `jal 0x001612c0` inside its `while(true)` loop
+(`0x12ce40`-`0x12cf20`) is genuinely unconditional, no hidden gate the decompiler could have
+flattened away -- confirms the caller side is clean. **Pulled the actual generated C++ for
+`FUN_001612c0`** (`recomp_out_r5900/FUN_001612c0_0x1612c0.cpp`) to rule out a recompiler
+translation bug directly rather than re-deriving everything from raw MIPS a third time: it
+matches the disassembly exactly, including a `ctx->pc`-based switch/goto structure that lets the
+function genuinely resume mid-execution across separate top-level invocations (by design, to
+mirror precise-interrupt semantics) -- and several backward edges (including the very do-while at
+`0x161370-0x16139c` that precedes the pump call) are gated on `runtime->eeCheckpointDue()`,
+which, if it ever returned `true`, would make the generated code `return` with `ctx->pc` left at
+an in-function label, silently resuming there (never reaching `0x1613bc`) on the *next* call
+forever. **Checked `eeCheckpointDue()`'s actual implementation (`ps2_runtime.cpp:3460`): it always
+returns `false`** -- a deliberate, documented fix for an earlier, different bug (frame/$ra leak,
+"thread 1 reached pc=0 from branch_pc=0x117cc0 ra=0x0") -- so this checkpoint mechanism is a
+no-op for abandonment purposes and cannot be the cause here. The one still-untested link: the
+do-while's own call target, the manager's "step" callback at `manager+0x08` (dispatched via JALR,
+`GuestBranchKind::IndirectCall`), is read fresh from memory on every visit -- if it ever stops
+resolving to a registered recompiled function, `dispatchGuestBranch`'s missing-function path
+(`hasFunction()`/`missingFunctionPolicy()`, ~line 1974-1993) could leave `$v0` in a state that
+traps the do-while indefinitely without ever touching `mgrState`/`mgrReachable`. **Added a
+`stepCb=` field** to `PS2X_PENDLIST_DUMP` reading `manager+0x08` directly, to settle whether this
+pointer is stable and sane throughout, or becomes invalid at some point.
