@@ -10218,11 +10218,45 @@ target, dumps the raw first 0x40 bytes of the actual `a0` passed in, so `0x488f3
 can be read directly instead of continuing to assume it mirrors `0x488f00`'s. Rebuilt; not yet
 run.
 
-**Next, concretely:** (1) run with `PS2X_CALL_WATCH=0x166120,0x166360 PS2X_CALL_WATCH_DUMP=1` and
-read the raw byte dump of `0x488f30` -- look for which offset actually holds a code-address-shaped
-value (candidates 0x166xxx early on, something else once it progresses) to find its real poll-fn
-offset, and compare the rest of the layout (where does `+2`/`+4`-equivalent live?) against
-`0x488f00`'s; (2) once the real offset is known, point `PS2X_TRACE_166360_PROGRESS` and
-`PS2X_FORCE_SUBSTATE4` at the correct fields on `0x488f30` instead of guessing `+4`/`+8` by
-analogy; (3) `entry_00182c40` is a bound Ghidra Function -- the same should be done for the caller
-of `FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
+**Ran with `PS2X_CALL_WATCH_DUMP=1` and a wider (0x40 -> 0xA0 byte) dump -- read `0x488f30`'s real
+layout directly (`repro_check31`/`32`):**
+
+```
++0=0x0 +4=0x0 +8=0x173a290 +c=0x173a314 +10=0x173a314 +14..+30=0x0
++34=0xff000000 +38=0x100ff +3c..+5c=0x0 +60=0x10000 +64=0x10100
++68=0x2ee0000 +6c=0x1780dd0 +70=0xc0000 +74=0x0 +78=0x1 +7c..+9c=0x0
++90=0x0
+```
+
+**This is a genuinely different object from `0x488f00`.** `+8`/`+c`/`+10` hold three distinct
+code-address-shaped values (not one poll-fn pointer the way `0x488f00` uses `+8` alone) --
+`0x173a314` repeated at both `+c` and `+10` especially suggests a small callback/vtable-like
+table, not the single-pollfn-list-node convention `0x488f00` follows. `+0x34`/`+0x38`
+(`0xff000000`, `0x100ff`) look like packed color/flag values, consistent with this being some kind
+of UI/widget object rather than a generic state-machine manager -- fitting, given the two visual
+milestones this session were exactly new UI content (an icon+text, then a restyled name-tag box).
+
+**Crucially, `+4` reads `0`, not `1`.** Every force and trace this entire session (sections
+AT-BI) assumed `FUN_00166120`'s `sVar1==1` branch (the one that sets `+0x76`/`+0x77` and hands off
+to `+2=1`) because that's the branch `0x488f00` happened to be in once forced. The REAL object
+(`0x488f30`) is actually sitting in the **`sVar1==0`** branch, never examined before. That
+branch's very first check is the exact same "bit 0x20 of `+0x90`" gate that `PS2X_FORCE_NODE90_BIT20`
+already forces -- just on the wrong address (`0x488f00`, via the list head at `0x32B6D0`) the
+whole time.
+
+Added `PS2X_FORCE_NODE90_BIT20_REAL`: rather than guess an external gating condition for when
+`0x488f30` is "active" (there's no list entry or stable address literal for it), this forces the
+bit directly inside `dispatchGuestBranch`, right before the `targetFn` call, whenever
+`targetPc==0x166120` -- i.e. exactly at the moment the real object is about to be read, using
+whatever `a0` is for that call. Safer than any external polling gate since it can only ever fire
+for the precise call this investigation cares about. Rebuilt; not yet run.
+
+**Next, concretely:** (1) run with `PS2X_FORCE_NODE90_BIT20_REAL=1` (plus the standard
+force/trace/pad env vars) and check `PS2X_CALL_WATCH_DUMP`'s dump again for whether `+4`
+advances past `0`, and watch the rendered frames for a *new* visual change distinct from both
+prior milestones -- if `0x488f30` really is the live dialogue-UI object, forcing its actual gate
+(rather than the unrelated `0x488f00`'s) should produce real, different downstream behavior; (2)
+if nothing changes, dump `+0x68`/`+0x6c` as pointers (they look plausible) to see what they
+reference, since those may be the resource/text-data this widget actually displays; (3)
+`entry_00182c40` is a bound Ghidra Function -- the same should be done for the caller of
+`FUN_002c68a0` once it's located, instead of reading disassembly by hand through screenshots.
