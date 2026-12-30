@@ -486,43 +486,33 @@ body extends past it and that failure disappears.
 | Display / GS init | done — GsPutIMR, GsSetCrt, 640x448 frames uploading with real rendered content |
 | Title/menu/save-slot confirm dialog | done — root-caused and fixed a stuck child-task node (§9.59 CW) blocking mgr's own scheduler; the save-slot confirm screen no longer dead-ends |
 | In-game dialogue rendering + audio | done — first genuine dialogue/text box renders (gold border, bottom-right) with real background music playing, past the save-slot screen |
-| Dialogue advance / further gameplay | in progress — idle handler confirmed no-op and all EE threads confirmed parked at steady state (§9.59 CX); needs Ghidra xrefs to find the real write site |
+| Dialogue advance / further gameplay | in progress — complete causal chain traced to a specific blocked cutscene-script gate (§9.59 CX continued 33); fix not yet landed |
 
-**Current wall.** The earlier priority-0 thread, sema-trace and intro-state-machine
-walls described in previous revisions of this section are resolved — see
-[PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX). In
-short: the game's generic manager scheduler (`FUN_001612c0`) only advances a
-manager's state once that manager's child-task list is genuinely empty; a
-type-0x110 task node was never unlinked by our IOP stand-in and sat permanently at
-the list head, blocking the save-slot confirm dialog forever. Unlinking that node
-after a timeout (§9.59 CW, on by default) lets `mgr` break through a dead-end loop
-that every prior session had exhaustively mapped and never escaped, into genuinely
-new code — the game renders an actual dialogue/text box (gold border, bottom-right
-of frame) with real background music playing, the first non-blank, non-splash
-visual content this project has produced.
-
-The now-active blocker: the dialogue sits in a confirmed idle state (§9.59 CX,
-ten addenda). Direct call-chain tracing (not just absence of evidence) proves the
-three functions this session suspected of driving the dialogue forward
-(`entry_00182c40`, `entry_002c6e10`, `FUN_00184040`) all run only once during
-initial setup and are never re-entered for the rest of any run, confirmed up to
-50,000+ ticks / 900 real seconds (ruling out "just needs more real time to
-pace"). The engine's low-level machinery is proven alive and correct the whole
-time: the vblank ISR is literally `iSignalSema(*(0x3346C4))`, firing every single
-frame forever, and the semaphore it signals is confirmed live to belong to a
-generic per-frame "semaphore pool" watchdog thread, not anything dialogue-specific.
-The "stuck pc" debug sample (`0x2c54f0`) turned out to be dead padding right after
-a real function return, not a literal infinite loop — it's the last position
-thread 1 reached before going `Dormant` (ran to completion and exited), after
-flipping some status-flag bits on an object via a small leaf utility
-(`entry_002c5480`). Tracing *which* object, and what should have reactivated that
-thread or re-entered the dialogue-check path, requires either the Ghidra MCP
-backend (unavailable the entire session so far) or very careful manual tracing —
-one attempt at the latter (an apparent real function prologue at `entry_002c5100`)
-turned out to be an unrelated nearby function and was retracted (§9.59 CX
-continued 10). This is a separate, later-stage blocker from the already-resolved
-Gate 1 FMV/movie-cluster issue (§9.93-9.107, fixed via `PS2X_SIF_IOP_STANDIN`),
-not the same bug recurring.
+**Current wall.** The earlier priority-0 thread, sema-trace, intro-state-machine and
+idle-handler walls described in previous revisions of this section are resolved —
+see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX
+continued 33). The dialogue screen's own advance is driven by a master scene-state
+dispatcher (`FUN_00166360`) whose case 3 (`FUN_00164e10`) tears down the current
+scene and installs a relay (`FUN_00166be0`) that submits two audio-fade "resource"
+requests (id `0x7000`) via a generic pending-list allocator (`FUN_00161d00`). The
+underlying fades genuinely complete (traced live: exactly 17 ticks each, confirmed
+via a dispatch tracer on the fade-stepper function itself) — but the pending-list
+*entries* for those fades never reach their own internal "complete" state and are
+never removed from the list, because `FUN_00161d00`'s original-game call site
+hardcodes a parameter (`param_5=0`) that is the only thing able to set the specific
+bit the list's state machine needs to advance past its holding state. This was
+confirmed by directly reading the descriptor's internal state byte, flag byte and
+sub-pointer live from guest RAM across a 900s run (all three gates'-worth of
+diagnostics, including two genuine arithmetic-error corrections to earlier gp-relative
+address derivations, are logged in §9.59 CX continued 33). The practical effect:
+`FUN_00161090(0x7000)` (a "how many `0x7000` resources are still pending" count)
+can never return `0`, and a cutscene/dialogue bytecode-VM step function
+(`FUN_002309b0`) that explicitly polls exactly that count before advancing its own
+program counter can never advance. This is the first time this investigation has
+traced the stall down to a single, named, source-verified condition rather than an
+absence of activity — the remaining open question is what (if anything) in the
+original game is supposed to clear that condition once the fade finishes, since
+the hardcoded parameter rules out a simple "pass a different value" fix.
 
 ### Runtime fixes carried as local patches (`tools/patches/`)
 
