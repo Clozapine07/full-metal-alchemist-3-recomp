@@ -11012,3 +11012,33 @@ addresses (`0x27c150`/`0x27c0c0`/`0x27c040`/`0x27bf90`), not just the first. **N
 re-run with both fixes and read the live `fadeCtr` value plus which step addresses actually fire,
 to pin down exactly which of the four steps the entries are parked in and why -- this is the
 direct, mechanical continuation of the investigation, now finally pointed at the right code.
+
+**Ran it. The chain genuinely runs and completes one full cycle, restarts a second one, then
+freezes partway through -- this is the clearest, most concrete lead yet.** With both fixes
+(`fadeCtr` at the correct `+0x50` offset, and `PS2X_TRACE_FADECB_CALLS` watching all four step
+addresses), `repro_check85` shows, for the first (`0x499020`) entry: hits 0-15 at `0x27c150`
+(16-tick fade-out, exactly as before), hits 16-59 at `0x27c0c0` (the up-to-60-tick wait,
+confirming step 2 genuinely runs 44 times before its own internal condition flips), hit 60 at
+`0x27c040` (step 3, `FUN_001681b0()==0` -- passes essentially immediately, consistent with its
+guard global `iRam0032b6ec` most likely being null/unset this early in boot), then **hit 61 at
+`0x27c150` again** -- the chain restarts a *second* fade-out cycle on the same descriptor,
+incrementing its shared counter from `0` to `1` -- and then **nothing further, ever**: no hit 62,
+and `PS2X_PENDLIST_DUMP` shows `nodeCb2=0x27c150,fadeCtr=1` frozen, completely unchanged, from
+tick=18000 through tick=53400 (the last sample before the run ended), with the tick counter
+itself continuing to advance normally the whole time (the game is not hung). This means the
+re-entered fade-out never gets a second tick: the pump's *initial* (pre-loop) call to the global
+step slot, which should fire once per pump-visit to this node, simply stops happening.
+
+That single remaining initial call is gated by the outer `LAB_001619d8`-else condition itself
+(`*(byte*)(iGpffff8664+0x2e) <= *(byte*)(descriptor+0x19)`, plus the bitmask check already shown
+to be a structural no-op for `0x7000`) -- so the natural hypothesis is that the global priority
+threshold at abs `0x32B702` (`iGpffff8664+0x2e`) changed from `<=0` (passing, since this
+descriptor's own priority byte at `+0x19` is `0` -- confirmed: none of the three `0x7000`
+submitters ever call `FUN_00161710`/`FUN_00161760` to raise it) to something `>0` right around
+when the second cycle started, and has stayed there ever since. **Added live tracking of both
+bytes to `PS2X_PENDLIST_DUMP`**: the global threshold (`thresh=` field, read directly from abs
+`0x32B702`) and each entry's own priority byte (`prio=` field, `descriptor+0x19`). **Next,
+concretely:** re-run and read `thresh=` across the stall boundary (it should read `0x0` through
+tick~18000 and something nonzero from shortly after) -- if confirmed, a `PS2X_WRITE_WATCH=0x32B702`
+run immediately after will name the exact PC that raises it, which is almost certainly the real,
+final root cause this whole arc has been chasing.
