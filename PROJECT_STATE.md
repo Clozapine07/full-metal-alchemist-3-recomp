@@ -11524,3 +11524,49 @@ compared against every prior run in this investigation:
 This conclusively resolves the long-standing "§9.59 CX continued 33 section BO" main-loop-freeze
 investigation (spanning many prior sessions/windows). Next: confirm this doesn't regress under a
 longer run, then look for the next blocker past this point (previously unreachable territory).
+
+**§9.59 CX continued 34: found the next wall past the fixed freeze, and it's one step deeper into
+the already-mapped scene-transition chain, not a new category of bug.** A 900s re-run with the
+0x296860 fix confirmed real, lasting progress: `stepCb` (the scene dispatcher's own state)
+advances from the old permanent-freeze value (`0x166b60`) to `0x166ad0` -- the NEXT step in the
+already-documented chain (`0x166e50 -> 0x166b60 -> 0x166ad0 -> 0x166a40 -> 0x166850 -> 0x166360`)
+-- then gets stuck there instead, holding steady from tick~21000 through tick=53400 with zero
+`[guest-branch:missing-target]` recurrence (confirming the earlier fix is not regressing).
+
+`FUN_00166ad0` gates on `FUN_00163740(0x10)` returning 0 -- structurally identical to
+`FUN_00161090`'s `0x7000` check, just counting pending entries for resource id `0x10` instead.
+Confirmed live: a genuine `id=0x10` pending-list entry (descriptor `0x499280`) sits with
+`done=0x0`/`state=0x1` unchanged for the rest of every run. Ruled out, in order, with direct
+evidence each time:
+- **The per-manager resId-bitmask gate** (`FUN_00161960` raw disasm `0x161a10`-`0x161a40`:
+  `(1 << (resId>>8)) & *(ushort*)(manager+0x28)`, branching away from nodeCb2 entirely if
+  nonzero) -- for `id=0x7000` this bit position is always out of range of a 16-bit mask (a
+  confirmed structural no-op); for `id=0x10` the same formula gives bit 0, a real bit a live mask
+  *could* have had set. Added `mask=` to `PS2X_PENDLIST_DUMP` (reads `manager+0x28` directly) --
+  reads `0x0` at every single sample across a 400s run. **Refuted.**
+- **"nodeCb2 (`FUN_00163620`) is never invoked for this node at all"** -- the initial
+  `PS2X_TRACE_RESOURCE_WAIT` dispatch tracer on `FUN_00163620` (targetPc match, since it's only
+  ever reached via an indirect call -- confirmed via `get_xrefs_to`, exactly one PARAM-type xref)
+  caught only 9 calls in 400s, none matching the node's expected `a0`. Turned out to be an
+  address-derivation bug in the trace itself, not a real finding: `a0` passed to nodeCb2 is
+  `s0+0x50` where `s0` is the **descriptor base** (`0x499280`), not the list-node/"entry" address
+  the dump prints (`0x49929c`, which is `desc+0x1c`, a pure link-field sub-view of the same
+  allocation) -- so the real expected `a0` is `0x4992d0`, not `0x4992ec` as first computed. Fixed
+  the match check and re-ran longer (700s, confirmed via `stepCb=0x166ad0` in the dump that this
+  run genuinely reached the stuck state): `a0=0x4992d0` fires repeatedly with `mode=0x2`. **The
+  node's own step callback IS being called continuously** -- refuting the "orphaned/unreachable
+  node" hypothesis outright, mirroring how the resId-bitmask guess also turned out wrong once
+  checked directly.
+
+With `mode==2`, `FUN_00163620` calls `FUN_00160250(*(desc+0x50))` -- decompiled: checks a
+16-byte-stride completion-value table at absolute `0x312314`, slot index = the value at
+`desc+0x50` (read live as `41`); nonzero at that slot means "done" (routes to `FUN_00161800`,
+the same mark-complete function identified for the `0x7000` chain). That table is populated only
+by `FUN_00160320`, a ring-buffer async job-queue pump (head/tail at `0x32B6A4`/`0x32B6A0`, each
+job progressing through states 0-5, writing the completion value at state 5) -- and
+`get_xrefs_to` confirms `FUN_00160320` is called from exactly one place, `FUN_0015fde0`, which
+is itself called from exactly one place: `FUN_0012caf0`, **the same top-level main loop already
+fixed**, unconditionally, every iteration -- so the pump should be running continuously now.
+Added `PS2X_TRACE_ASYNC_QUEUE` (queue head/tail plus the live value at slot 41) to settle whether
+a job for this slot is even enqueued, or enqueued but the queue itself has stalled, before
+guessing further. Rebuilt clean (`GAME_BUILD_OK`); run pending.
