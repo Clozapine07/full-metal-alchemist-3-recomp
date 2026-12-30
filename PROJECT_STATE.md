@@ -11081,3 +11081,21 @@ root cause precisely, and `FUN_001612c0`'s own decompile already shows the exact
 condition (`piGpffff8664[5]==0 && (ready-callback-or-null)`) to check next -- almost certainly a
 case where that "child list empty" read uses a *different* list pointer than the one actually
 holding our two entries, or reads it before the chain's own writes are visible.
+
+**Ran it -- found and fixed an addressing bug in the diagnostic itself before the data could be
+trusted.** `repro_check87` showed `mgrState=0x0` at *every* sample including right before and
+long after the freeze -- never `1`, `2`, or `3`, which made no sense given the pump demonstrably
+was running and calling chain steps earlier in the same run. Root cause: `0x32B6D4` is the address
+of the global *variable slot* `iGpffff8664`, which *holds* the current manager pointer (confirmed
+by the fact that `rootPtr`, read from exactly that address, already equals `0x488f00`, a real
+manager object). The decompiled checks `*(byte*)(iGpffff8664+0x2e)` and `*(byte*)(iGpffff8664+0x2f)`
+dereference *the value* `iGpffff8664` holds (i.e. `rootPtr`), not the variable's own address --
+reading from `0x32B6D4+0x2e`/`+0x2f` directly, as the previous version of this diagnostic did,
+reads unrelated memory near the variable slot itself, not the manager struct. This is a plain
+pointer-vs-pointee bug in the new instrumentation (not a decompile misread), caught by the
+nonsensical empirical result rather than by re-deriving it on paper first -- exactly the kind of
+mistake AGENTS.md's "never guess" rule exists to catch via a source, here the data contradicting
+itself. **Fixed:** `globalThreshold` and `mgrState` now read from `rootPtr + 0x2e` / `rootPtr +
+0x2f` (reusing the already-computed, already-correct `rootPtr`), matching every other working
+field in this dump (`listHead`, etc.). **Next, concretely:** re-run with the fix and read
+`mgrState=` across tick=18000 for real this time.
