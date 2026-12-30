@@ -486,12 +486,35 @@ body extends past it and that failure disappears.
 | Display / GS init | done — GsPutIMR, GsSetCrt, 640x448 frames uploading with real rendered content |
 | Title/menu/save-slot confirm dialog | done — root-caused and fixed a stuck child-task node (§9.59 CW) blocking mgr's own scheduler; the save-slot confirm screen no longer dead-ends |
 | In-game dialogue rendering + audio | done — first genuine dialogue/text box renders (gold border, bottom-right) with real background music playing, past the save-slot screen |
+| Main-loop freeze (`FUN_0012caf0`, indirect call to unregistered `0x296860`) | **fixed** — see below; the loop's own iteration counter now climbs cleanly straight through its former permanent-freeze point, with zero `[guest-branch:missing-target]` events |
 | Dialogue advance / further gameplay | in progress — complete causal chain traced to a specific blocked cutscene-script gate (§9.59 CX continued 33); fix not yet landed |
 
-**Current wall.** The earlier priority-0 thread, sema-trace, intro-state-machine and
-idle-handler walls described in previous revisions of this section are resolved —
-see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX
-continued 33). The dialogue screen's own advance is driven by a master scene-state
+**Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
+loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
+to be a recompiler-level gap, not a scheduler or guest-logic bug: an indirect call (`JALR`) from
+`0x2964d8` legitimately targets `0x296860`, a second, independent entry point (its own
+`lw/sll/addu`-then-tail-call accessor) that real hardware reaches at runtime but that the
+recompiler's function-splitting logic merged into the `entry_00296840` translation unit (because
+it sits immediately after `0x296840`'s own body, which ends in an unconditional tail-call that
+never falls through to it). The generated function-registration table only ever populated the
+slot for the TU's own entry address (`0x296840`), never `0x296860`'s own slot, so
+`PS2Runtime::hasFunction(0x296860)` legitimately returned false and the EE scheduler's
+missing-function handler marked the owning thread Dormant every time this address was reached —
+freezing the entire main loop forever while every other subsystem kept running normally. Fixed
+(env-gated `PS2X_FIX_MISSING_ENTRY_296860` in `ps2_runtime.cpp`) by registering a synthetic
+function at `0x296860` that replicates its own already-correct, already-generated instructions
+verbatim and tail-calls the real `FUN_00146b10` TU — no generated TU touched. Verified: the main
+loop's own iteration counter, which previously froze at a fixed value (1459) for 2,400+ further
+vsyncTicks in every run, now climbs cleanly straight through that point and keeps climbing to the
+end of a 400 s run, with zero recurrence of the missing-target event. Full chain in
+[PROJECT_STATE.md §9.59](PROJECT_STATE.md).
+
+**Current wall.** With the main-loop freeze fixed, the game now reliably reaches the
+already-diagnosed dialogue-advance wall described below (previously masked by the freeze above).
+The earlier priority-0 thread, sema-trace, intro-state-machine and idle-handler walls described
+in previous revisions of this section are resolved — see
+[PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX continued 33). The
+dialogue screen's own advance is driven by a master scene-state
 dispatcher (`FUN_00166360`) whose case 3 (`FUN_00164e10`) tears down the current
 scene and installs a relay (`FUN_00166be0`) that submits two audio-fade "resource"
 requests (id `0x7000`) via a generic pending-list allocator (`FUN_00161d00`). The

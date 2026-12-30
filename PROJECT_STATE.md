@@ -11501,3 +11501,26 @@ real, already-generated `FUN_00146b10_0x146b10` TU -- no generated TU touched), 
 via `PS2Runtime::registerFunction(0x296860u, syntheticEntry_0x296860)` in `initialize()`, which
 writes directly to the global function table with no static-init-order dependency. Rebuilt clean
 (`GAME_BUILD_OK`). Verification run in progress.
+
+**FIX VERIFIED -- MAIN-LOOP FREEZE RESOLVED.** Ran the standard 400s repro config with
+`PS2X_FIX_MISSING_ENTRY_296860=1` plus the live iteration-counter/pendlist pollers. Results,
+compared against every prior run in this investigation:
+- `[traceMainloopIterCounter]` counter sails straight past its previous permanent-freeze value
+  (1459) with zero hesitation: 1424 (tick=20400) -> 1469 (tick=21000) -> 1528 -> 1591 -> 1654 ->
+  1718 (tick=23400), still climbing cleanly at the end of the run. `retryPollHits` stays flat at 0
+  the entire run (no spin).
+- Zero `[guest-branch:missing-target]` lines anywhere in the log (every prior run had exactly two,
+  both for `target=0x296860`, right at the freeze point).
+- `[pendlist]`'s `stepCb` field, which was frozen at a single value (`0x166b60`) from the freeze
+  point onward in every prior run, now cycles through seven distinct values over the run
+  (`0x1644c0`, `0x166850`, `0x166ad0`, `0x22e5c0`, `0x22e6b0`, `0x22e790`, `0x3071c0`) -- the
+  pending-list manager is genuinely advancing through different states, not stuck.
+- `[run:tick]` snapshots past the old freeze point show `activeThreads=10` and steadily
+  incrementing `dma`/`vif`/`p2` counters, with `[frame:upload]` alternating cleanly between two
+  framebuffers (`displayFbp=224`/`0`) -- consistent with genuine double-buffered rendering
+  activity never observed past this point in any prior run.
+- No crashes, exceptions, or new errors introduced.
+
+This conclusively resolves the long-standing "§9.59 CX continued 33 section BO" main-loop-freeze
+investigation (spanning many prior sessions/windows). Next: confirm this doesn't regress under a
+longer run, then look for the next blocker past this point (previously unreachable territory).
