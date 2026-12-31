@@ -11875,3 +11875,32 @@ call (during boot/init) that bound this client to a specific IOP server id, to i
 real PS2 SDK module this is (audio/MPEG/decompression are the common async-job users in this kind
 of job-queue pattern) -- knowing the module tells us the real expected response shape, making a
 targeted stand-in fix (fake just that module's expected write-back) feasible instead of guessing.
+
+**§9.59 CX continued 34, round 11: confirmed this runtime has real (not stub) IOP infrastructure,
+and confirmed the specific module this job needs is not one of the three implemented.** Traced
+the transfer-completion hook that `sceSifSetDma` already calls unconditionally
+(`PS2IopTransport::notifyTransfer` -> `PS2Runtime::notifyIopSifTransfer` -> `IopSubsystem::
+onSifTransfer`, `ps2recomp/ps2xIOP/src/iop_subsystem.cpp`) -- this project has a genuine,
+non-trivial IOP subsystem (`ps2xIOP`) with a module manager, an "emulator" layer, and per-module
+HLE "services" reachable via `sceSifBindRpc`/`sceSifCallRpc` sids. Exactly three HLE services are
+registered (`iop_subsystem.cpp`: `createMcservService`, `createDbcmanService`,
+`createLibSdService` -- memory card, an unidentified "dbcman", and the sound library). `libsd.cpp`
+confirms its own sid is a hard constant `kLibSdSid = 0x80000701u`, handled only via `handleRpc`
+(the real `sceSifBindRpc`/`sceSifCallRpc` kernel-syscall path) -- not via raw `onSifTransfer`. This
+game's own job-queue RPC client (the generic `FUN_0010c068` helper, confirmed via `get_xrefs_to`
+to have **102 call sites** across a huge address range -- a shared, game-wide SIF RPC helper, not
+a module-specific one) bypasses the kernel `sceSifCallRpc` syscall entirely and drives
+`sceSifSetDma` directly, passing a sentinel first argument (`0xffffffff8000000a`, from
+`FUN_0010b5d0`'s hard-coded first parameter) that does not match `kLibSdSid` or any other known
+constant found so far -- so this specific call never reaches `IopSubsystem::handleRpc` at all, and
+`onSifTransfer`'s generic per-transfer hook (the only thing this game's raw-DMA client path would
+ever reach) has no case for it either. **Confirmed: the real IOP-side server this job's RPC
+(cmd `0x10013`, destination IOP address `0x669e0` per the earlier sema trace) is meant to reach
+is not one of this project's three implemented HLE services.** `FUN_0010c068`'s own 102 call
+sites make it a generic, whole-game SIF helper -- the actual server id is set per-client at BIND
+time, not visible from this helper itself; the client this specific job uses is allocated from the
+pool at `0x32e400` and reached via `FUN_0010b9f0`, but its own bind call (which would reveal the
+real sid) has not yet been traced. Next step: trace client `0x3691b0`'s own bind/init call (not
+the generic SIF helper) to find the real server id, which is the last piece needed before any
+targeted fix (new HLE service, or a narrowly-scoped "treat this sid as always-succeeds" patch)
+can be attempted without guessing.
