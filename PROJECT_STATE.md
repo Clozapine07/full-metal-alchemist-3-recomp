@@ -11974,3 +11974,73 @@ full 900s window. Next step: characterize what this repeating cycle actually rep
 (dialogue advancing line-by-line is the leading hypothesis, given the handler sequence matches
 the same dialogue-relay chain `0x166be0`/`0x164e10` documented in CX continued 33) and look for
 either genuine end-of-content/menu transitions or the next structural blocker further in.
+
+**§9.59 CX continued 34, round 14: added `PS2X_SCREENSHOT_EVERY_TICKS` (raylib `TakeScreenshot`
+every N ticks) to directly observe the visible frame instead of inferring progress from handler
+PCs and counters -- and it shows the frame is genuinely FROZEN (pixel-identical dialogue-box
+content across ticks 4000+ apart) despite the handler PC cycling and the `dma` counter still
+climbing.** Also disproved a hypothesis: generated `pad_script_extended.txt` (same cadence as
+`pad_script.txt`, extended from tick=27228 out to tick=300000) to rule out "ran out of scripted
+confirm-presses" as the explanation -- the cycle persisted identically with continuous fresh
+input, so that is not the cause. Initially suspected this was the already-documented `id=0x7000`
+pending-list gate from CX continued 33 (`FUN_002309b0`: `if (FUN_00161090(0x7000)==0) advance`,
+gated open forever because `FUN_00161d00`'s id=0x7000 creation call hardcodes its 5th argument to
+0) and added a call-site-scoped force (`PS2X_FORCE_161090_7000_EMPTY`, scoped to
+`targetPc==0x161090 && a0==0x7000 && ra==0x2309d0`) -- but a dedicated entry-probe on
+`FUN_002309b0` itself (`PS2X_TRACE_2309b0`) got **zero hits** in a 900s run, and a broader trace
+on every `FUN_00161090` call with `a0` in `{0x110,0x2010,0x2011,0x10,0x7000}`
+(`PS2X_TRACE_161090_7000`/`PS2X_TRACE_161090_CALLS`) also got zero hits -- `FUN_002309b0` is
+simply never reached on this boot path, so that hypothesis is **disproved** for the frozen frame
+observed here (the force itself is harmless/inert and left in the code, scoped narrowly enough
+not to affect anything else).
+
+**§9.59 CX continued 34, round 15: found the REAL cause of the repeating cycle and fixed a third
+instance of it -- a third, previously-unfixed call site for the same `FUN_00163740(0x10)`
+pending-count gate documented in CX continued 33 section BO.** Decompiled the scene dispatcher
+chain directly instead of continuing to guess: `FUN_00166360` (the function installed as
+`handler`) is itself a 16-bit sub-state machine over a field at its-own-object-plus-2 (cases
+0-0xe). Discovered via `PS2X_TRACE_166360_CALLS` (pre-existing, already in the tree) that the
+*real* active object this dispatch runs on is `0x488f30`, not the `0x488f00` object the
+`PS2X_SCENE_WATCH` "G" pointer resolves to (a separate, genuinely-idle sibling instance) --
+explains why a new, dedicated `G+2` substate probe added this round
+(`PS2X_TRACE_166360_SUBSTATE`) saw it permanently stuck at case 0 while `0x488f30` was actually
+cycling the whole time. With `0x488f30` traced directly, the real sequence is: case 0
+(`FUN_00166120`, forced into its teardown branch every call by the existing
+`PS2X_FORCE_NODE90_BIT08_REAL`) -> case 3 (`FUN_00164e10`, which on its own internal `+4==4`
+branch calls `FUN_00161240(0x166be0)`, genuine forward progress, not a bug) -> `FUN_00166be0`
+(calls `FUN_0027c2e0`, the same id=0x7000-descriptor-creating function from round 14's
+disproved-for-this-path hypothesis, for an unrelated purpose here) -> `FUN_00166b60` (checks
+`FUN_00163740(0x10)`, already force-fixed at its call site `ra=0x166b78`) -> `FUN_00166ad0` --
+decompiled and disassembled this function fresh, and it has **its own, third, previously-unfixed
+call site of the exact same `FUN_00163740(0x10)` gate**: `jal 0x163740` at `0x166ae0` with
+`li a0,0x10` in its delay slot, return address `0x166ae0+8=0x166ae8`. Failing this gate doesn't
+halt anything outright -- `FUN_00166ad0` just returns 0 instead of installing a new handler, so
+the *current* handler (`0x166ad0` itself) stays installed and gets silently re-polled next tick,
+which is exactly the repeating-handler-PC symptom under investigation since round 13. Added
+`getRegU32(ctx,31)==0x00166ae8u` to the existing `PS2X_FORCE_161090_10_EMPTY` force (now covers
+three call sites: `0x166b78`, `0x166a10`, `0x166ae8`). **Verified via a 900s run (`round15a`):
+280 `[scene]` transitions in the same window the prior (two-site) fix produced far fewer (89 in
+`fix294ed0`) -- the cycle period dropped from ~2800-4000 ticks to ~680-720 ticks, a genuine ~4x
+speedup -- with zero `[guest-branch:missing-target]` events (no regression).** Screenshots from
+this run, however, confirm the *visible* dialogue content is still the exact same frame every
+pass (an interspersed blank "teardown" frame, then back to the identical dialogue-box pixels) --
+the third-gate fix is real, verified progress on this specific stall mechanism, but it is not yet
+the thing gating new dialogue content onto the screen. **Tested the natural follow-on hypothesis
+and disproved it**: since `PS2X_FORCE_NODE90_BIT08_REAL` unconditionally forces case 0's
+teardown branch on *every* call (bypassing its own legitimate `sVar1`-driven dialogue-display
+logic entirely), disabling it was tested to see whether the real, now-better-fixed boot path could
+satisfy case 0's actual exit conditions on its own. Result: boot takes a longer, different route
+(`0x3071c0 -> 0x22a660 -> ... -> 0x22e790 -> ... -> 0x166e50 -> 0x166b60 -> 0x166ad0 -> 0x166a00 ->
+0x166850 -> 0x166360`) reaching the same `0x166360` case 0 only once, at tick=17050, then getting
+**permanently stuck there** (14 total calls to the real `0x488f30` object, every one reading
+`+2=0,+4=0`, zero further activity for the remaining ~783s of a 900s run) -- worse than the
+force-enabled cycle, and with two new `[guest-branch:missing-target]` events appearing on this
+alternate path (`source=0x182c74 target=0x2c54f0`, an unrelated vtable dispatch not reached when
+the force is enabled). **Conclusion: `PS2X_FORCE_NODE90_BIT08_REAL` remains necessary** -- case
+0's real exit conditions (an `FUN_002342d0()` check, two bit flags on `+0x92`/`+0x93`, a byte at
+`+0x7a`, or its own internal `FUN_00136d80()`-gated sub-progression) are never satisfied by this
+environment's IOP/HLE stubs even on the more-fixed boot path, consistent with every other stall
+in this investigation being a genuine missing real-IOP-completion signal. Next step: the actual
+new-dialogue-content gate is somewhere in case 0's own internal `sVar1` branches (or in whatever
+decides `FUN_00136d80()`'s return value) -- these were bypassed entirely by the teardown force
+and have not yet been decompiled/traced directly; that is the next concrete target.
