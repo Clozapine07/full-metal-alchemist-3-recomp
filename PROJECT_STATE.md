@@ -12246,3 +12246,28 @@ reached in this entire investigation to date: boot -> dialogue intro -> title sc
 **new game confirmed -> into the actual story/gameplay dialogue sequence.** Next target: continue
 tracing forward through this new sequence the same way as the original intro, watching for
 whatever its own next wall turns out to be.
+
+**§9.59 CX continued 34, round 23: long-horizon stability verification of the full chain.** Ran a
+3600s verification (`round23storylong`) of the complete round-16-through-22 fix set together, to
+check that the new story-dialogue path (round 22) holds up over a much longer run rather than
+regressing or looping back to the title screen the way the pre-round-21 boot path did. **Result:
+fully stable** -- 1384 total `[scene]` transitions over the full run, reaching tick ~213895, zero
+`[guest-branch:missing-target]` events, zero crashes. The scene dispatcher transitioned into the
+story dialogue once (as in round 22) and never looped back to the title/menu handler families
+again for the remainder of the run -- a materially different, better outcome than the
+pre-round-21 boot path, which (per round 20) cycled back into the title screen repeatedly. The
+dialogue-advance cycle (`0x166360 -> 0x166be0 -> 0x166b60 -> 0x166ad0 -> 0x166850 -> 0x166360`)
+continues to run cleanly throughout, confirming the round-16/17/18/20 fixes generalize correctly
+to this new, independent invocation of the dialogue system (new `writerPc` call sites such as
+`0x293c10` appear throughout, confirming it is genuinely the new sequence, not the old one). A
+new handler, `0x166a80`, appears in this run's unique-handler set for the first time -- not yet
+investigated, noted for a future round. Screenshots confirm the dialogue box continues rendering
+correctly (same UI layout as the original intro, as expected -- it is the same shared rendering
+component). This closes out the current investigation arc on a strong, stability-verified note:
+the full boot-to-gameplay chain (boot -> intro dialogue -> title screen -> menu -> new game ->
+story dialogue) is reproducible and stable across a long run. Remaining open items, all previously
+deferred rather than guessed at: the real (non-timeout, non-forced) completion signals for the
+dialogue-box's outer teardown, the title screen's Start-press gate, and the menu's confirm gate
+are all still believed to live inside the same general-purpose text/scene bytecode interpreter
+(`FUN_00233fb0`, opcode table at `0x31dad0`) and remain the next deep-investigation target;
+`0x166a80` is a newly-observed handler not yet decompiled.

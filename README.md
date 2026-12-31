@@ -498,6 +498,7 @@ body extends past it and that failure disappears.
 | Menu screen (alchemy-circle background, selectable options) | **reached** — see below; deepest point in this investigation to date: boot → dialogue intro → title screen → menu screen, zero regressions |
 | Menu confirm-selection gate (`+0x1c` on the menu object inside `FUN_0022e000`) | **fixed** — see below; scoped force routes into the NEW GAME flow (no save data present), and the scene dispatcher transitions into a genuinely new dialogue/story sequence (`0x166e50`, the dialogue system's own "new sequence" setup entry point, seen only once before at the very start of boot) |
 | Actual story/gameplay dialogue sequence (post-new-game) | **reached** — see below; deepest point in this investigation to date: boot → dialogue intro → title screen → menu → new game confirmed → story dialogue sequence, zero regressions |
+| Long-horizon stability of the full boot-to-gameplay chain | **verified** — see below; a 3600s run of the complete fix set reaches tick ~213895 with 1384 scene transitions, zero `[guest-branch:missing-target]` events, zero crashes, and never loops back to the title/menu screens once it reaches the story dialogue |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -633,8 +634,17 @@ a different part of the binary is now driving the dialogue system. Zero regressi
 deepest point reached in this investigation to date: boot → dialogue intro → title screen → menu
 → new game confirmed → story/gameplay dialogue sequence.
 
+**Verified: the full boot-to-gameplay chain is stable over a long run.** A 3600s run of the
+complete round-16-through-22 fix set reaches tick ~213895 with 1384 scene transitions, zero
+`[guest-branch:missing-target]` events, and zero crashes — and critically, once it reaches the
+story dialogue it never loops back to the title/menu screens again, unlike the pre-round-21 boot
+path (round 20), which repeatedly cycled back to the title screen. This confirms the round-16
+through round-22 fixes generalize correctly rather than being a one-off.
+
 **Current wall.** Continuing to trace forward through this new story sequence the same way as the
-original intro — watching for whatever its own next wall turns out to be. Separately, three
+original intro — watching for whatever its own next wall turns out to be; a new handler,
+`0x166a80`, appeared for the first time in the long run and has not yet been investigated.
+Separately, three
 earlier design debts remain open and deferred rather than guessed at: the dialogue-box's own outer
 teardown is still driven by a pragmatic cycle-count timeout rather than a traced signal, the title
 screen briefly cycled through a recurring dialogue/title-screen outer loop before being fixed, and
