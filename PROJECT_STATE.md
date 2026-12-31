@@ -11715,3 +11715,18 @@ this specific channel by a one-time setup routine), rather than a flag some job 
 thread was supposed to clear? Widened the `FUN_00153d40` hook to catch it from ANY call site
 (dropped the `sourcePc` filter) to settle, once and for all, whether that function runs even once
 anywhere in this boot sequence. Rebuilt clean (`GAME_BUILD_OK`); run pending.
+
+**§9.59 CX continued 34 continued yet further still: `FUN_00153d40` confirmed to never run at all
+(0 hits, any call site, full run) -- and re-reading the type==1/state==1 branch found the real
+setter candidate I'd missed twice already.** There is NO return or goto between
+`FUN_00153c60(...); state++;` (state 1->2, after `FUN_00153020` reports not-busy) and the
+IMMEDIATE, SAME-TICK fall-through into the `FUN_00153bf0` busy-check -- meaning the single real
+`trace153020Return` hit (`vsyncTick=2932`, `returnV0=0`) recorded three rounds ago WAS this exact
+job's own state 1->2 transition, not an unrelated earlier job as wrongly concluded at the time.
+Decompiled `FUN_00153c60`: `if (*(int*)(tagParam*8+0x36c544) != 0) { enqueue cmd 0x10013 into the
+same ring buffer/sema pair as FUN_00153d40; }` -- it only fires a notification when the flag is
+ALREADY set, and never writes to it itself (so it's not a setter either, just a second consumer-
+notifier gated on the same condition). Added a hook on its one real call site
+(`targetPc=0x153c60`, `sourcePc=0x16068C`) to confirm it actually runs and enqueues for this job,
+and to capture `$gp` from a second independent source (in case `FUN_00153d40`'s capture point is
+unreachable for an unrelated reason). Rebuilt clean (`GAME_BUILD_OK`); run pending.
