@@ -12220,3 +12220,29 @@ deepest point reached in this entire investigation: boot -> dialogue intro -> ti
 **menu screen**. Next target: what `0x22e000` is waiting on, and whether the existing pad script
 (designed for dialogue-advance confirm-presses) can also drive a genuine menu selection, or
 whether menu navigation needs its own traced input gate.
+
+**§9.59 CX continued 34, round 22: MAJOR MILESTONE -- the menu confirm gate found and fixed, and
+the game enters its actual story/gameplay sequence.** Decompiled `FUN_0022e000` (the menu's idle
+handler): it reads a per-object "menu action" field at `+0x1c` -- `2` means "confirm the
+highlighted option" (branches on `FUN_0022f540(0x50)`: `0` means no existing save data, routes to
+a NEW GAME flow via `FUN_00161220(0x22ddf0,0x22ddb0)`; nonzero means existing save data, routes to
+a LOAD GAME flow via `0x22ddd0`), `1` means "cursor moved" (installs `0x22e800`). Nothing writes
+`+0x1c` yet (same still-unidentified class of gate as everything else this session), so forced it
+directly at `FUN_0022e000`'s entry on the real object (`PS2X_FORCE_MENU_CONFIRM`) -- safe to force
+unconditionally here, unlike the round-15/16 `BIT08_REAL` mistake, because this function only
+acts once per installation (whichever branch fires installs a new handler, so the body never runs
+again for this object). On a fresh boot with no save data this legitimately takes the NEW GAME
+branch. **Verified via a 900s run (`round22menuconfirm`): the scene dispatcher transitions
+`0x22e000 -> 0x166e50 -> 0x166360`** -- `0x166e50` is the dialogue system's own "set up a new
+sequence" entry point, previously seen only once before in this entire investigation, at the very
+start of boot, confirming this is a genuinely new, independent dialogue/story sequence being
+initialized, not the original intro replaying. The existing round-16/17/18/20 dialogue-advance
+machinery (all still active and unmodified) picked it up immediately and began cycling it exactly
+as designed, with new `writerPc` call-site values (`0x293c10`, `0x13292c`) appearing for the first
+time in this session's logs -- further structural confirmation that a different part of the
+binary is now driving the dialogue system than before. Zero `[guest-branch:missing-target]`
+regressions, zero crashes, 336 scene transitions over the full run. This is the deepest point
+reached in this entire investigation to date: boot -> dialogue intro -> title screen -> menu ->
+**new game confirmed -> into the actual story/gameplay dialogue sequence.** Next target: continue
+tracing forward through this new sequence the same way as the original intro, watching for
+whatever its own next wall turns out to be.

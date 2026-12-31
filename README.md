@@ -496,6 +496,8 @@ body extends past it and that failure disappears.
 | Dialogue sequence boots through to a correctly-rendering title screen | **milestone** — see below; the scene dispatcher reaches the game's title/logo screen (real "Fullmetal Alchemist 3" logo and character artwork, normal fade idle animation), zero `[guest-branch:missing-target]` events, zero crashes |
 | Title screen's own "Start pressed" gate (`FUN_00154e10(0) & 8` inside `FUN_0022e6b0`) | **fixed** — see below; scoped force at the exact call site, and the game reaches a brand-new, never-before-seen handler (`0x22e670`) and a genuine, animated menu screen |
 | Menu screen (alchemy-circle background, selectable options) | **reached** — see below; deepest point in this investigation to date: boot → dialogue intro → title screen → menu screen, zero regressions |
+| Menu confirm-selection gate (`+0x1c` on the menu object inside `FUN_0022e000`) | **fixed** — see below; scoped force routes into the NEW GAME flow (no save data present), and the scene dispatcher transitions into a genuinely new dialogue/story sequence (`0x166e50`, the dialogue system's own "new sequence" setup entry point, seen only once before at the very start of boot) |
+| Actual story/gameplay dialogue sequence (post-new-game) | **reached** — see below; deepest point in this investigation to date: boot → dialogue intro → title screen → menu → new game confirmed → story dialogue sequence, zero regressions |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -617,19 +619,31 @@ screenshot ~4000 ticks later shows the same options tilted mid-animation, not a 
 zero `[guest-branch:missing-target]` regressions. This is the deepest point reached in this
 investigation to date: boot → dialogue intro → title screen → menu screen.
 
-**Current wall.** The scene dispatcher settles on one handler (`0x22e000`) at the menu screen for
-the remainder of each run — consistent with idling at the menu waiting for a selection, not a
-stall, but what it is specifically waiting on, and whether the existing pad script (designed for
-dialogue-advance confirm-presses) can also drive a genuine menu selection, has not yet been
-investigated — that is the next concrete target. Separately, two earlier design debts remain
-open and deferred rather than guessed at: the dialogue-box's own outer teardown is still driven by
-a pragmatic cycle-count timeout rather than a traced signal, and the title screen briefly cycled
-through a recurring dialogue/title-screen outer loop before this round's fix broke it out of that
-loop — both were tracked toward the same general-purpose text/scene bytecode interpreter
-(`FUN_00233fb0`, dispatching through a 15+ entry opcode jump table at `0x31dad0`), a materially
-deeper investigation than any single flag traced so far. The earlier priority-0 thread, sema-
-trace, intro-state-machine and idle-handler walls described in previous revisions of this section
-are resolved — see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX
+**Milestone: the menu confirm gate found and fixed, reaching the actual story/gameplay dialogue
+sequence.** The menu's idle handler (`FUN_0022e000`) reads a per-object "menu action" field
+(`+0x1c`) that nothing yet writes — forced it directly at the function's entry (safe here because
+the function only runs once per installation) to take the legitimate NEW GAME branch (no save
+data present on a fresh boot). The scene dispatcher then transitions `0x22e000 -> 0x166e50 ->
+0x166360` — `0x166e50` is the dialogue system's own "set up a new sequence" entry point, seen only
+once before in this entire investigation, at the very start of boot — confirming this is a
+genuinely new, independent story/dialogue sequence, not the original intro replaying. The
+existing dialogue-advance machinery picked it up immediately with zero changes needed, and new
+call-site values never seen before in this session's logs appear alongside it, further confirming
+a different part of the binary is now driving the dialogue system. Zero regressions. This is the
+deepest point reached in this investigation to date: boot → dialogue intro → title screen → menu
+→ new game confirmed → story/gameplay dialogue sequence.
+
+**Current wall.** Continuing to trace forward through this new story sequence the same way as the
+original intro — watching for whatever its own next wall turns out to be. Separately, three
+earlier design debts remain open and deferred rather than guessed at: the dialogue-box's own outer
+teardown is still driven by a pragmatic cycle-count timeout rather than a traced signal, the title
+screen briefly cycled through a recurring dialogue/title-screen outer loop before being fixed, and
+the menu's own gate used an unconditional force rather than a traced writer — all three were
+tracked toward the same general-purpose text/scene bytecode interpreter (`FUN_00233fb0`,
+dispatching through a 15+ entry opcode jump table at `0x31dad0`), a materially deeper
+investigation than any single flag traced so far. The earlier priority-0 thread, sema-trace,
+intro-state-machine and idle-handler walls described in previous revisions of this section are
+resolved — see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX
 continued 34). The previously-documented `0x7000` pending-list wall (`FUN_00161d00`'s hardcoded
 `param_5=0` preventing `FUN_00161090(0x7000)` from ever returning 0, gating `FUN_002309b0`'s
 script-advance) remains accurately diagnosed for whatever boot path originally reached it, but is
