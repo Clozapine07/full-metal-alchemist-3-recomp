@@ -11730,3 +11730,25 @@ notifier gated on the same condition). Added a hook on its one real call site
 (`targetPc=0x153c60`, `sourcePc=0x16068C`) to confirm it actually runs and enqueues for this job,
 and to capture `$gp` from a second independent source (in case `FUN_00153d40`'s capture point is
 unreachable for an unrelated reason). Rebuilt clean (`GAME_BUILD_OK`); run pending.
+
+**§9.59 CX continued 34, round 6: `FUN_00153c60` ALSO got zero hits despite `FUN_00153020` and
+`FUN_00153bf0` both firing at the exact same `vsyncTick=2943`, with `FUN_00153c60`'s call site
+sitting directly between them in the generated code -- a genuine contradiction that sent this
+round down a long dead-end chasing a phantom bug in my own hook before finding the right tool for
+the job.** Re-verified the generated TU byte-for-byte (`FUN_00160320_0x160320.cpp:1060-1074`):
+`label_160688` unconditionally reads `workingPtr`/`tagParam` and calls
+`dispatchGuestBranch(..., 0x153C60u, 0x16068Cu, 0x160694u, ...)` -- textually identical in
+structure to the working `FUN_00153bf0` hook right next to it. Chased several wrong leads before
+settling: confirmed no `[guest-branch:missing-target]` events fired at all in the run (ruling out
+the missing-function-registration class of bug that caused root cause #1); confirmed
+`FUN_00153c60`'s generated TU exists and that `recomp_out_r5900/register_functions.cpp` (the real
+master registration file -- distinct from `ps2xRuntime/src/runner/register_functions.cpp`, which
+only declares the table) does register it, three times over, at `g_ps2RecompiledFunctionTable`
+slots `85782`/`85797`/`85832` (all three resumption points of the same physical function, same
+pattern as `FUN_00160320`'s own internal labels) -- so `hasFunction(0x153c60)` is genuinely true
+and dispatchGuestBranch has no early-exit reason to skip it. Rather than keep adding ad hoc hooks
+to chase a bug that might be in the hook itself, switched to the runtime's own purpose-built
+`PS2X_BRANCH_WATCH` diagnostic (already in `dispatchGuestBranch`, documented as answering exactly
+"is this function ever reached, and from where" without touching generated TUs) to settle whether
+`0x153c60`/`0x153d40` are ever reached, independent of any of this round's own instrumentation.
+Run pending.
