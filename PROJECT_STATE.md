@@ -12190,3 +12190,33 @@ regress anything verified so far (zero new missing-target events, zero crashes, 
 cycle every time) -- it refines what "reaching the title screen" means (a real, stably-rendering
 screen the boot sequence correctly reaches and idles on) without overstating it as forward
 progress into gameplay.
+
+**§9.59 CX continued 34, round 21: MAJOR MILESTONE -- found and fixed the title screen's real
+"Start pressed" gate, and the game reaches a genuine menu screen.** Decompiled the title screen's
+own idle handler, `FUN_0022e6b0` (the one with the long dwell in every prior round's trace): on a
+countdown timer expiring it toggles a global flag and switches between `0x22e580`/`0x22e630`
+(confirmed as the fade-in/fade-out animation driver observed since round 19); independently, if a
+"not already transitioning" field is clear AND `FUN_00154e10(0) & 8` is nonzero, it plays a sound
+(`FUN_0017c9f0`), sets a transitioning flag, and installs a brand-new handler, `0x22e670`, never
+seen in any run this session -- this is the real "player pressed Start" check, structurally
+unlike every other gate fixed so far. `FUN_00154e10` reads a per-pad-index, high-level button-
+state struct at absolute address `0x36c690` (164 call sites across the binary -- confirmed via
+`get_function_xrefs` to be a general-purpose reader, not itself a single gate); tracing its real
+writer (presumably the game's own per-frame input-processing code, reading from the same emulated
+SIO2/pad buffer `PS2X_PAD_SCRIPT` already drives) was set aside as out of scope, matching the
+bytecode-interpreter deferral in round 19. Instead, scoped a force at the exact call site via
+disassembly: `jal 0x154e10` at `0x22e734` inside `FUN_0022e6b0`, return address `0x22e73c`, result
+ANDed with `0x8` immediately after return -- `PS2X_FORCE_154E10_BIT8`. **Verified via a 900s run
+(`round21startpress`): `handler=0x22e670` appears for the first time ever, followed by a
+never-before-seen linear sequence `0x22e670 -> 0x22e290 -> 0x22e220 -> 0x22e1d0 -> 0x22e0c0 ->
+0x22e000`, with zero `[guest-branch:missing-target]` regressions.** Screenshots confirm this is a
+genuine **menu screen**: an alchemy-circle background (thematically correct for the series) with
+two selectable, highlighted menu options and a status banner, with a second screenshot
+~4000 ticks later showing the same two options now tilted/animated (a 3D menu-transition effect),
+confirming live, responding menu logic rather than a frozen frame. The scene dispatcher settles on
+`handler=0x22e000` for the remainder of the run (consistent with "idling at the menu, waiting for
+a selection" rather than a stall -- no missing-target events or crashes accompany it). This is the
+deepest point reached in this entire investigation: boot -> dialogue intro -> title screen ->
+**menu screen**. Next target: what `0x22e000` is waiting on, and whether the existing pad script
+(designed for dialogue-advance confirm-presses) can also drive a genuine menu selection, or
+whether menu navigation needs its own traced input gate.

@@ -494,7 +494,8 @@ body extends past it and that failure disappears.
 | Two more single/few-call-site global confirm-flag gates (`FUN_002342d0`, `FUN_002342e0`) + a fourth `0x10`-gate call site | **fixed** — see below; the dialogue-advance state machine now completes a full `0->1->2->3->4->0` cycle repeatedly and new visible text content was confirmed via screenshots for the first time |
 | Outer scene-teardown never re-firing once the inner advance logic ran correctly | **mitigated** — see below; a timeout safety net lets the outer teardown fire every few inner cycles, and the scene now cycles through genuine fade-out/fade-in dialogue transitions with visibly different content, 222 scene transitions vs. ~28 before, zero `[guest-branch:missing-target]` events |
 | Dialogue sequence boots through to a correctly-rendering title screen | **milestone** — see below; the scene dispatcher reaches the game's title/logo screen (real "Fullmetal Alchemist 3" logo and character artwork, normal fade idle animation), zero `[guest-branch:missing-target]` events, zero crashes |
-| Advancing past the title screen into gameplay | not yet working — see below; a longer 3600s run shows the boot sequence settles into a stable, repeating outer loop between a short dialogue segment and the title screen rather than advancing past it; the forced/timeout signals introduced this session unblock internal cycling but are confirmed not to be the game's genuine "player pressed Start" signal |
+| Title screen's own "Start pressed" gate (`FUN_00154e10(0) & 8` inside `FUN_0022e6b0`) | **fixed** — see below; scoped force at the exact call site, and the game reaches a brand-new, never-before-seen handler (`0x22e670`) and a genuine, animated menu screen |
+| Menu screen (alchemy-circle background, selectable options) | **reached** — see below; deepest point in this investigation to date: boot → dialogue intro → title screen → menu screen, zero regressions |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -604,26 +605,35 @@ fade-in/fade-out idle animation cycle, zero `[guest-branch:missing-target]` even
 crashes over the full run. This is the single biggest jump in boot progress in this investigation
 to date.
 
-**Current wall: the title screen is a recurring outer loop, not (yet) a one-way advance into
-gameplay.** A much longer 3600s run shows the boot sequence does not advance past the title
-screen — it settles into a stable, repeating outer cycle: a short dialogue-advance segment,
-followed by a long dwell on the title screen, dropping straight back into another dialogue
-segment, repeating indefinitely (confirmed at ticks ~3K, ~83K, ~175K and ~190K; 958 total scene
-transitions; zero missing-target events or crashes throughout). Screenshots from two different
-visits to the title-screen dwell are the same screen (same logo, same artwork, file sizes within
-0.02%), confirming this is genuinely the same screen recurring, not new chapter content. The
-forced/timeout completion signals this session introduced successfully unblock the dialogue and
-title state machines' internal cycling, but are confirmed **not** to be the game's genuine
-"player pressed Start" signal — that real trigger is still unidentified, most plausibly inside the
-same text/scene bytecode interpreter (`FUN_00233fb0`, dispatching through a 15+ entry opcode jump
-table at `0x31dad0`) flagged as the next concrete target — a materially deeper investigation than
-any single flag traced so far, deferred rather than guessed at. The earlier priority-0 thread,
-sema-trace, intro-state-machine and idle-handler walls described in previous revisions of this
-section are resolved — see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ
-through CX continued 34). The previously-documented `0x7000` pending-list wall (`FUN_00161d00`'s
-hardcoded `param_5=0` preventing `FUN_00161090(0x7000)` from ever returning 0, gating
-`FUN_002309b0`'s script-advance) remains accurately diagnosed for whatever boot path originally
-reached it, but is confirmed not to be the active gate on the current, more-fixed boot path.
+**Milestone: the title screen's real "Start pressed" gate found and fixed, reaching a genuine
+menu screen.** The title screen's idle handler (`FUN_0022e6b0`) turned out to check a structurally
+different gate than anything fixed so far — `FUN_00154e10(0) & 8`, a high-level, per-pad button
+state read (164 call sites across the binary; not itself a single traceable gate, so scoped a
+force at the exact call site instead, same pattern as every other fix this session). With it
+forced, the game reaches a handler (`0x22e670`) never seen before, then a never-before-seen linear
+sequence of five more new handlers, landing on a genuine, animated **menu screen** — an alchemy-
+circle background with two selectable, highlighted options, confirmed to be live (a second
+screenshot ~4000 ticks later shows the same options tilted mid-animation, not a frozen frame) —
+zero `[guest-branch:missing-target]` regressions. This is the deepest point reached in this
+investigation to date: boot → dialogue intro → title screen → menu screen.
+
+**Current wall.** The scene dispatcher settles on one handler (`0x22e000`) at the menu screen for
+the remainder of each run — consistent with idling at the menu waiting for a selection, not a
+stall, but what it is specifically waiting on, and whether the existing pad script (designed for
+dialogue-advance confirm-presses) can also drive a genuine menu selection, has not yet been
+investigated — that is the next concrete target. Separately, two earlier design debts remain
+open and deferred rather than guessed at: the dialogue-box's own outer teardown is still driven by
+a pragmatic cycle-count timeout rather than a traced signal, and the title screen briefly cycled
+through a recurring dialogue/title-screen outer loop before this round's fix broke it out of that
+loop — both were tracked toward the same general-purpose text/scene bytecode interpreter
+(`FUN_00233fb0`, dispatching through a 15+ entry opcode jump table at `0x31dad0`), a materially
+deeper investigation than any single flag traced so far. The earlier priority-0 thread, sema-
+trace, intro-state-machine and idle-handler walls described in previous revisions of this section
+are resolved — see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX
+continued 34). The previously-documented `0x7000` pending-list wall (`FUN_00161d00`'s hardcoded
+`param_5=0` preventing `FUN_00161090(0x7000)` from ever returning 0, gating `FUN_002309b0`'s
+script-advance) remains accurately diagnosed for whatever boot path originally reached it, but is
+confirmed not to be the active gate on the current, more-fixed boot path.
 
 ### Runtime fixes carried as local patches (`tools/patches/`)
 
