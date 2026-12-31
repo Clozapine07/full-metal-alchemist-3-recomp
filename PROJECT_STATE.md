@@ -11697,3 +11697,21 @@ properly instead of guessing again: added a one-shot hook on `FUN_00153d40`'s ow
 completion semaphore ids) and `uGpffff85bc`/`uGpffff85c0` (the ring buffer head/tail) using that
 captured value, so the exact sema id can be matched directly against the thread list above instead
 of inferred. Rebuilt clean (`GAME_BUILD_OK`); run pending.
+
+**§9.59 CX continued 34 continued yet further: the `0x16053C`-filtered hook got ZERO hits in a
+full run -- `FUN_00153d40` is not on this job's real completion path at all.** `gpcapture.err`
+confirms this cleanly: the job reaches completion (state 5, `DAT_00312314` populated, the type==1
+job proceeds) exactly as before, but `[trace153d40Call]`/`[153d40Globals]` never print once in the
+whole 700s run. That retires the producer/consumer-thread hypothesis as the mechanism for THIS
+SPECIFIC stuck flag -- `FUN_00153d40` genuinely never executes for this job, so it can't be what
+sets `busyFlag`. Re-examined the raw `traceAsyncQueue` dump from the thread-snapshot run and found
+the tell I'd missed: at `tick=1200`/`vsyncTick=75` -- essentially at boot, long before any job
+exists (`jobType=0x0`, `tagParam=0x0`) -- `busyFlag` already reads `0x1`. Since the dump computes
+`busyFlag` from whatever `tagParam` happens to hold at sample time, this was reading slot 0 of the
+`0x36c544` table, not slot 1 -- but it shows the table's slots start nonzero from the very first
+sample, before any job-specific setter could have run. That reframes the question: is `busyFlag=1`
+for tagParam=1 the table's *persistent default/uninitialized* state (never explicitly cleared for
+this specific channel by a one-time setup routine), rather than a flag some job set and a stalled
+thread was supposed to clear? Widened the `FUN_00153d40` hook to catch it from ANY call site
+(dropped the `sourcePc` filter) to settle, once and for all, whether that function runs even once
+anywhere in this boot sequence. Rebuilt clean (`GAME_BUILD_OK`); run pending.
