@@ -12360,3 +12360,33 @@ the deferred bytecode-interpreter investigation (`FUN_00233fb0`, opcode table at
 the direct, necessary next step, specifically to find the real (non-timeout) signal that currently
 stands in for `PS2X_FIX_DIALOGUE_LINE_TIMEOUT` and confirm whether removing/loosening the timeout
 unblocks genuinely new content.
+
+**§9.59 CX continued 34, round 27: MAJOR MILESTONE -- confirmed round 26's hypothesis; removing
+`PS2X_FIX_DIALOGUE_LINE_TIMEOUT` (now that round 25 fixed real pad-script input) lets the game
+advance for real, past the dialogue loop, into entirely new code.** Decompiled `FUN_00166360`
+(the master outer state dispatcher all `0x166xxx` handlers run under) and found its `case 10`:
+checks the forced bit `0x90&8` first (goes to outer-state 3, the same path our timeout forces),
+but otherwise calls `FUN_002342d0()` **directly, at a different, unscoped call site** than the one
+`PS2X_FORCE_2342D0_NONZERO` targets -- i.e. a second, genuine "has the player pressed confirm"
+check that reads real input and transitions to outer-state 2 on success. This is the real
+mechanism the round-18 timeout was pre-empting: with real confirm pulses now actually reaching the
+game (round 25's fix) but the timeout racing ahead and forcing the bit-3 bypass first, the game
+never got a chance to take this legitimate path.
+
+**Test:** ran `notimeouttest` (300 real seconds, `PS2X_UNCAPPED_FPS`, the full round-16-25 force
+set *minus* `PS2X_FIX_DIALOGUE_LINE_TIMEOUT`, real `PS2X_PAD_SCRIPT_FILE` input).  Result: the
+dialogue cycled through the same `0x166xxx` family as before but via genuinely-read confirm
+presses, then -- for the first time all session -- the EE left that address range entirely and
+landed in `FUN_001b5ef0` (0x1b5ef0-0x1b6013), a *different* generic opcode-dispatch loop (jump
+table at `PTR_LAB_00317540`, completely distinct from the dialogue interpreter's `FUN_00233fb0` /
+`0x31dad0` table) -- almost certainly a different game subsystem entirely (the address range
+0x1b5xxx has not been touched by any earlier investigation this session; plausibly the
+battle/field/cutscene engine that runs after story dialogue). The run then stalled with a frozen
+`pc=0x1b5c90 ra=0x1b5fe8` and frozen `dma`/`p1`/`p2` counters for the rest of the run -- a real
+stall, not a sampling artifact. 2 (pre-existing, benign) `[guest-branch:missing-target]` events,
+zero crashes. `0x1b5c90` itself is a tiny, un-named 6-instruction routine (`lw a1,8(a0); v1=*(a1+4);
+v1<<=2; v1=a1+v1; jr ra; sw v1,8(a0)` -- an iterator-advance step) called from `FUN_001b5ef0`'s own
+dispatch loop, which keeps calling it in a tight `do { ...; } while (lVar2 != 0)` as long as it
+keeps returning nonzero; the loop only breaks on a literal 0 opcode. This is new, uncharted
+territory -- the next concrete wall, and the clearest confirmation yet that real (non-forced,
+non-timeout-based) progress is possible and worth pursuing over more scoped forces.

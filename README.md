@@ -499,6 +499,7 @@ body extends past it and that failure disappears.
 | Menu confirm-selection gate (`+0x1c` on the menu object inside `FUN_0022e000`) | **fixed** — see below; scoped force routes into the NEW GAME flow (no save data present), and the scene dispatcher transitions into a genuinely new dialogue/story sequence (`0x166e50`, the dialogue system's own "new sequence" setup entry point, seen only once before at the very start of boot) |
 | Actual story/gameplay dialogue sequence (post-new-game) | **reached** — see below; deepest point in this investigation to date: boot → dialogue intro → title screen → menu → new game confirmed → story dialogue sequence, zero regressions |
 | Long-horizon stability of the full boot-to-gameplay chain | **verified** — see below; a 3600s run of the complete fix set reaches tick ~213895 with 1384 scene transitions, zero `[guest-branch:missing-target]` events, zero crashes, and never loops back to the title/menu screens once it reaches the story dialogue |
+| Real (non-timeout) dialogue advance, past the story-dialogue loop into a new subsystem | **milestone** — see below; removing the round-18 timeout safety net and using genuinely-working scripted pad input (not stale/oversized) lets the game advance for real, leaving the `0x166xxx` dialogue family entirely for a brand-new opcode dispatcher (`FUN_001b5ef0`), the deepest point reached to date |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -654,7 +655,27 @@ round-16-24 fix chain under the corrected setup over 300 uncapped real seconds (
 scripted (not stale) pad input, including real menu cursor-move behavior never observed before.
 Zero regressions, zero missing-target events. The chain is confirmed sound.
 
-**Current wall.** Continuing to trace forward through this new story sequence the same way as the
+**MILESTONE: real dialogue advance breaks past the story-dialogue loop into a new subsystem.** A
+much deeper probe (3.26M ticks) still showed zero new content, which pointed at the round-18
+timeout itself as the blocker rather than a lack of run time (it force-completes each dialogue
+line after only 3 cycles, which may race ahead of the real completion signal). Decompiled
+`FUN_00166360`, the master dispatcher every `0x166xxx` dialogue handler runs under: its `case 10`
+calls `FUN_002342d0()` at a second, unscoped call site — a genuine "did the player press confirm"
+check, separate from the one call site `PS2X_FORCE_2342D0_NONZERO` targets — and transitions
+forward on success. Removing `PS2X_FIX_DIALOGUE_LINE_TIMEOUT` and relying on real scripted confirm
+input (now genuinely working per the fix above) let the game take this real path: the dialogue
+cycled normally, then for the first time all session left the `0x166xxx` family entirely and
+entered `FUN_001b5ef0`, a different generic opcode-dispatch loop (its own jump table, distinct
+from the dialogue interpreter's) — plausibly a different game subsystem (battle/field/cutscene)
+reached for the first time. The run then stalled on a frozen `pc=0x1b5c90`/frozen DMA counters —
+a new, real wall, and the clearest evidence yet that pursuing real signals over scoped forces pays
+off with genuinely new content. 2 pre-existing benign missing-target events, zero crashes.
+
+**Current wall.** `FUN_001b5ef0`'s own dispatch loop (`do { ...; } while (lVar2 != 0)`, jump table
+at `PTR_LAB_00317540`) repeatedly calls a tiny 6-instruction handler at `0x1b5c90` (an
+iterator-advance step) without ever hitting its `0` terminator opcode — not yet decompiled in
+detail; next step is tracing this new dispatcher the same way the dialogue one was traced.
+Separately, continuing to trace forward through the story sequence the same way as the
 original intro — watching for whatever its own next wall turns out to be. (A new handler,
 `0x166a80`, was decompiled and clarified — it starts a short ~60-tick cosmetic delay that the
 round-18 timeout safety net benignly pre-empts; no fix needed.) Separately, three
