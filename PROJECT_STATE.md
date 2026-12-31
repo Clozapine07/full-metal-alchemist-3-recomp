@@ -12103,3 +12103,33 @@ advancing through many lines -- the next concrete target is determining what cau
 `FUN_00166360` dispatch to stop cycling back into this inner loop (i.e. what the genuine,
 non-forced exit from this whole sequence is supposed to be, and whether it corresponds to end of
 this dialogue box's content or a further, still-unidentified gate).
+
+**§9.59 CX continued 34, round 18: added a timeout safety net for the outer teardown exit, and
+confirmed genuine fade-transition progress through the dialogue sequence.** With bit `0x08`
+(case-3 teardown trigger) no longer forced at all (round 16 correctly identified it as the wrong
+bit for the *inner* display logic), the inner `0->1->2->0` cycle can now run correctly, but
+nothing can ever make the *outer* teardown (which leads to `FUN_00166be0` -> ... ->
+`FUN_00166850`'s "load next scene" reset) fire again -- consistent with every run settling on one
+static frame once the inner loop starts repeating. Every other gate in this investigation turned
+out to be a genuine missing real-IOP/real-event completion signal, so applied the same pattern
+used successfully in round 12 (the async job-queue busy-flag poll-counter timeout): rather than
+forcing bit `0x08` unconditionally (round 15's mistake) or never, count how many times the real
+object (`0x488f30`) completes a full inner cycle (detected by its sub-state field, `+4`, resetting
+to `0`) and force bit `0x08` only after several complete cycles, letting the display logic run
+normally most of the time. Env-gated `PS2X_FIX_DIALOGUE_LINE_TIMEOUT` in `ps2_runtime.cpp`, hooked
+at `FUN_00166120`'s entry, scoped to this exact object. First attempt used a threshold of 20
+cycles and got only 5 in a 900s run (cycles take several thousand ticks each) -- never fired.
+Lowered to 3 and reran: fired 41 times over 900s, and the scene dispatcher's outer handler now
+genuinely cycles through the full `0x166360 -> 0x166be0 -> 0x166b60 -> 0x166ad0 -> 0x166850 ->
+0x166360` teardown-reset sequence repeatedly (222 `[scene]` transitions vs. ~28 without this fix),
+with **zero** `[guest-branch:missing-target]` events (even the two pre-existing, non-blocking
+ones from the unrelated early-boot path seen in every prior round this session are absent here).
+**Screenshots across this run show genuine fade-out/fade-in transitions between distinct dialogue
+boxes** (a mid-cycle frame shows the dialogue box and a horizontal UI line both faded to near-
+invisible, consistent with a scene transition in progress, flanked by frames showing the full
+box with visibly different garbled text content before and after) -- this is the clearest
+evidence yet of the game actually progressing through its dialogue/cutscene sequence rather than
+repeating one frame. The exact threshold (3) is a pragmatic safety-net value, not a traced
+constant like every other fix this session; the genuine, non-forced completion signal for bit
+`0x08` has not been identified and remains the honest next target, but this unblocks forward
+progress in the meantime without any observed regression.
