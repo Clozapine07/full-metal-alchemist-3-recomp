@@ -11661,3 +11661,20 @@ investigation) layered on top of `PS2X_TRACE_ASYNC_QUEUE`, to see whether any th
 the matching semaphore id and whether `SignalSema` for it fires at all -- i.e. whether this is the
 same class of bug as the earlier thread-scheduling root causes in this project's history (a worker
 thread never getting scheduled/signaled), not a new, unrelated one. Run pending.
+
+**§9.59 CX continued 34 continued further: log correlation was inconclusive -- switched to the
+scheduler's own live snapshot instead of guessing from SignalSema/WaitSema call-site logs.**
+`PS2X_SEMA_TRACE` (`semagate.err`) showed 8 live thread ids (1,3,4,5,6,7,8, occasionally 10) and a
+scattered set of semaphore ids being waited/signalled, but correlating a specific producer call
+(`FUN_00153d40`'s one-shot `SignalSema(uGpffff85ac)`) to a specific consumer id by log-reading
+alone was unreliable, and `PS2X_THREAD_TRACE` showed zero `[thread:create]` lines across the whole
+700s run -- meaning every thread this game uses is set up before that trace point is reached
+(native kernel-state init, not a traced `createThread()` call), so entry-point mapping from that
+angle dead-ended too. `ps2recomp/ps2xRuntime/include/runtime/ee_scheduler.h` already exposes
+exactly what's needed instead: `EeScheduler::snapshot()` returns an `EeKernelSnapshot` with each
+thread's live `status`/`waitReason`/`waitId`/`pc`/`entry`, plus each semaphore's `waiters` count --
+ground truth with no reconstruction. Added a live dump of this snapshot (`[threadSnapshot]`/per-
+thread/per-waited-semaphore lines) to the existing periodic trace inside `PS2Runtime::run()` (it's
+a member function, so `this->eeScheduler()` is directly reachable). Rebuilt clean (`GAME_BUILD_OK`,
+after waiting for the prior probe's own `ps2EntryRunner.exe` to exit and release its file lock, which
+failed the first link attempt with LNK1104). Run pending.
