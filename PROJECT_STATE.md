@@ -11633,3 +11633,31 @@ flag (`0x36C544 + tagParam*8`, tagParam confirmed live as `0x1`) to the periodic
 retroactively explains why the earlier `FUN_00153020`-based matchCount==0 reconstruction always
 said "not busy" -- it was faithfully answering a question about the wrong function the whole
 time. Rebuilt clean (`GAME_BUILD_OK`); run pending.
+
+**§9.59 CX continued 34 continued: `FUN_00153bf0`'s real call site confirms the busy flag is
+genuinely stuck, and its setter reveals this is an inter-thread handoff, not a busy-check bug.**
+Live run (`realgate.err`): the corrected hook on `FUN_00153bf0`'s own call site (`0x1606a4`) fires
+continuously once the job reaches state 2 (200/200 sampled hits, `vsyncTick=2945`-`3358`), every
+single one returning `returnV0=0x1` (busy) -- and the periodic dump's own live read of the exact
+flag address (`*(int*)(tagParam*8+0x36c544)`, tagParam confirmed `0x1`) agrees: `busyFlag=0x1`
+through at least `vsyncTick=5141`. No more ambiguity -- this flag really is permanently set.
+
+Found the setter by decompiling the only candidate upstream of this field, `FUN_00153d40` (called
+from `FUN_00160320`'s own type==0/case-4 path, right before the type==0 job finishes and hands its
+descriptor to the waiting type==1 job): it writes `*(int*)(param_1*8+0x36c544) = 1;` directly, then
+performs a synchronous `sceSifSetDma`/`sceSifDmaStat` transfer, then -- after that DMA completes --
+builds a small command packet (cmd id `0x10001`, carrying `param_1`/tagParam itself at one field)
+and pushes it into a 64-entry ring buffer at `0x36b500` (stride `0x40`, head `uGpffff85bc`, tail
+check `uGpffff85c0`), guarded by `WaitSema(uGpffff85b4)`/`SignalSema(uGpffff85b4)`, and wakes a
+consumer via `SignalSema(uGpffff85ac)`. **This is a classic producer/consumer handoff to a second
+EE thread**: the busy flag is only ever cleared by whatever thread drains that ring buffer and
+processes cmd `0x10001` -- not by `FUN_00153d40` itself, and not by the pump (`FUN_00160320`,
+confirmed above to contain zero writes to `0x36c540`/`0x36c544` anywhere in its own body). Static
+xrefs to `0x36c540`/`0x36c544`/`0x36e1d4`/the computed semaphore addresses all came back empty
+(expected -- every access is register+computed-offset, which Ghidra's static analyzer can't
+resolve), so the consumer's identity has to come from a live run instead. Started one with the
+runtime's existing `PS2X_SEMA_TRACE` diagnostic (already in `Sync.cpp`, previously unused this
+investigation) layered on top of `PS2X_TRACE_ASYNC_QUEUE`, to see whether any thread ever waits on
+the matching semaphore id and whether `SignalSema` for it fires at all -- i.e. whether this is the
+same class of bug as the earlier thread-scheduling root causes in this project's history (a worker
+thread never getting scheduled/signaled), not a new, unrelated one. Run pending.
