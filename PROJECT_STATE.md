@@ -11944,3 +11944,33 @@ case land sooner; the poll-counter one is the real fix for this specific job). B
 past this point to a new state (sampled debug pc/ra parked at `0x294ed0`/`0x294e44`, a different
 address from any previously-identified wall) -- not yet investigated; per the standing
 expectation, another blocker further into boot is likely and will be chased next.
+
+**§9.59 CX continued 34, round 13: second missing-function-registration bug found and fixed at
+the new `0x294ed0` wall -- same bug class as `0x296860`, and with it fixed, boot now shows
+sustained, continuous progress rather than another stall.** A `PS2X_SCENE_WATCH` trace with the
+round-12 fix applied showed the scene dispatcher (`FUN_00294dd0`'s per-node callback dispatch,
+`handler=0x166360` in the scene-state log) genuinely cycling through its full sequence
+(`0x166ad0 -> 0x166850 -> 0x166360 -> 0x166be0 -> 0x166b60 -> 0x166ad0`) **twice** -- real
+progress versus the previous permanent single-pass stall -- before re-sticking on the second
+pass. A `[guest-branch:missing-target]` event pinpointed the exact cause: `kind=IndirectCall
+source=0x294e3c target=0x294ed0`, i.e. a `JALR` through `FUN_00294dd0`'s own per-node dispatch
+table (`(**(code**)(&uStack_10 + *(byte*)(iVar1+0x3e)*4))(param_1,uVar3);`, a 4-entry function
+pointer table seeded from the static vtable at `0x320468`) targets an address `hasFunction`
+doesn't know about. Disassembly and a raw memory read both confirm `0x294ed0` is simply `jr ra`
+with a `nop` delay slot -- a genuine, deliberate no-op callback slot (one of the table's four
+callback kinds does nothing) -- merged into whatever TU precedes it in memory for the identical
+structural reason `0x296860` was: the function immediately before it (`0x294e90`) ends in its own
+`jr ra` at `0x294ebc` and never falls through, so the CSV/TU-splitting logic never gave
+`0x294ed0` its own registration slot. Fixed identically to `0x296860` (env-gated
+`PS2X_FIX_MISSING_ENTRY_294ed0` in `ps2_runtime.cpp`): registered a synthetic function performing
+the real (empty) semantics directly, no generated TU touched. **Verified via a 900s run
+(`fix294ed0`): zero `[guest-branch:missing-target]` events (vs. previously recurring), the scene
+dispatcher cycles through its full handler sequence *five* times continuously (ticks 36403,
+40281, 44095, 47950, 51730, each ~3800-3900 ticks apart -- a steady, repeating cadence, not a
+stall), and `[run:tick]`'s own `dma` counter climbs continuously throughout the entire run (2 ->
+4023, never plateauing) confirming genuine ongoing GS/rendering activity rather than an idle
+loop.** This is the first run in this investigation with no detected stall point at all over a
+full 900s window. Next step: characterize what this repeating cycle actually represents
+(dialogue advancing line-by-line is the leading hypothesis, given the handler sequence matches
+the same dialogue-relay chain `0x166be0`/`0x164e10` documented in CX continued 33) and look for
+either genuine end-of-content/menu transitions or the next structural blocker further in.

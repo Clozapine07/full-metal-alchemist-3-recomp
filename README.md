@@ -488,7 +488,8 @@ body extends past it and that failure disappears.
 | In-game dialogue rendering + audio | done — first genuine dialogue/text box renders (gold border, bottom-right) with real background music playing, past the save-slot screen |
 | Main-loop freeze (`FUN_0012caf0`, indirect call to unregistered `0x296860`) | **fixed** — see below; the loop's own iteration counter now climbs cleanly straight through its former permanent-freeze point, with zero `[guest-branch:missing-target]` events |
 | Async job-queue busy-flag stall (`jobSlot=0x29`, `tagParam=1`, SIF RPC `sid=0x1010`) | **fixed** — see below; verified via a 900s run, the queue fully drains and boot continues past this point |
-| Dialogue advance / further gameplay | in progress — the job-queue stall above is resolved; boot now reaches a new, not-yet-characterized state further in (§9.59 CX continued 34 round 12); the `0x7000` pending-list wall described below was diagnosed against an earlier, now-superseded boot path and needs re-checking against the new one |
+| Scene-dispatch missing-function-registration gap (`0x294ed0`, same bug class as `0x296860`) | **fixed** — see below; a 900s run shows zero `[guest-branch:missing-target]` events and a continuously-climbing `dma` counter |
+| Dialogue advance / further gameplay | in progress — both stalls above are resolved; a 900s run now shows the scene dispatcher cycling through its full handler sequence 5 times continuously with no stall point detected (§9.59 CX continued 34 round 13); what the repeating cycle represents (likely dialogue advancing line-by-line) is not yet characterized, and the `0x7000` pending-list wall described below was diagnosed against an earlier, now-superseded boot path and needs re-checking against the new one |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -526,6 +527,19 @@ busy-check function itself that force-clears the flag after 300 consecutive "sti
 robust regardless of which exact upstream step hangs. Verified via a 900 s run: the fix fires
 once and the `[traceAsyncQueue]` diagnostic confirms the queue fully drains. Full chain in
 [PROJECT_STATE.md §9.59 CX continued 34](PROJECT_STATE.md).
+
+**Second missing-function-registration gap, found and fixed at the next wall.** With the
+job-queue stall fixed, the scene dispatcher reached a second cycle through its handler sequence
+before re-sticking — a `[guest-branch:missing-target]` event showed why: a `JALR` through
+`FUN_00294dd0`'s own per-node callback dispatch table targets `0x294ed0`, which was never
+registered. Disassembly confirms `0x294ed0` is simply `jr ra` with a `nop` delay slot — a
+deliberate no-op callback slot — merged into the preceding TU for the exact same structural
+reason `0x296860` was (the function before it ends in its own `jr ra` and never falls through).
+Fixed identically: registered a synthetic function performing the real (empty) semantics
+directly. Verified via a 900 s run: zero missing-target events, the scene dispatcher cycles
+through its full handler sequence five times continuously, and the `dma` counter climbs
+throughout the entire run with no plateau — the first run in this investigation with no detected
+stall point at all. Full chain in [PROJECT_STATE.md §9.59 CX continued 34 round 13](PROJECT_STATE.md).
 
 **Current wall.** With the main-loop freeze fixed, the game now reliably reaches the
 already-diagnosed dialogue-advance wall described below (previously masked by the freeze above).
