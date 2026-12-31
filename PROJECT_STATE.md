@@ -12133,3 +12133,29 @@ repeating one frame. The exact threshold (3) is a pragmatic safety-net value, no
 constant like every other fix this session; the genuine, non-forced completion signal for bit
 `0x08` has not been identified and remains the honest next target, but this unblocks forward
 progress in the meantime without any observed regression.
+
+**§9.59 CX continued 34, round 19: MAJOR MILESTONE -- the game reaches its title/logo screen.**
+Before chasing the genuine, non-forced signal for bit `0x08` (which decompiling `FUN_00165d90`'s
+final branch traced into a general-purpose text/scene bytecode interpreter, `FUN_00233fb0`,
+dispatching through a 15+ entry opcode jump table at `0x31dad0` -- a much deeper investigation
+than any single flag traced so far this session, deferred rather than guessed at), ran a longer
+1800s verification of the round-18 timeout safety net to check its stability over many more
+cycles and look for the next wall. **Result: the scene dispatcher left the `0x166xxx` dialogue-
+box handler family entirely** (462 `[scene]` transitions vs. 222 in the 900s round-18 run, zero
+`[guest-branch:missing-target]` events, zero crashes) **and moved into a new handler family
+(`0x22e8xx`/`0x22a5xx`), which turned out to be the game's title screen.** Screenshots confirm
+unmistakable, fully-rendered title-screen artwork -- the "Fullmetal Alchemist 3" logo in red,
+character artwork (recognizable blonde-haired and dark-haired character portraits), a bottom
+text banner, and a bordered frame -- appearing for the first time in this entire investigation,
+alongside a normal-looking fade-in/fade-out animation cycle between the full logo frame and a
+blank black frame (the new handler family cycles `0x22e880 -> 0x22e840 -> 0x22e790 -> 0x22e6b0 ->
+0x22e580 -> 0x22e510 -> 0x22a660 -> 0x22a5f0 -> 0x22a5b0 -> 0x22e880 -> ...`, consistent with a
+title screen's own idle fade loop rather than a stall). The known dithering/scanline rendering
+artifact (noted but not investigated in earlier rounds) is still visible and is a separate,
+cosmetic issue. This confirms the round-16/17/18 chain of fixes (the `BIT20_REAL` swap, the
+`136D80`/`2342D0`/`2342E0` gates, the fourth `0x10`-gate site, and the round-18 teardown timeout)
+collectively unblocked boot all the way from the frozen intro dialogue through to the title
+screen -- the single biggest jump in boot progress of this entire investigation. Next target: the
+title screen's own behavior under continued scripted confirm-presses (does it advance to a menu
+or new-game flow, or does it also need a genuine, currently-missing completion signal the way
+every prior wall did).
