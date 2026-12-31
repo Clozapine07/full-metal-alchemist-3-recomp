@@ -12297,3 +12297,42 @@ content, since the bottleneck is wall-clock-bound emulation speed, not game logi
 genuinely open next step is the deferred text/scene bytecode interpreter investigation
 (`FUN_00233fb0`, opcode table at `0x31dad0`), which is required to find the real (non-forced)
 writers for the three remaining stand-in gates, not more same-config longer runs.
+
+**§9.59 CX continued 34, round 25: found and fixed an important test-methodology bug, then
+added two diagnostic-only dev tools.** While investigating whether `0x166a80` ever installs
+`0x166a40` (round 24's discrepancy), tried to set `PS2X_PAD_SCRIPT` from `pad_script_extended.txt`
+(80802 bytes) via `$env:PS2X_PAD_SCRIPT=(Get-Content -Raw)` and got a real PowerShell error --
+"Environment variable name or value is too long" -- confirming Windows environment variables have
+a practical size cap well under 80KB (the original, un-extended `pad_script.txt` is only 6669
+bytes and sets fine). A direct comparison run with the var explicitly removed (`Remove-Item
+Env:\PS2X_PAD_SCRIPT`) reached a materially shallower, different handler family (stuck in the
+`0x1646xx`-`0x1647xx` early-boot range) than a run where the var merely failed to *update* --
+meaning some runs in this window were silently using a stale left-over value from an earlier,
+successful (shorter-script) call rather than the current `pad_script_extended.txt` content. This
+does not invalidate the round 16-24 fixes themselves (each gate's real/forced mechanism was
+independently verified by decompile + disassembly, not by trusting the pad script's exact
+content), but it does mean the "driven by scripted confirm presses" framing in some of that
+writeup may have been running on an unintended, older input script.
+
+**Fix:** added `PS2X_PAD_SCRIPT_FILE=<path>` to `Pad.cpp` (reads the same `tick:mask,...` spec
+from a file via `std::ifstream`, no practical size limit) -- takes effect whenever
+`PS2X_PAD_SCRIPT` itself is unset. Also added `PS2X_UNCAPPED_FPS=1` to `ps2_runtime.cpp` (calls
+`SetTargetFPS(0)` instead of the hardcoded `SetTargetFPS(60)` used for every normal/interactive
+run) -- confirmed a ~30-65x real-time speedup for headless probing (90s uncapped reached
+tick~168000 vs. the ~5300 ticks a 90s *capped* run would reach). Both are diagnostic-only,
+env-gated, and OFF by default; normal runs are completely unaffected.
+
+**Re-verified with the corrected setup** (`padfiledeep`, 300 real seconds, `PS2X_PAD_SCRIPT_FILE`
++ `PS2X_UNCAPPED_FPS` + the full round-16-24 force set): reached tick=578160 -- 2.7x further than
+the best previous 3600s capped run, in 1/12th the wall-clock time. 93 scene transitions, zero
+`[guest-branch:missing-target]` events, zero crashes. Critically, the full chain still holds with
+*genuinely* scripted (not stale) pad input: boot -> title (`0x22e6b0`/`0x22e670`) -> menu, now
+showing real cursor-move behavior (`0x22e800`, previously never observed -- confirms the pad
+script's directional entries are now actually reaching the menu, unlike before) -> confirm
+(`0x22e000`) -> story dialogue (`0x166e50`), which then cycles through the same handler family
+(`0x166360`/`0x166be0`/`0x166b60`/`0x166ad0`/`0x166a00`/`0x166a80`/`0x166a40`/`0x166850`)
+repeatedly -- expected and normal for a generic dialogue renderer (the same code runs for every
+line of dialogue; new content is data, not new handlers, so handler-family repetition alone is
+not evidence of a content stall). No new handler families appeared beyond what rounds 21-23
+already found. Conclusion: the fix chain is sound under corrected test conditions; `PS2X_PAD_SCRIPT_FILE`
+and `PS2X_UNCAPPED_FPS` are now the preferred tools for any further long-horizon probing.

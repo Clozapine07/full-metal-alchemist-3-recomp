@@ -641,6 +641,19 @@ story dialogue it never loops back to the title/menu screens again, unlike the p
 path (round 20), which repeatedly cycled back to the title screen. This confirms the round-16
 through round-22 fixes generalize correctly rather than being a one-off.
 
+**Methodology fix: `PS2X_PAD_SCRIPT` silently failed for the extended (80KB) pad script.**
+Windows environment variables have a practical size cap well under 80KB; setting
+`PS2X_PAD_SCRIPT` from the extended pad script via PowerShell threw a real "value is too long"
+error, and some runs this window ended up silently reusing a stale, shorter script left over from
+an earlier successful call rather than the intended one. Added `PS2X_PAD_SCRIPT_FILE=<path>` (no
+size limit, reads the same spec from a file) and, separately, `PS2X_UNCAPPED_FPS=1` (removes the
+hardcoded 60fps real-time cap for headless probing only — confirmed ~30-65x speedup). Both are
+env-gated and off by default; normal/interactive runs are unaffected. Re-verified the full
+round-16-24 fix chain under the corrected setup over 300 uncapped real seconds (tick=578160,
+2.7x further than the best previous 3600s capped run): still holds end to end, now with genuinely
+scripted (not stale) pad input, including real menu cursor-move behavior never observed before.
+Zero regressions, zero missing-target events. The chain is confirmed sound.
+
 **Current wall.** Continuing to trace forward through this new story sequence the same way as the
 original intro — watching for whatever its own next wall turns out to be. (A new handler,
 `0x166a80`, was decompiled and clarified — it starts a short ~60-tick cosmetic delay that the
