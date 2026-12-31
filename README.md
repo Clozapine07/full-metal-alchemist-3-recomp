@@ -493,8 +493,8 @@ body extends past it and that failure disappears.
 | Wrong bit forced in scene-dispatcher case 0 (`PS2X_FORCE_NODE90_BIT08_REAL` bypassed the real display logic entirely) | **fixed** — see below; swapped for the correct bit (`PS2X_FORCE_NODE90_BIT20_REAL`), and the real `sVar1`-driven dialogue-display logic now runs for the first time in this investigation |
 | Two more single/few-call-site global confirm-flag gates (`FUN_002342d0`, `FUN_002342e0`) + a fourth `0x10`-gate call site | **fixed** — see below; the dialogue-advance state machine now completes a full `0->1->2->3->4->0` cycle repeatedly and new visible text content was confirmed via screenshots for the first time |
 | Outer scene-teardown never re-firing once the inner advance logic ran correctly | **mitigated** — see below; a timeout safety net lets the outer teardown fire every few inner cycles, and the scene now cycles through genuine fade-out/fade-in dialogue transitions with visibly different content, 222 scene transitions vs. ~28 before, zero `[guest-branch:missing-target]` events |
-| Dialogue sequence fully boots through to the title screen | **milestone** — see below; a longer 1800s run shows the scene dispatcher leaving the dialogue-box handler family entirely and reaching the game's title/logo screen, with real "Fullmetal Alchemist 3" logo and character artwork rendering and a normal fade-in/fade-out idle animation, zero `[guest-branch:missing-target]` events, zero crashes over the full run |
-| Title screen behavior under continued input / further gameplay | in progress — the title screen renders and idles correctly; the exact, non-forced signal that should trigger the dialogue-box's outer teardown has not yet been identified (a timeout safety net stands in for it); next target is what the title screen does under continued scripted confirm-presses |
+| Dialogue sequence boots through to a correctly-rendering title screen | **milestone** — see below; the scene dispatcher reaches the game's title/logo screen (real "Fullmetal Alchemist 3" logo and character artwork, normal fade idle animation), zero `[guest-branch:missing-target]` events, zero crashes |
+| Advancing past the title screen into gameplay | not yet working — see below; a longer 3600s run shows the boot sequence settles into a stable, repeating outer loop between a short dialogue segment and the title screen rather than advancing past it; the forced/timeout signals introduced this session unblock internal cycling but are confirmed not to be the game's genuine "player pressed Start" signal |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -595,22 +595,29 @@ dialogue-advance state machine now completes a full `0->1->2->3->4->0` cycle rep
 cleanly, and screenshots confirm genuinely different, new visible dialogue-box content between
 runs — the first real content progression seen in this entire investigation.
 
-**Milestone: the game boots through to its title screen.** A timeout safety net on the outer
-scene-dispatcher teardown (round 18) was verified over a longer 1800s run: the scene dispatcher
-leaves the `0x166xxx` dialogue-box handler family entirely and reaches a new handler family that
-turned out to be the game's title/logo screen — screenshots show the "Fullmetal Alchemist 3" logo
-in red and recognizable character artwork rendering correctly, with a normal fade-in/fade-out idle
-animation cycle, zero `[guest-branch:missing-target]` events, and zero crashes over the full run.
-This is the single biggest jump in boot progress in this investigation to date.
+**Milestone: the game boots through to a correctly-rendering title screen.** A timeout safety net
+on the outer scene-dispatcher teardown (round 18) was verified over a longer 1800s run: the scene
+dispatcher leaves the `0x166xxx` dialogue-box handler family entirely and reaches a new handler
+family that turned out to be the game's title/logo screen — screenshots show the "Fullmetal
+Alchemist 3" logo in red and recognizable character artwork rendering correctly, with a normal
+fade-in/fade-out idle animation cycle, zero `[guest-branch:missing-target]` events, and zero
+crashes over the full run. This is the single biggest jump in boot progress in this investigation
+to date.
 
-**Current wall.** The title screen itself renders and idles correctly, but its behavior under
-continued scripted confirm-presses (whether it advances to a menu/new-game flow, or needs its own
-currently-missing completion signal) has not yet been investigated — that is the next concrete
-target. Separately, the genuine, non-forced signal that should trigger the dialogue-box's own
-outer teardown (currently stood in for by a pragmatic cycle-count timeout, not a traced constant)
-was tracked into a general-purpose text/scene bytecode interpreter (`FUN_00233fb0`, dispatching
-through a 15+ entry opcode jump table at `0x31dad0`) — a materially deeper investigation than any
-single flag traced so far, deferred rather than guessed at. The earlier priority-0 thread,
+**Current wall: the title screen is a recurring outer loop, not (yet) a one-way advance into
+gameplay.** A much longer 3600s run shows the boot sequence does not advance past the title
+screen — it settles into a stable, repeating outer cycle: a short dialogue-advance segment,
+followed by a long dwell on the title screen, dropping straight back into another dialogue
+segment, repeating indefinitely (confirmed at ticks ~3K, ~83K, ~175K and ~190K; 958 total scene
+transitions; zero missing-target events or crashes throughout). Screenshots from two different
+visits to the title-screen dwell are the same screen (same logo, same artwork, file sizes within
+0.02%), confirming this is genuinely the same screen recurring, not new chapter content. The
+forced/timeout completion signals this session introduced successfully unblock the dialogue and
+title state machines' internal cycling, but are confirmed **not** to be the game's genuine
+"player pressed Start" signal — that real trigger is still unidentified, most plausibly inside the
+same text/scene bytecode interpreter (`FUN_00233fb0`, dispatching through a 15+ entry opcode jump
+table at `0x31dad0`) flagged as the next concrete target — a materially deeper investigation than
+any single flag traced so far, deferred rather than guessed at. The earlier priority-0 thread,
 sema-trace, intro-state-machine and idle-handler walls described in previous revisions of this
 section are resolved — see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ
 through CX continued 34). The previously-documented `0x7000` pending-list wall (`FUN_00161d00`'s

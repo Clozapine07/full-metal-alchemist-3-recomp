@@ -12159,3 +12159,34 @@ screen -- the single biggest jump in boot progress of this entire investigation.
 title screen's own behavior under continued scripted confirm-presses (does it advance to a menu
 or new-game flow, or does it also need a genuine, currently-missing completion signal the way
 every prior wall did).
+
+**§9.59 CX continued 34, round 20: corrected round 19's finding -- the title screen is a
+recurring outer loop, not a one-way advance.** Ran a much longer 3600s verification (`round20title`)
+of the same config to see what happens after the title screen under continued scripted confirm-
+presses. Result: the scene dispatcher does **not** advance past the title screen into a menu or
+new-game flow. Instead it cycles through a stable, repeating **outer** meta-loop, confirmed via
+the full `handler=` sequence in `[scene]` log lines: a short dialogue-advance segment
+(`0x166360 -> 0x166be0 -> 0x166b60 -> 0x166ad0 -> 0x166850`, repeating 3-5 times, matching the
+round-18 timeout's cycle-count threshold) is always followed by a long dwell in the title-screen
+handler family (`0x166360 -> 0x22e880 -> 0x22e840 -> 0x22e790 -> 0x22e6b0` [~13000-14000 ticks] `->
+0x22e580 -> 0x22e510 -> 0x22a660 -> 0x22a5b0 -> 0x22e880` [one more pass through the same sub-loop]
+`-> 0x22e6b0` [~13000 ticks again] `-> 0x22e630 -> 0x22e5c0 -> 0x166e50 -> 0x166dd0`), which then
+drops straight back into the dialogue-advance segment, and repeats indefinitely -- confirmed
+identically at ticks ~3K, ~83K, ~175K and ~190K over the 3600s run (958 total `[scene]`
+transitions), with zero `[guest-branch:missing-target]` events and zero crashes throughout.
+Screenshots from two different visits to the title-screen dwell (`screenshot_tick106000.png` from
+the round-19 run and `screenshot_tick184000.png` from this run) are the **same title screen**
+(same logo, same character art, same "PRESS START"-style banner, same layout, file sizes within
+0.02% of each other) -- a byte-level `cmp` shows a difference at byte 37 (PNG header metadata),
+consistent with the already-known per-frame dithering noise, not with genuinely different chapter
+content. **Revised conclusion: the title screen renders and animates correctly and stably, but
+the forced/timeout-driven completion signals this session introduced (`2342D0_NONZERO`,
+`2342E0_NONZERO`, and the round-18 dialogue-line timeout) are not the game's genuine "player
+pressed Start" signal** -- they successfully unblock the dialogue/title state machine's internal
+cycling, but the real "advance past the title screen into gameplay" trigger is a different,
+still-unidentified signal, most plausibly inside the same text/scene bytecode interpreter
+(`FUN_00233fb0`, opcode table at `0x31dad0`) flagged as out of scope in round 19. This does not
+regress anything verified so far (zero new missing-target events, zero crashes, same stable
+cycle every time) -- it refines what "reaching the title screen" means (a real, stably-rendering
+screen the boot sequence correctly reaches and idles on) without overstating it as forward
+progress into gameplay.
