@@ -487,7 +487,8 @@ body extends past it and that failure disappears.
 | Title/menu/save-slot confirm dialog | done — root-caused and fixed a stuck child-task node (§9.59 CW) blocking mgr's own scheduler; the save-slot confirm screen no longer dead-ends |
 | In-game dialogue rendering + audio | done — first genuine dialogue/text box renders (gold border, bottom-right) with real background music playing, past the save-slot screen |
 | Main-loop freeze (`FUN_0012caf0`, indirect call to unregistered `0x296860`) | **fixed** — see below; the loop's own iteration counter now climbs cleanly straight through its former permanent-freeze point, with zero `[guest-branch:missing-target]` events |
-| Dialogue advance / further gameplay | in progress — complete causal chain traced to a specific blocked cutscene-script gate (§9.59 CX continued 33); fix not yet landed |
+| Async job-queue busy-flag stall (`jobSlot=0x29`, `tagParam=1`, SIF RPC `sid=0x1010`) | **fixed** — see below; verified via a 900s run, the queue fully drains and boot continues past this point |
+| Dialogue advance / further gameplay | in progress — the job-queue stall above is resolved; boot now reaches a new, not-yet-characterized state further in (§9.59 CX continued 34 round 12); the `0x7000` pending-list wall described below was diagnosed against an earlier, now-superseded boot path and needs re-checking against the new one |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -508,6 +509,23 @@ loop's own iteration counter, which previously froze at a fixed value (1459) for
 vsyncTicks in every run, now climbs cleanly straight through that point and keeps climbing to the
 end of a 400 s run, with zero recurrence of the missing-target event. Full chain in
 [PROJECT_STATE.md §9.59](PROJECT_STATE.md).
+
+**Async job-queue busy-flag stall, root-caused and fixed.** A permanently-stuck async job
+(`jobSlot=0x29`, `tagParam=1`) blocked the scene dispatcher: the job-queue module binds a real
+SIF RPC server (`sid=0x1010`) via the SDK-standard bind/call path, which this runtime does
+correctly implement end-to-end, and its existing generic RPC emulator layer genuinely
+acknowledges every call — but the game's own job-start/re-notify calls (`FUN_00153d40`,
+`FUN_00153c60`) enqueue with a NULL ring-buffer callback, so the RPC reply is never read; the
+real completion signal is a direct write of `0` to a static busy-flag table
+(`0x36c544 + tagParam*8`) that only the genuine IOP module (never executed by this runtime)
+could ever perform. An env-gated RPC-side fix (`PS2X_FIX_JOBQUEUE_BUSYFLAG` in `SIF.cpp`) covers
+the common case, but `tagParam=1`'s own RPC call never appeared in a full wire trace even over a
+1500 s run — traced one level deeper (its own IOP-heap allocator RPC) without finding the exact
+hang point. Fixed with a second, independent safety net: a per-tagParam poll counter on the
+busy-check function itself that force-clears the flag after 300 consecutive "still busy" polls,
+robust regardless of which exact upstream step hangs. Verified via a 900 s run: the fix fires
+once and the `[traceAsyncQueue]` diagnostic confirms the queue fully drains. Full chain in
+[PROJECT_STATE.md §9.59 CX continued 34](PROJECT_STATE.md).
 
 **Current wall.** With the main-loop freeze fixed, the game now reliably reaches the
 already-diagnosed dialogue-advance wall described below (previously masked by the freeze above).

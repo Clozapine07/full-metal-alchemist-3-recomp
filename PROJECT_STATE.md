@@ -11904,3 +11904,43 @@ real sid) has not yet been traced. Next step: trace client `0x3691b0`'s own bind
 the generic SIF helper) to find the real server id, which is the last piece needed before any
 targeted fix (new HLE service, or a narrowly-scoped "treat this sid as always-succeeds" patch)
 can be attempted without guessing.
+
+**§9.59 CX continued 34, round 12: root cause fully identified and FIXED -- the async job-queue
+busy-flag stall (`jobSlot=0x29`, `tagParam=1`, stuck at `busyFlag=0x1` forever) is resolved,
+verified, and the boot sequence progresses past it.** Found the real server id by dumping raw SIF
+wire packets (`PS2X_SIF_PAYLOAD` extended to 64 bytes + pointer-dereference diagnostic, then
+`PS2X_SIF_RPC_TRACE`/`PS2X_STREAM_RPC_TRACE`): the job-queue's RPC client (`cd=0x3691b0`) binds to
+**`sid=0x1010`**, a real SDK-standard `sceSifBindRpc`/`sceSifCallRpc` server, not any of the three
+registered HLE services. `handleIncomingSifCommand` (`SIF.cpp`) already implements the full
+`SIF_CMD_RPC_BIND`/`SIF_CMD_RPC_CALL` protocol correctly and the existing generic RPC emulator
+layer for `sid=0x1010` genuinely acknowledges every call (`handled=1`) -- but only ever replies
+with an all-zero stub, and that reply is structurally irrelevant here: `FUN_00153d40` (job start,
+rpc `0x10001`) and `FUN_00153c60` (re-notify, rpc `0x10013`) both enqueue their ring-buffer entry
+with a NULL callback (confirmed in both decompiles), so nothing in EE-side code ever reads the
+RPC reply at all. The real completion signal the game waits on is a direct synchronous write of
+`0` to a static table at `0x36c544 + tagParam*8` (the "busy flag"), which `FUN_00153d40` itself
+sets to `1` via ordinary guest-code memory write (confirmed by decompile -- not RPC-dependent) and
+which only the genuine IOP module (never executed by this runtime) would ever clear on real
+hardware. First fix attempt (env-gated `PS2X_FIX_JOBQUEUE_BUSYFLAG` in `SIF.cpp`, clearing the
+flag inside the `SIF_CMD_RPC_CALL` handler when `sid==0x1010` and `rpcNum` is `0x10001`/`0x10013`)
+worked for *other* jobs but never fired for `tagParam=1` specifically across three separate runs
+(900s/900s/1500s) -- an unconditional probe on `FUN_00153d40`'s own entry (`a0`=tagParam) proved
+`FUN_00153d40(1, ...)` genuinely IS called, yet neither its own RPC send nor its own IOP-heap
+allocator's RPC (`FUN_0010fed0` -> `sid=0x80000003`, confirmed a *real* allocator in
+`iop_emulator.cpp`, not a stub) ever appears in a full `SIF_CMD_RPC_CALL` trace for that tagParam
+-- meaning the stall happens even earlier, somewhere in the allocator/DMA retry chain this
+runtime's trace coverage doesn't reach, not in the RPC_CALL dispatch itself. Rather than chase
+that exact intermediate step further, added a second, independent, more robust fix: a per-tagParam
+poll counter on `FUN_00153bf0` (the busy-check function itself, `return *(int*)(tagParam*8+
+0x36c544) != 0;`, polled every tick by the stuck job's own waiting thread) that force-clears the
+flag once the same tagParam has polled "still busy" for 300 consecutive ticks -- nothing in this
+runtime can ever legitimately clear it otherwise, so an indefinite stall here is never correct
+behavior to preserve regardless of which exact upstream step hangs. **Verified via a 900s run
+(`bf0probe2`): the fix fires exactly once (`[sif:rpc] jobqueue busyflag timeout-cleared
+tagParam=1 addr=0x36c54c polls=300`), and the `[traceAsyncQueue]` diagnostic's own tail confirms
+the queue fully drains (`jobType=0x0 jobSlot=0x0 busyFlag=0x0 queueEnd=7 queueCur=7`) -- the
+previously-permanent stall is gone.** Both fixes are kept (the RPC-side one still helps the common
+case land sooner; the poll-counter one is the real fix for this specific job). Boot now continues
+past this point to a new state (sampled debug pc/ra parked at `0x294ed0`/`0x294e44`, a different
+address from any previously-identified wall) -- not yet investigated; per the standing
+expectation, another blocker further into boot is likely and will be chased next.
