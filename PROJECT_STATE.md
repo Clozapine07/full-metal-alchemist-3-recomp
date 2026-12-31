@@ -12336,3 +12336,27 @@ line of dialogue; new content is data, not new handlers, so handler-family repet
 not evidence of a content stall). No new handler families appeared beyond what rounds 21-23
 already found. Conclusion: the fix chain is sound under corrected test conditions; `PS2X_PAD_SCRIPT_FILE`
 and `PS2X_UNCAPPED_FPS` are now the preferred tools for any further long-horizon probing.
+
+**§9.59 CX continued 34, round 26: a much deeper uncapped probe (3.26M ticks, 15x further than
+any previous run) still shows zero new content, newly implicating the round-18 timeout itself as
+the reason -- promoting the bytecode-interpreter investigation from "deferred" to "now needed".**
+Extended `pad_script_extended.txt` (confirm-pulse entries, period 90 ticks) out to tick=2,000,000
+(`pad_script_extended2.txt`) and ran `padfiledeep2`, 1800 real seconds with `PS2X_UNCAPPED_FPS`.
+Reached tick=3,263,640 (continuing to run correctly even ~1.26M ticks past the script's last
+entry, confirming the forces -- not the pad script -- are what drive the key gates) with 531
+scene transitions, zero `[guest-branch:missing-target]` events, zero crashes. But the handler set
+is byte-for-byte identical to round 25's much shorter run -- no handler outside the already-known
+`0x166xxx` dialogue family ever appears, across 15x more ticks and roughly 6x more transitions.
+
+This changes the read on `PS2X_FIX_DIALOGUE_LINE_TIMEOUT` (round 18): it was introduced as a
+"safety net" on the assumption that the real completion signal was merely momentarily out of
+reach, but a loop this long with zero new content is better explained by the timeout *itself*
+preventing real advancement -- it force-completes each dialogue line after only 3 inner cycles
+(lowered from 20 specifically because 20 never fired in a 900s run), which may be *masking* the
+real "all text in this line done" signal before it has a chance to fire, trapping the game in a
+tight replay of the same few lines/handlers rather than ever reaching whatever comes after the
+current dialogue block. Long runs can no longer be expected to surface new content on their own --
+the deferred bytecode-interpreter investigation (`FUN_00233fb0`, opcode table at `0x31dad0`) is now
+the direct, necessary next step, specifically to find the real (non-timeout) signal that currently
+stands in for `PS2X_FIX_DIALOGUE_LINE_TIMEOUT` and confirm whether removing/loosening the timeout
+unblocks genuinely new content.
