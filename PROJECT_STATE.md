@@ -11842,3 +11842,36 @@ enough (750s+) to cover `vsyncTick≈2943` onward, to see whether the consumer t
 `Waiting`/`sema57`/`entry=0x154010` in the live kernel snapshot) ever wakes again and attempts
 `FUN_0010c068` for this specific entry, and whether that attempt resolves or hangs -- that is where
 the busy flag's actual clearer (or the actual point of failure) must live. Run pending.
+
+**§9.59 CX continued 34, round 10: likely STRUCTURAL root cause found -- the busy flag's real
+clearer is genuine IOP-side RPC server code this recomp never executes.** A 780s `PS2X_SEMA_TRACE`
+run covering the job's state transition (`tick=20400`/`vsyncTick=2917`, matching round 9's
+`jobState=0x2` onset) captured `FUN_00153c60`'s full execution inline: `WaitSema(uGpffff85b4=59)`
+resolves instantly, it enqueues (confirmed against its own decompile: ring slot `[0xe]=0x10013`
+cmd id, **`[0xf]=0` callback pointer -- NULL by design, not a bug**), `SignalSema(uGpffff85ac=57)`
+immediately wakes the consumer thread (`thread=8`, live at `[sema] ready thread=8 result=57
+pc=0x154068`), `SignalSema(59)` releases the mutex, and it returns cleanly -- fully consistent with
+round 9's branch-watch. The woken consumer (`FUN_00154010`, decompiled round 8) immediately runs
+its own embedded SIF RPC round trip for this entry (`CreateSema id=762`/`sceSifSetDma`/
+`WaitSema`/`SignalSema`, all resolving within the same handful of trace lines, no hang) then goes
+back to `WaitSema(57)` for the next entry -- **the RPC round-trip itself never hangs.** Since the
+ring-buffer callback is NULL for cmd `0x10013`, nothing in EE-side game code acts on this entry's
+completion via that path at all -- whatever is supposed to clear `*(int*)(tagParam*8+0x36c544)`
+must happen as a *side effect of the RPC itself*, i.e. real IOP-side module code processing the
+request and DMA'ing/writing a response back into EE-visible memory. Traced the send primitive all
+the way down: `FUN_0010c068` -> `FUN_0010b5d0` -> `FUN_0010b498`, which boils down to nothing more
+than `sceSifSetDma` (a straight DMA transfer) -- and this runtime's own `sceSifSetDma` applies
+transfers immediately/synchronously with no real IOP CPU ever executing anything
+(`SIF.cpp:605`: "Transfers are applied immediately by sceSifSetDma in this runtime"). This
+satisfies the EE-side `WaitSema` (so nothing ever looks "stuck" from a scheduling point of view --
+exactly why every trace so far showed clean completions) but performs none of the actual IOP
+module's side effects -- including, plausibly, whatever write-back this specific module is
+supposed to perform to clear this busy flag. **This reframes the whole investigation: the bug is
+not a missing function, a wrong branch, or a genuine deadlock -- it is a structural gap in how
+much of the IOP this recomp's stand-in actually emulates**, specific to whichever module/server
+this particular RPC client (`0x3691b0`'s bound client structure, looked up via `FUN_0010b9f0
+(0x32e400)` inside `FUN_0010c068`) talks to. Next step: find the original `sceSifBindRpc`-style
+call (during boot/init) that bound this client to a specific IOP server id, to identify which
+real PS2 SDK module this is (audio/MPEG/decompression are the common async-job users in this kind
+of job-queue pattern) -- knowing the module tells us the real expected response shape, making a
+targeted stand-in fix (fake just that module's expected write-back) feasible instead of guessing.
