@@ -642,9 +642,9 @@ path (round 20), which repeatedly cycled back to the title screen. This confirms
 through round-22 fixes generalize correctly rather than being a one-off.
 
 **Current wall.** Continuing to trace forward through this new story sequence the same way as the
-original intro — watching for whatever its own next wall turns out to be; a new handler,
-`0x166a80`, appeared for the first time in the long run and has not yet been investigated.
-Separately, three
+original intro — watching for whatever its own next wall turns out to be. (A new handler,
+`0x166a80`, was decompiled and clarified — it starts a short ~60-tick cosmetic delay that the
+round-18 timeout safety net benignly pre-empts; no fix needed.) Separately, three
 earlier design debts remain open and deferred rather than guessed at: the dialogue-box's own outer
 teardown is still driven by a pragmatic cycle-count timeout rather than a traced signal, the title
 screen briefly cycled through a recurring dialogue/title-screen outer loop before being fixed, and

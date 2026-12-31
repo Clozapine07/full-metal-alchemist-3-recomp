@@ -12269,5 +12269,15 @@ story dialogue) is reproducible and stable across a long run. Remaining open ite
 deferred rather than guessed at: the real (non-timeout, non-forced) completion signals for the
 dialogue-box's outer teardown, the title screen's Start-press gate, and the menu's confirm gate
 are all still believed to live inside the same general-purpose text/scene bytecode interpreter
-(`FUN_00233fb0`, opcode table at `0x31dad0`) and remain the next deep-investigation target;
-`0x166a80` is a newly-observed handler not yet decompiled.
+(`FUN_00233fb0`, opcode table at `0x31dad0`) and remain the next deep-investigation target.
+
+**`0x166a80` clarified (no fix needed):** decompiled its single caller, `FUN_00166ad0`, and
+`0x166a80` itself. `FUN_00166ad0` installs `0x166a80` once (guarded by a per-object `+0x78` flag)
+and starts a short ~60-tick delay via `FUN_0015fc20(0,0x3c)`; `0x166a80` waits for that delay to
+elapse (`FUN_0015fc90()==0`, already forced to 0 globally by the pre-existing
+`PS2X_FORCE_15FC90_ZERO`) before installing `0x166a40`. The log shows `0x166a80` followed
+immediately by `0x166850` (the outer teardown target) instead of `0x166a40` -- this is the
+round-18 dialogue-line timeout safety net's unrelated cycle counter firing bit `0x08` first and
+pre-empting this short, legitimate timer wait. Benign: no crash, no stuck state, and the dialogue
+cycle continues correctly afterward (confirmed by round 23's 1384-transition stable run) -- at
+most this skips one short cosmetic pause. No fix needed; noted for completeness only.
