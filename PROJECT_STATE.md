@@ -11780,3 +11780,37 @@ hook placed after either call site has ever fired. Launched a run with the exist
 `PS2X_SEMA_TRACE` diagnostic enabled to get a direct `[WaitSema] enter` (with no matching `leave`)
 on the exact semaphore id, to confirm this is really where the block happens before changing any
 runtime code. Run pending.
+
+**§9.59 CX continued 34, round 8: the "never returns" conclusion was a methodology artifact, not
+a real stall -- `FUN_00153d40` actually completes fine.** `PS2X_SEMA_TRACE`'s log shows the full,
+successful sequence inside `FUN_00153d40`'s call: `CreateSema`/`WaitSema`/`SignalSema` pairs all
+resolve (block followed immediately by ready, never a permanent block), `SignalSema id=57` (at
+`pc=0x153ec0`, matching the generated TU's `label_153ec0` `jal func_109000` with `a0=gp-0x7A54` =
+`uGpffff85ac`) wakes the consumer thread (`[sema] ready thread=8 result=57]`), `SignalSema id=59`
+(at `pc=0x153ec8`) releases the ring-buffer mutex, and execution reaches `label_153ec8`'s epilogue
+(`ld $ra` / `jr $ra`) -- all registered, matching internal resumption points (`register_functions
+.cpp`: `0x153d9c`/`0x153de0`/`0x153e30`/`0x153ec0`/`0x153ec8`, all mapping to `FUN_00153d40_0x153d40`).
+**The root cause of round 6/7's "zero hits": `WaitSema` (`EeScheduler::waitSemaphore`,
+`EeScheduler.cpp:1032`) blocks by `throw EeDispatcherTransfer{}` (`blockCurrent`,
+`EeScheduler.cpp:1847`) -- a genuine C++ stack unwind, not a fiber/ucontext switch. Any WaitSema
+inside a call -- even one that resolves on the very next scheduler step -- unwinds the ENTIRE
+native call chain down to wherever the scheduler catches the transfer, abandoning the original
+`dispatchGuestBranch` frame forever. Resumption happens later via a brand-new, top-level dispatch
+call targeting the saved `ctx->pc`, which lands on one of the function's own registered internal
+resumption labels -- never by returning through the original call. A hook placed after
+`targetFn(...)` inside the ORIGINAL call's `dispatchGuestBranch` frame (every hook this
+investigation built for `FUN_00153c60`/`FUN_00153d40`) can therefore NEVER fire for any function
+that contains so much as one WaitSema, whether or not that function actually completes --
+structurally the wrong tool, independent of whether the call is stuck or not.** Confirmed `thread8`
+(the real consumer, decompiled at `0x154010`: a ring-buffer-cursor loop keyed on `uRam0032b630`,
+fast-pathing cmd `0x10000` as chunked SIF DMA and routing everything else, including the
+`0x10001`/`0x10013` commands this bug cares about, through a generic SIF RPC call via
+`FUN_0010c068` -- itself decompiled as the real `sceSifCallRpc`-style send/wait, with its own
+freshly `CreateSema`'d completion semaphore) also completed its own RPC round trip cleanly in this
+trace (`CreateSema id=419`/`WaitSema`/immediate ready, for thread 8). **This retires this round's
+entire `FUN_00153c60`/`FUN_00153d40` "it never runs" line of investigation -- both plausibly run
+and complete just fine; the zero-hit hooks proved nothing either way.** Next step: re-run
+`PS2X_BRANCH_WATCH=0x153c60` for the full ~700s needed to reach the type==1 job's own processing
+(confirmed from round 6 to land around `vsyncTick≈2943`), since that facility fires before
+`hasFunction`/`targetFn` and is therefore immune to this exact blind spot, to settle -- correctly,
+this time -- whether `FUN_00153c60` is reached for tagParam=1's stuck job at all. Run pending.
