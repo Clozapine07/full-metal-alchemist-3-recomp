@@ -11752,3 +11752,31 @@ to chase a bug that might be in the hook itself, switched to the runtime's own p
 "is this function ever reached, and from where" without touching generated TUs) to settle whether
 `0x153c60`/`0x153d40` are ever reached, independent of any of this round's own instrumentation.
 Run pending.
+
+**§9.59 CX continued 34, round 7: BREAKTHROUGH -- `FUN_00153d40`'s call genuinely never returns.**
+`PS2X_BRANCH_WATCH=0x153c60,0x153d40` on a fresh run showed `0x153d40` IS reached once
+(`src=0x16053c a0=0x0 v0=0x36e1c0`), proving round 6's "zero hits" were real, not a hook bug --
+`PS2X_BRANCH_WATCH` fires near the top of `dispatchGuestBranch`, before `hasFunction`/`targetFn`,
+so it sees entry regardless of what happens after. Bisected precisely with three unconditional
+(env-free) probes added directly in `dispatchGuestBranch`: one at function entry, one immediately
+before `targetFn(rdram, ctx, this)`, one immediately after. Result on a fresh run: `bisectEntry`
+and `bisectPreCall` each fire exactly once for `target=0x153d40`; `bisectPostCall` **never fires**.
+No `std::exception`/`return` exists between those two probes in this file -- the call is made and
+genuinely, permanently hangs inside `FUN_00153d40`'s own generated code, which is why every one of
+this round's post-call hooks (on `FUN_00153d40` and on `FUN_00153c60`, which per the decompile
+needs the SAME `uGpffff85b4` ring-buffer mutex) showed zero hits: nothing after this call point on
+this EE thread's C++ stack ever runs again. `FUN_00153020`/`FUN_00153bf0` (the type==1 job's own
+checks) still fire repeatedly on later ticks because they run on a different EE thread's own
+cooperatively-scheduled call stack -- consistent with the already-known live snapshot (10 threads,
+9 permanently parked) -- not because `FUN_00153d40`'s caller thread is still progressing. Working
+theory for the next round: `FUN_00153d40` decompiles to `sceSifSetDma`/`sceSifDmaStat` (this
+runtime applies SIF DMA transfers synchronously, per `SIF.cpp:605`, so unlikely to be the hang)
+followed by a `WaitSema(uGpffff85b4)`-guarded ring-buffer enqueue and `SignalSema(uGpffff85ac)` to
+wake a consumer -- if nothing ever signals `uGpffff85b4` (held by no one, or its matching Signal
+lives on an unimplemented/stubbed IOP-side completion path under `PS2X_SIF_IOP_STANDIN`), WaitSema
+blocks forever, and `FUN_00153c60` (needing the same mutex later, for the actually-stuck job) would
+permanently block behind it too -- explaining both the busy flag staying `1` forever and why no
+hook placed after either call site has ever fired. Launched a run with the existing
+`PS2X_SEMA_TRACE` diagnostic enabled to get a direct `[WaitSema] enter` (with no matching `leave`)
+on the exact semaphore id, to confirm this is really where the block happens before changing any
+runtime code. Run pending.
