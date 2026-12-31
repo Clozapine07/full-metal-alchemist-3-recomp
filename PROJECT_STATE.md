@@ -11678,3 +11678,22 @@ thread/per-waited-semaphore lines) to the existing periodic trace inside `PS2Run
 a member function, so `this->eeScheduler()` is directly reachable). Rebuilt clean (`GAME_BUILD_OK`,
 after waiting for the prior probe's own `ps2EntryRunner.exe` to exit and release its file lock, which
 failed the first link attempt with LNK1104). Run pending.
+
+**§9.59 CX continued 34 continued further still: the live snapshot shows every EE thread parked on
+its own semaphore, but none of their ids obviously matches the producer's.** `threadsnap.err`: all
+10 live threads sit in `status=2` (Waiting) / `waitReason=2` (Semaphore) the entire time (thread 9
+is `waitReason=1`/Sleep instead), each on a distinct id -- `thread2`->sema3, `thread3`->sema27,
+`thread4`->sema32 (alternating with 31, matching the `[WaitSema] enter id=31`/`id=32` pairs seen
+earlier at pc `0x132920`/`0x13292c`), `thread5`->sema35, `thread6`->sema41, `thread7`->sema55,
+`thread8`->sema57, `thread10`->sema69. None of these obviously corresponds to `uGpffff85ac` by id
+number alone, because sema IDs are small integers read from gp-relative globals, not addresses --
+and the `0x32A61C`-style absolute address I'd have had to compute to read them came from a `$gp`
+value borrowed from a *different* function's already-identified globals, which is exactly the kind
+of guess this project's own standing rule says not to make (and which already cost one wrong turn
+earlier this same investigation, the `0x4992EC` vs `0x4992D0` address-math mistake). Fixed that
+properly instead of guessing again: added a one-shot hook on `FUN_00153d40`'s own real call site
+(`targetPc=0x153d40`, `sourcePc=0x16053C`, the only xref) that captures the REAL `$gp` (register
+28) into a global, then extended the periodic dump to read `uGpffff85ac`/`uGpffff85b4` (the
+completion semaphore ids) and `uGpffff85bc`/`uGpffff85c0` (the ring buffer head/tail) using that
+captured value, so the exact sema id can be matched directly against the thread list above instead
+of inferred. Rebuilt clean (`GAME_BUILD_OK`); run pending.
