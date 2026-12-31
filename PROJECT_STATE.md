@@ -11570,3 +11570,28 @@ fixed**, unconditionally, every iteration -- so the pump should be running conti
 Added `PS2X_TRACE_ASYNC_QUEUE` (queue head/tail plus the live value at slot 41) to settle whether
 a job for this slot is even enqueued, or enqueued but the queue itself has stalled, before
 guessing further. Rebuilt clean (`GAME_BUILD_OK`); run pending.
+
+**§9.59 CX continued 34 continued further: the async-queue stall traced down to a job-pipeline
+detail, then redirected to the real suspect -- the pump's own caller going quiet.** The
+`PS2X_TRACE_ASYNC_QUEUE` run confirmed the stuck slot is a genuine two-stage pipeline: an earlier
+type=0 job for slot 41 (`jobSlot=0x29`) completes successfully (observed reaching `jobState=0x5`,
+writing the completion value), then a second type=1 job for the SAME slot is enqueued immediately
+and gets permanently parked at `jobState=0x2`, which (confirmed via disassembly at `0x160660`-
+`0x160680`, not just the decompile) stalls forever if `FUN_00153020(*(workingPtr+0x10))` returns
+nonzero ("busy"). Live-reconstructed that function's own logic byte-for-byte from disassembly
+(confirmed table base `0x36B200` via the exact `lui/addiu` pair, confirmed the `<<16`/`&0xff0000`
+tag-match semantics) and walked the real table -- `matchCount=0` at every sample, meaning the
+busy-check *should* return 0 and the job should advance. It never does. Rather than trust a
+memory reconstruction further (the same mistake -- misreading which pointer an offset is relative
+to -- already cost one earlier round this investigation), hooked the function's one call site
+directly (`jal 0x153020` at `0x160664` inside `FUN_00160320`) to read its real return value off
+`ctx` post-call. Result: that call site fires **exactly once** in an entire 500s run, returning
+`0` (confirming the reconstruction was right about the value, but proving the state==2 dispatch
+path is essentially never re-entered once the job parks there) -- a much stronger finding than
+the reconstruction alone could give, since it rules out a reconstruction bug outright. Since
+`FUN_00160320` is only called from `FUN_0015fde0`'s own case 3 (gated on that function's own
+state==3 and a flag==0, confirmed steady at those values via periodic sampling), and "legitimately
+looping at state 3 every call" and "FUN_0015fde0 itself stopped being invoked, so its state froze"
+are observationally identical from periodic sampling alone, added a bare hit-counter directly on
+`FUN_0015fde0` (confirmed single caller via `get_xrefs_to`: `FUN_0012caf0` at `0x12cee8`) to
+settle which directly. Rebuilt clean (`GAME_BUILD_OK`); run pending.
