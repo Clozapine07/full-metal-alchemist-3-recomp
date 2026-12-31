@@ -11595,3 +11595,19 @@ looping at state 3 every call" and "FUN_0015fde0 itself stopped being invoked, s
 are observationally identical from periodic sampling alone, added a bare hit-counter directly on
 `FUN_0015fde0` (confirmed single caller via `get_xrefs_to`: `FUN_0012caf0` at `0x12cee8`) to
 settle which directly. Rebuilt clean (`GAME_BUILD_OK`); run pending.
+
+**§9.59 CX continued 34 continued further still: caller confirmed alive, so the contradiction
+narrowed to FUN_00160320's own re-entry.** The hit-counter on `FUN_0015fde0` (the pump's sole
+caller) confirms it keeps running continuously well past the stall (1600+ hits by
+`vsyncTick=3290`, deep into the already-confirmed stuck window) -- ruling out "caller went
+quiet." Read the generated TU directly (`FUN_0015fde0_0x15fde0.cpp:321`): it explicitly does
+`ctx->pc = 0x160320u;` right before every single call into the pump, so the pump's own
+resumable-TU dispatch switch (`FUN_00160320_0x160320.cpp:21`, `switch(ctx->pc){case 0x160338:...}`
+-- note `0x160320` itself isn't a listed case) takes the default/fall-through path and restarts
+its `do{...}while(true)` dispatch loop from scratch on every invocation, which should reach
+`queueCur`'s (confirmed stuck at 5, type=1, state=2) dispatch and its `jal 0x153020` busy-check
+(`FUN_00160320_0x160320.cpp:1004-1019`) immediately every time -- yet the real call-site hook on
+that exact call fired only once in a 500s run. Added a bare hit counter directly on
+`FUN_00160320`'s own entry (`targetPc==0x160320`) to settle whether the pump function itself is
+being entered as often as its caller runs, or something earlier in its own body diverts most
+invocations before ever reaching job 5's dispatch. Rebuilt clean (`GAME_BUILD_OK`); run pending.
