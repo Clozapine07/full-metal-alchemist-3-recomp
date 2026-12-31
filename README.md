@@ -490,7 +490,9 @@ body extends past it and that failure disappears.
 | Async job-queue busy-flag stall (`jobSlot=0x29`, `tagParam=1`, SIF RPC `sid=0x1010`) | **fixed** — see below; verified via a 900s run, the queue fully drains and boot continues past this point |
 | Scene-dispatch missing-function-registration gap (`0x294ed0`, same bug class as `0x296860`) | **fixed** — see below; a 900s run shows zero `[guest-branch:missing-target]` events and a continuously-climbing `dma` counter |
 | Third `FUN_00163740(0x10)` pending-count gate call site (inside `FUN_00166ad0`, `ra=0x166ae8`) | **fixed** — see below; verified via a 900s run, the scene-cycle period drops from ~2800-4000 ticks to ~680-720 ticks (~4x faster), zero regressions |
-| Dialogue advance / further gameplay | in progress — screenshots confirm the visible dialogue frame is still pixel-identical across cycles even with the above fix; `PS2X_FORCE_NODE90_BIT08_REAL` was confirmed (by disabling it) to still be necessary — without it boot takes a longer path and gets permanently stuck at the same scene-dispatcher case 0, so it is not masking an otherwise-working advance path; the `0x7000` pending-list wall described below was confirmed NOT the active gate on this boot path (its own gate function, `FUN_002309b0`, gets zero hits in a 900s trace); the real remaining gate is believed to be inside scene-dispatcher case 0's own bypassed `sVar1` branches, not yet decompiled/traced directly |
+| Wrong bit forced in scene-dispatcher case 0 (`PS2X_FORCE_NODE90_BIT08_REAL` bypassed the real display logic entirely) | **fixed** — see below; swapped for the correct bit (`PS2X_FORCE_NODE90_BIT20_REAL`), and the real `sVar1`-driven dialogue-display logic now runs for the first time in this investigation |
+| Two more single/few-call-site global confirm-flag gates (`FUN_002342d0`, `FUN_002342e0`) + a fourth `0x10`-gate call site | **fixed** — see below; the dialogue-advance state machine now completes a full `0->1->2->3->4->0` cycle repeatedly and new visible text content was confirmed via screenshots for the first time |
+| Dialogue advance / further gameplay | in progress — the full per-line advance cycle now runs cleanly and repeatedly, with genuinely different dialogue-box content confirmed between runs, but the game still settles on one static frame per run rather than continuously cycling through many lines; next target is the outer `FUN_00166360` dispatch's own exit condition from this inner loop |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -573,21 +575,36 @@ dispatcher's case 0 with zero further activity for 900s, plus two new unrelated
 `[guest-branch:missing-target]` events. Full chain in
 [PROJECT_STATE.md §9.59 CX continued 34 rounds 14-15](PROJECT_STATE.md).
 
-**Current wall.** With the main-loop freeze, both missing-function-registration gaps, and three
-instances of the `0x10` pending-count gate all fixed, the game now reliably cycles through the
-scene dispatcher's full handler sequence at a steady, fast cadence — but the visible dialogue
-content itself does not yet change between cycles. The gate on new content is believed to live
-inside scene-dispatcher case 0's (`FUN_00166120`'s) own internal `sVar1`-driven branches — its
-legitimate dialogue-display logic, currently bypassed on every call by the unconditional
-`PS2X_FORCE_NODE90_BIT08_REAL` force — or in whatever ultimately drives `FUN_00136d80()`'s return
-value, which gates that same internal progression. Neither has yet been decompiled or traced
-directly; that is the next concrete target. The earlier priority-0 thread, sema-trace,
-intro-state-machine and idle-handler walls described in previous revisions of this section are
-resolved — see [PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX
-continued 33). The previously-documented `0x7000` pending-list wall (`FUN_00161d00`'s hardcoded
-`param_5=0` preventing `FUN_00161090(0x7000)` from ever returning 0, gating
-`FUN_002309b0`'s script-advance) remains accurately diagnosed for whatever boot path originally
-reached it, but is confirmed not to be the active gate on the current, more-fixed boot path.
+**Breakthrough: the wrong bit was being forced, and real dialogue-display logic now runs.**
+`FUN_00166120` (scene-dispatcher case 0)'s very first check — bit `0x08` of `+0x90` — was being
+forced unconditionally by `PS2X_FORCE_NODE90_BIT08_REAL`, which short-circuited straight into a
+teardown branch before the function's own legitimate `sVar1`-driven display logic (gated by a
+*different* bit, `0x20` of the same byte) ever ran. That force was the cause of the
+previously-observed teardown-reset loop, not a necessary workaround for a genuinely-stuck
+condition. Swapped it for the correct, already-present `PS2X_FORCE_NODE90_BIT20_REAL`, and traced
+the real active dispatch object (`0x488f30`) live: its internal state genuinely advances for the
+first time in this investigation, through a chain of further gates — two more single/few-call-site
+global "confirm pressed"-style flag checks (`FUN_002342d0`, `FUN_002342e0`, both two-instruction
+leaves reading adjacent global bytes) and a fourth instance of the already-familiar `0x10`
+pending-count gate — each fixed the same way as every other gate in this investigation: decompile,
+disassemble to the exact call site, and force narrowly scoped to that site (or, where a function
+has only one call site in the whole binary, unconditionally). With all of these combined, the
+dialogue-advance state machine now completes a full `0->1->2->3->4->0` cycle repeatedly and
+cleanly, and screenshots confirm genuinely different, new visible dialogue-box content between
+runs — the first real content progression seen in this entire investigation.
+
+**Current wall.** The per-line dialogue-advance cycle now runs correctly and repeatedly, but the
+game still settles on one static frame per run rather than continuously cycling through many
+lines of dialogue. The next concrete target is the outer `FUN_00166360` dispatch's own exit
+condition from this inner advance loop — what is supposed to end it (end of this dialogue box's
+content, a further still-unidentified gate, or something else) has not yet been decompiled or
+traced. The earlier priority-0 thread, sema-trace, intro-state-machine and idle-handler walls
+described in previous revisions of this section are resolved — see
+[PROJECT_STATE.md §9.59](PROJECT_STATE.md) for the full chain (AZ through CX continued 33). The
+previously-documented `0x7000` pending-list wall (`FUN_00161d00`'s hardcoded `param_5=0`
+preventing `FUN_00161090(0x7000)` from ever returning 0, gating `FUN_002309b0`'s script-advance)
+remains accurately diagnosed for whatever boot path originally reached it, but is confirmed not to
+be the active gate on the current, more-fixed boot path.
 
 ### Runtime fixes carried as local patches (`tools/patches/`)
 

@@ -12044,3 +12044,62 @@ in this investigation being a genuine missing real-IOP-completion signal. Next s
 new-dialogue-content gate is somewhere in case 0's own internal `sVar1` branches (or in whatever
 decides `FUN_00136d80()`'s return value) -- these were bypassed entirely by the teardown force
 and have not yet been decompiled/traced directly; that is the next concrete target.
+
+**§9.59 CX continued 34, round 16: MAJOR BREAKTHROUGH -- found and corrected the actual mistake
+in this investigation's own approach, and the real dialogue-display logic genuinely runs for the
+first time.** Decompiled `FUN_00166120` (scene-dispatcher case 0) fresh: its very first check is
+bit `0x08` of `+0x90` (forced unconditionally by this investigation's own
+`PS2X_FORCE_NODE90_BIT08_REAL`, added in an earlier session), which short-circuits straight into
+the teardown branch (`+2=3`) before the function's own legitimate `sVar1`-driven display logic
+(gated by a *different* bit, `0x20` of the same byte) ever runs -- explaining the round-15
+teardown-reset loop: the force itself was preventing the real content-display path from ever
+executing, not masking a genuinely-stuck condition. A matching, already-built-but-unused force
+(`PS2X_FORCE_NODE90_BIT20_REAL`, from an earlier session's own investigation) targets exactly the
+right bit. Swapped `BIT08_REAL` for `BIT20_REAL` and traced the real active object (`0x488f30`,
+via the pre-existing `PS2X_TRACE_166360_CALLS`) live: `+2`/`+4` genuinely advance `0->1->2` for
+the first time in this entire investigation, then hold stably at `+2==1` (`FUN_00165d90`, a
+genuine "dialogue text is up, waiting for the player to act" state -- not stuck, legitimately
+idling on one of several bit checks). Extended the trace to dump `+0x90`-`+0x93`/`+0x7a` directly
+and confirmed over a full 500s run with continuous scripted confirm-presses that **none of these
+per-object fields ever change** (only the bit this investigation's own force sets, plus one
+unrelated bit set once early) -- the scripted pad input is not reaching this object's fields at
+all. `FUN_00165d90` also calls `FUN_002342d0()`, a two-instruction leaf (`return uRam0032b7dc;`)
+reading a *global* flag, not a per-object field -- plausibly the real "confirm pressed" signal,
+shared across multiple dispatch points in this state machine (also checked from case 0 and from
+`FUN_00166360`'s own case `0xa`). Disassembly confirms the call site: `jal 0x2342d0` at `0x165e10`,
+return address `0x165e18`. Scoped a new force to this exact call site (too many call sites to
+force the global everywhere safely). **Verified via a 900s run (`round17`): `+2` advances to `2`
+for the first time, zero `[guest-branch:missing-target]` regressions.** Tested disabling
+`BIT08_REAL` entirely in round 15 (superseded by this round's finding that it was never the right
+bit to force in the first place) -- that test is now understood correctly as having also disabled
+the (wrong) force, not as evidence the force itself was unnecessary; `BIT20_REAL` is the correct,
+narrowly-targeted replacement and does not share that regression.
+
+**§9.59 CX continued 34, round 17: chased the SAME pattern (global two-instruction leaf flag
+gating one call site) through two more links in the chain, and the dialogue-advance state machine
+now completes a full cycle.** Case 2 (`FUN_00165920`) holds at its own internal `sVar1==1`,
+waiting on a sibling leaf `FUN_002342e0()` (`return uRam0032b7e0;`, 4 bytes after `uRam0032b7dc` --
+clearly part of the same small flag table) to advance to `sVar1==2`. Unlike `FUN_002342d0`,
+`get_function_xrefs` confirms `FUN_002342e0` has exactly **one** call site in the entire binary
+(`jal 0x2342e0` at `0x165b20` inside `FUN_00165920` itself, return address `0x165b28`) -- safe to
+force without scoping concern. **Verified via a 900s run (`round17b`): `+2`/`+4` now cycle
+`0->1->2->3->4->0->1->2->3(stuck for several ticks)->4`, a full state-machine loop, repeatedly.**
+Screenshots confirm genuinely NEW visible content appeared for the first time in this entire
+investigation -- a line of text above the dialogue box that was never present in any prior
+screenshot across rounds 13-15 -- though the run still eventually re-converges on a single static
+frame. `+2==2`'s `sVar1==3` branch turned out to gate on the exact same `FUN_00163740(0x10)`
+pending-count check already fixed three times (round 13/14/15): a **fourth** call site
+(`jal 0x163740` at `0x165b50`, return address `0x165b58`). It was observed clearing on its own
+within a handful of ticks without being forced, but added to the existing
+`PS2X_FORCE_161090_10_EMPTY` force anyway for determinism. **Verified via a final 900s run
+(`round17c`) with all of round 16-17's fixes combined: the full `0->1->2->3->4` cycle now repeats
+cleanly and deterministically (17 hits over 900s, no multi-tick stalls at `sVar1==3` observed),
+zero new `[guest-branch:missing-target]` regressions (the same two pre-existing, non-blocking
+events from an unrelated early-boot code path persist, unchanged from round 15/16), and the
+dialogue-box text content genuinely differs between runs (confirmed via distinct screenshots),
+consistent with each state-machine cycle displaying a different line.** The remaining open
+question: the game still eventually settles on one static frame per run rather than continuously
+advancing through many lines -- the next concrete target is determining what causes the *outer*
+`FUN_00166360` dispatch to stop cycling back into this inner loop (i.e. what the genuine,
+non-forced exit from this whole sequence is supposed to be, and whether it corresponds to end of
+this dialogue box's content or a further, still-unidentified gate).
