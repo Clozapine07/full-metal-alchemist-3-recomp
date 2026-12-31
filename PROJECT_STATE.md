@@ -12281,3 +12281,19 @@ round-18 dialogue-line timeout safety net's unrelated cycle counter firing bit `
 pre-empting this short, legitimate timer wait. Benign: no crash, no stuck state, and the dialogue
 cycle continues correctly afterward (confirmed by round 23's 1384-transition stable run) -- at
 most this skips one short cosmetic pause. No fix needed; noted for completeness only.
+
+**§9.59 CX continued 34, round 24: a second 3600s run (`round24storydeep`) reaches the same
+~213000-tick plateau as round 23, confirmed to be a real-time/performance ceiling, not a new
+content wall.** Checked the full handler sequence: the title-screen/menu/new-game handlers
+(`0x22a660`, `0x22e880`, `0x22e670`, `0x22e000`, `0x166e50`) each occur exactly once, all within
+the first ~5200 ticks, with zero repeats for the rest of the run -- confirming the boot-to-gameplay
+transition is a genuine one-way path (not an outer loop) and the story-dialogue cycle simply
+continues running correctly, unblocked, for the remaining ~208000 ticks, exactly as designed.
+1292 scene transitions, zero `[guest-branch:missing-target]` events, zero crashes. One new
+handler, `0x164710`, appeared in the early-boot family (not yet investigated, very low priority --
+same family as `0x164130`-`0x1646d0`, already well understood). The practical conclusion: further
+3600s runs of the current config will keep reaching the same tick count without revealing new
+content, since the bottleneck is wall-clock-bound emulation speed, not game logic -- the
+genuinely open next step is the deferred text/scene bytecode interpreter investigation
+(`FUN_00233fb0`, opcode table at `0x31dad0`), which is required to find the real (non-forced)
+writers for the three remaining stand-in gates, not more same-config longer runs.
