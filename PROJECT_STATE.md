@@ -11814,3 +11814,31 @@ and complete just fine; the zero-hit hooks proved nothing either way.** Next ste
 (confirmed from round 6 to land around `vsyncTick≈2943`), since that facility fires before
 `hasFunction`/`targetFn` and is therefore immune to this exact blind spot, to settle -- correctly,
 this time -- whether `FUN_00153c60` is reached for tagParam=1's stuck job at all. Run pending.
+
+**§9.59 CX continued 34, round 9: CONFIRMED -- `FUN_00153c60` genuinely runs, exactly once, for
+tagParam=1's stuck job.** `PS2X_BRANCH_WATCH=0x153c60,0x153020,0x153bf0` on a full 750s run (long
+enough to pass `vsyncTick=2943` and well beyond, confirmed reaching `tick=44400`/`vsyncTick=5762`
+with the job still parked at `jobState=0x2`/`busyFlag=0x1`): `0x153020` fires once (`hit=1`),
+`0x153c60` fires once (`hit=1`, `a0=0x1 v0=0x36e1d4` -- `tagParam`/`workingPtr` match the known
+stuck job), `0x153bf0` fires 256+ times forever after (capped by the shared watch counter) -- the
+exact sequence `FUN_00153020`(not busy)->`FUN_00153c60`(runs once)->state++->`FUN_00153bf0`(busy
+forever) now fully confirmed end to end, with round 6/7's "zero hits" conclusively explained as
+the post-`targetFn`-hook blind spot from round 8, not a real non-execution. Since `FUN_00153c60`'s
+decompile (`if (*(int*)(tagParam*8+0x36c544) != 0) { enqueue cmd 0x10013 into the
+uGpffff85bc/uGpffff85c0 ring, SignalSema(uGpffff85ac) }`) runs this exact branch (the flag reads 1
+from boot per the earlier default-value finding), the real open question is no longer "does
+FUN_00153c60 run" but "does the consumer thread (`FUN_00154010`, decompiled round 8: ring-cursor
+loop, fast-paths cmd `0x10000` as chunked SIF DMA, routes everything else including `0x10013`
+through the generic `FUN_0010c068` SIF RPC send/wait, then invokes a per-entry callback function
+pointer at `+0x3c` of the ring slot) ever actually dequeues and services THIS entry -- the earlier
+`PS2X_SEMA_TRACE` run only covered up to `tick≈6600`, well before `vsyncTick=2943`'s real-time
+equivalent (~tick 23500+), so it never captured the consumer's attempt at cmd `0x10013`
+specifically (its one successful RPC round trip traced so far was for the boot-time type==0 job's
+cmd `0x10001`, which may resolve differently -- `SIF.cpp`/`Dispatcher.cpp` grep for `0x10001`/
+`0x10013` found neither hard-coded, so there is no evidence either is special-cased by the IOP
+stand-in; completion for a synchronous `FUN_0010c068` call depends on whatever backs the lower
+`FUN_0010b5d0` SIF send primitive actually calling back). Next step: a `PS2X_SEMA_TRACE` run long
+enough (750s+) to cover `vsyncTick≈2943` onward, to see whether the consumer thread (last seen
+`Waiting`/`sema57`/`entry=0x154010` in the live kernel snapshot) ever wakes again and attempts
+`FUN_0010c068` for this specific entry, and whether that attempt resolves or hangs -- that is where
+the busy flag's actual clearer (or the actual point of failure) must live. Run pending.
