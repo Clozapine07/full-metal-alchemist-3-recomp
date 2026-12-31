@@ -11611,3 +11611,25 @@ that exact call fired only once in a 500s run. Added a bare hit counter directly
 `FUN_00160320`'s own entry (`targetPc==0x160320`) to settle whether the pump function itself is
 being entered as often as its caller runs, or something earlier in its own body diverts most
 invocations before ever reaching job 5's dispatch. Rebuilt clean (`GAME_BUILD_OK`); run pending.
+
+**§9.59 CX continued 34: BREAKTHROUGH -- found a real tracing bug of my own, not a game bug, and
+it points at the true gate.** Widened sampling resolved the earlier "always caught up" false
+alarm cleanly: a dense per-call trace shows queueCur genuinely frozen at 5 against a growing
+queueEnd (5->6->7) starting exactly at `vsyncTick~2935`, matching the pendlist dump precisely --
+no contradiction, just earlier under-sampling. But `FUN_00153020`'s real call-site hook still
+only fired once (`vsyncTick=2932`, just *before* job 5 was even enqueued), proving that call was
+for an unrelated, earlier job -- job 5 never reaches it at all. Root cause: **misread my own
+disassembly of the per-state dispatch**. Re-checked `FUN_00160320_0x160320.cpp:182-190` against
+the type dispatch (`beq a2,a0(=1) -> label_1605b8` confirms arrival with `a0=1, a1=2` from the
+type==1 comparison chain, not from an unrelated jobSlot-indexed table lookup that reuses the same
+registers on a different, unconditionally-taken code path). The real per-state routing at
+`label_1605b8` is `beq v1,a1(=2) -> 0x1606a0` and `beq v1,a0(=1) -> 0x160660` -- i.e. **state==1**
+is what reaches `FUN_00153020` (the function traced all last round, for the wrong state);
+**state==2** -- our stuck job's own state -- instead calls a different function entirely,
+`FUN_00153bf0`, at `0x1606a4` (ra=`0x1606ac`). Decompiled `FUN_00153bf0`: a flat one-line busy
+check, `return (*(int*)(tagParam*8+0x36c544) != 0) ? 1 : 0;` -- no loop, no table walk, nothing
+left to misread. Added a corrected hook on this real call site plus a live read of that exact
+flag (`0x36C544 + tagParam*8`, tagParam confirmed live as `0x1`) to the periodic dump. This also
+retroactively explains why the earlier `FUN_00153020`-based matchCount==0 reconstruction always
+said "not busy" -- it was faithfully answering a question about the wrong function the whole
+time. Rebuilt clean (`GAME_BUILD_OK`); run pending.
