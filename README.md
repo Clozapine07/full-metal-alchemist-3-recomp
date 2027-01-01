@@ -499,7 +499,8 @@ body extends past it and that failure disappears.
 | Menu confirm-selection gate (`+0x1c` on the menu object inside `FUN_0022e000`) | **fixed** — see below; scoped force routes into the NEW GAME flow (no save data present), and the scene dispatcher transitions into a genuinely new dialogue/story sequence (`0x166e50`, the dialogue system's own "new sequence" setup entry point, seen only once before at the very start of boot) |
 | Actual story/gameplay dialogue sequence (post-new-game) | **reached** — see below; deepest point in this investigation to date: boot → dialogue intro → title screen → menu → new game confirmed → story dialogue sequence, zero regressions |
 | Long-horizon stability of the full boot-to-gameplay chain | **verified** — see below; a 3600s run of the complete fix set reaches tick ~213895 with 1384 scene transitions, zero `[guest-branch:missing-target]` events, zero crashes, and never loops back to the title/menu screens once it reaches the story dialogue |
-| Real (non-timeout) dialogue advance, past the story-dialogue loop into a new subsystem | **milestone** — see below; removing the round-18 timeout safety net and using genuinely-working scripted pad input (not stale/oversized) lets the game advance for real, leaving the `0x166xxx` dialogue family entirely for a brand-new opcode dispatcher (`FUN_001b5ef0`), the deepest point reached to date |
+| Real (non-timeout) dialogue advance, past the story-dialogue loop into a new subsystem | **milestone** — see below; removing the round-18 timeout safety net and using genuinely-working scripted pad input (not stale/oversized) lets the game advance for real, leaving the `0x166xxx` dialogue family entirely for a brand-new opcode dispatcher (`FUN_001b5ef0`) |
+| `0x1b5c90` freeze in the new subsystem's opcode dispatcher | **fixed** — see below; root-caused to a missing translation (not a missing signal) — the address is only reachable via a computed jump table, which static analysis never traces into as a call target, so it never got a generated function; added a synthetic entry implementing its real 6-instruction MIPS semantics directly, verified to run past both the old freeze point and the round-25 mark with counters still climbing, the deepest point reached to date |
 
 **Main-loop freeze, root-caused and fixed.** A long-standing freeze (the main `FUN_0012caf0`
 loop permanently stopping iterating, independent of the dialogue-advance wall below) turned out
@@ -671,11 +672,28 @@ reached for the first time. The run then stalled on a frozen `pc=0x1b5c90`/froze
 a new, real wall, and the clearest evidence yet that pursuing real signals over scoped forces pays
 off with genuinely new content. 2 pre-existing benign missing-target events, zero crashes.
 
-**Current wall.** `FUN_001b5ef0`'s own dispatch loop (`do { ...; } while (lVar2 != 0)`, jump table
-at `PTR_LAB_00317540`) repeatedly calls a tiny 6-instruction handler at `0x1b5c90` (an
-iterator-advance step) without ever hitting its `0` terminator opcode — not yet decompiled in
-detail; next step is tracing this new dispatcher the same way the dialogue one was traced.
-Separately, continuing to trace forward through the story sequence the same way as the
+**MILESTONE: `0x1b5c90` freeze root-caused and fixed — a missing translation, not a missing
+signal.** Added trace hooks on `FUN_001b5ef0`'s calls and on `targetPc==0x1b5c90` directly; the
+second got zero hits despite `[run:tick]`'s independently-sourced `m_debugPc` sampling showing the
+CPU parked exactly there — the mismatch was the clue. The full (untruncated)
+`[guest-branch:missing-target]` log lines showed the real story: an `IndirectCall` to `0x1b5c90`
+immediately followed by a self-referencing `DirectJump source=0x1b5c90 target=0x1b5c90` —
+`0x1b5c90` has **no generated translation at all**, confirmed independently via Ghidra
+(`FUNCTION_NOT_FOUND`) and a search of every generated TU. It's reachable only through
+`FUN_001b5ef0`'s computed jump table (`PTR_LAB_00317540[2]`), which static analysis never treats
+as a call target, so the recompiler's function-boundary detection never gave it a slot — a
+fundamentally different bug class from every other gate this session (missing code, not a missing
+signal). Manually disassembled the 6 raw MIPS instructions there (a "computed jump within the
+script buffer by an embedded offset field" primitive) and added `syntheticEntry_0x1b5c90`, a
+direct C++ implementation of the real semantics, via `PS2X_FIX_MISSING_ENTRY_1B5C90`. Verified
+over 600 real seconds (uncapped FPS): zero missing-target events, zero crashes, reached
+tick=965640 — well past both the old freeze point and the round-25 mark, with counters still
+actively climbing at the end of the run. This is the new deepest verified point.
+
+**Current wall.** None yet identified beyond this point — the 600s run that verified the
+`0x1b5c90` fix didn't surface a new handler family before it ended; next step is probing further
+with the same uncapped-FPS methodology. Separately, continuing to trace forward through the
+story sequence the same way as the
 original intro — watching for whatever its own next wall turns out to be. (A new handler,
 `0x166a80`, was decompiled and clarified — it starts a short ~60-tick cosmetic delay that the
 round-18 timeout safety net benignly pre-empts; no fix needed.) Separately, three

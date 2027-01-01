@@ -12390,3 +12390,38 @@ dispatch loop, which keeps calling it in a tight `do { ...; } while (lVar2 != 0)
 keeps returning nonzero; the loop only breaks on a literal 0 opcode. This is new, uncharted
 territory -- the next concrete wall, and the clearest confirmation yet that real (non-forced,
 non-timeout-based) progress is possible and worth pursuing over more scoped forces.
+
+**§9.59 CX continued 34, round 28: MAJOR MILESTONE -- root-caused and fixed the `0x1b5c90` freeze;
+it was a missing translation, not a missing signal.** Added `PS2X_TRACE_1B5EF0_CALLS` (dumps
+ra/a0/current-opcode on every `FUN_001b5ef0` call) and found 6 objects cycling opcode `0x7`
+normally, with one (`a0=0xd05080`) transitioning to opcode `0x2` right before the freeze. A
+`PS2X_TRACE_1B5C90` hook placed directly on `targetPc==0x1b5c90` got zero hits despite
+`[run:tick]`'s independent `m_debugPc` sampling (updated by `EeScheduler.cpp`, a different
+mechanism) showing the CPU parked there -- the missing hits were the clue. Checking the full
+(unteased) `[guest-branch:missing-target]` log lines (not just the count) showed the real story:
+`kind=IndirectCall source=0x1b5fe0 target=0x1b5c90` immediately followed by a self-referencing
+`kind=DirectJump source=0x1b5c90 target=0x1b5c90` -- **0x1b5c90 has no generated translation unit
+at all**. Confirmed independently: neither Ghidra (`get_function_by_address` returns
+`FUNCTION_NOT_FOUND`) nor any file under `recomp_out_r5900/` has a function starting there --
+because it is reachable only through `FUN_001b5ef0`'s computed jump table
+(`PTR_LAB_00317540[2] == 0x1b5c90`), which static analysis never traces into as a call target,
+so the recompiler's function-boundary detection (which follows Ghidra's) never gave it a slot.
+This is a fundamentally different bug class from every other gate this session (all of which were
+missing *signals*, not missing *code*).
+
+Manually disassembled the 6 raw MIPS instructions there (`lw a1,8(a0); li v0,1; lw v1,4(a1); sll
+v1,v1,2; addu v1,a1,v1; jr ra / sw v1,8(a0)`) -- a "computed jump within the script buffer by an
+embedded 32-bit offset field" primitive that always returns 1 (keeping the caller's dispatch loop
+going). Added `syntheticEntry_0x1b5c90`, a direct C++ implementation of these exact semantics,
+registered via `PS2X_FIX_MISSING_ENTRY_1B5C90` (same `registerFunction` pattern as the existing
+`..._296860`/`..._294ed0` missing-entry fixes).
+
+**Verified:** `fix1b5c90test`, 600 real seconds, `PS2X_UNCAPPED_FPS` + the full round-16-27 set
+(minus the round-18 timeout) + the new fix. Zero `[guest-branch:missing-target]` events (down
+from the 2 real ones above), zero crashes, 47 scene transitions. Reached tick=965640 -- both the
+prior hard freeze point (~576k-810k, reproduced identically across two earlier runs) and the
+2.7x-further round-25 mark are now comfortably behind it, with `dma`/`p1`/`p2` still actively
+climbing in the final samples (not frozen). This is the fix chain's new deepest verified point.
+No new handler family appeared in the `[scene]` log beyond the already-documented `0x166xxx`/
+`0x22exxx` sets (plus a single, benign, one-tick `handler=0x0` transitional state during early
+boot, unrelated to this fix) -- the next wall, if any, lies further out than this run reached.
