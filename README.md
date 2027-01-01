@@ -29,8 +29,11 @@
 
 > [!WARNING]
 > This is an **unofficial fan project** and a **work in progress**. The recompiled
-> executable builds and boots through EE initialisation into SIF RPC, but **does not
-> reach the title screen yet**. You must supply your own copy of the game — no game
+> executable builds and boots through EE initialisation into SIF RPC and on through the
+> opening FMV to the title screen, menu and story dialogue, reaching the `FUN_001b5ef0`
+> subsystem and running to tick 3,191,760+ with zero missing-target events. It is still
+> in bring-up: a scripted/forced-flag dependency set and incomplete general disc I/O
+> remain. You must supply your own copy of the game — no game
 > files or game code are included here, and none ever will be.
 
 ---
@@ -104,44 +107,46 @@ address: retail and any fan-patched ELF are separate targets.
 | Scene task list and dispatcher | 100% | **gate 3 passes**: the `0x488f00` manager's gate field `mgr+0x30` is now confirmed reaching a stable nonzero value (`0x589a00`) and holding across 14+ samples; the splash's child task (`0x499020`) completes and is dequeued (`headRaw=0x0`) |
 | Disc / file I/O (IOMAN, CDVD via SIF RPC) | 10% | CDVD serves the boot files only; no general file I/O yet |
 | Audio / SPU2 and IOP sound modules | 60% | the one-shot SPU2 voice path (open/attach/trigger/volume-ramp) works correctly; the IOP-side "buffer ready" completion notification is not emulated, worked around with a targeted recompiler deviation (`PS2X_DISABLE_AUDIO_READY_FIX` to disable) rather than real IOP audio emulation |
-| Title screen / menu / gameplay | 52% | the title menu is confirmed navigable (§9.59 BN); a real CDVD RPC bug was found and fixed (BS); a faster input pulse pushes through the post-menu loading screen and a legitimate memory-card confirmation dialog loop (BQ, BV-CA); **first-ever direct visual confirmation** (CE) captured a correctly-rendered loading screen, (CF) a real save-slot selection menu, and (CG) brand-new character artwork and title-banner content past the save-slot loop; player actually reaches and walks around real 3D gameplay and opens genuine NPC dialogue boxes, confirmed live against real PCSX2 hardware; **§9.59 CX continued 33**: `PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` dead-code bug (accidentally nested inside an unrelated diagnostic block) found and fixed — pad injection verified working end-to-end at the raw-byte level; a critical boot regression was root-caused and fixed (`PS2X_SIF_IOP_STANDIN=1` must always be set, alongside the existing `PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1`), without which the EE's SIF handshake spins forever and the scene manager never populates; the `node+0x90` bit-`0x08` "gate" chased since CX15 is now closed with an exhaustive negative result (every one of the ~15 case handlers in the `0x488f00` object's own dispatcher, including case `0xE`'s inline logic, read via Ghidra and confirmed none of them ever sets it) combined with live-hardware ground truth that this exact object is the one-time intro/title-to-gameplay transition task, not the general in-game dialogue system — it goes idle once real gameplay starts, matching this session's earlier `§9.47-48` identification; the actual NPC dialogue-advance mechanism remains a separate, still-unfound object, with a live-PCSX2-vs-recomp memory-diff toolchain (`tools/pine_diff.py`, `tools/pine_check.py`) now built and ready to resume the hunt opportunistically; full free-roam 3D gameplay entry past the intro is the next target |
+| Title screen / menu / gameplay | 52% | the title menu is confirmed navigable (§9.59 BN); a real CDVD RPC bug was found and fixed (BS); a faster input pulse pushes through the post-menu loading screen and a legitimate memory-card confirmation dialog loop (BQ, BV-CA); **first-ever direct visual confirmation** (CE) captured a correctly-rendered loading screen, (CF) a real save-slot selection menu, and (CG) brand-new character artwork and title-banner content past the save-slot loop; the story-dialogue sequence renders and advances with real scripted confirm input (rounds 22-27); **§9.59 CX continued 33**: `PS2X_PAD_PRESS`/`PS2X_PAD_SWEEP` dead-code bug (accidentally nested inside an unrelated diagnostic block) found and fixed — pad injection verified working end-to-end at the raw-byte level; a critical boot regression was root-caused and fixed (`PS2X_SIF_IOP_STANDIN=1` must always be set, alongside the existing `PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1`), without which the EE's SIF handshake spins forever and the scene manager never populates; the `node+0x90` bit-`0x08` "gate" chased since CX15 is now closed with an exhaustive negative result (every one of the ~15 case handlers in the `0x488f00` object's own dispatcher, including case `0xE`'s inline logic, read via Ghidra and confirmed none of them ever sets it) combined with live-hardware ground truth that this exact object is the one-time intro/title-to-gameplay transition task, not the general in-game dialogue system — it goes idle once real gameplay starts, matching this session's earlier `§9.47-48` identification; **§9.59 CX continued 34 (rounds 22-29)**: real scripted confirm input advances the story dialogue for real past the `0x166xxx` loop into a new opcode-dispatch subsystem (`FUN_001b5ef0`, round 27); the `0x1b5c90` freeze there was root-caused as a missing translation and fixed via `PS2X_FIX_MISSING_ENTRY_1B5C90` (round 28); an 1800s uncapped run then held to tick 3,191,760+ with zero missing-target events and zero crashes (round 29). Still bring-up: the scripted/forced-flag dependency set and incomplete general disc I/O remain |
 
-Rough overall: **about 55%** of a boot-to-title bring-up. The EE side runs
-correctly through SIF init, RPC handshakes, VBlank and display setup, and the
-opening FMV now starts and renders: the Square Enix logo is visible, `[perf]`
-reports `black_frames=0` with `host_fps≈54`, and `dispfbp` alternates between 0
-and `0xe0`. What is still missing is the real IOP side (module loading, disc I/O,
-sound) and a self-sufficient boot path — the FMV is currently reached through a
-single SIF IOP stand-in probe (`PS2X_SIF_IOP_STANDIN=1`) rather than through a real
-IOP. The channel-status model is on by default and runs the guest's own producer
-chain (`ch+2` pending-word clear → `0x15553C nor` → `0x156F0C` latch → `0x156D20`
-re-assert), so `PS2X_FORCE_CHAN_STATUS`, `PS2X_FORCE_CHAN_PENDING`,
+Rough overall: **about 70%** of a full boot-to-gameplay bring-up. The EE side
+runs correctly through EE init, SIF init, RPC handshakes, VBlank and display
+setup, the opening FMV, title screen, menu and story dialogue, then enters the
+new `FUN_001b5ef0` opcode-dispatch subsystem; an 1800s uncapped run held to
+tick 3,191,760+ with zero `[guest-branch:missing-target]` events and zero
+crashes (round 29). What still remains is a scripted/forced-flag dependency
+set, incomplete general disc I/O, the real IOP side (sound/driver
+notifications) and a self-sufficient boot path — the FMV is still reached
+through a single SIF IOP stand-in probe (`PS2X_SIF_IOP_STANDIN=1`) rather than
+through a real IOP. The channel-status model is on by default and runs the
+guest's own producer chain (`ch+2` pending-word clear → `0x15553C nor` →
+`0x156F0C` latch → `0x156D20` re-assert), so `PS2X_FORCE_CHAN_STATUS`,
+`PS2X_FORCE_CHAN_PENDING`,
 `PS2X_FORCE_SEMA69` and `PS2X_SIF_FORCE_FLAG` are no longer needed.
 
-**Boot-to-first-FMV: 100%.** The percentage is a weighted read of the table
-above, not a line count: toolchain, recompilation, EE CRT, SIF init, RPC, module
-loading, display and threading are working, and the intro FMV renders. Disc I/O,
-audio and the title/menu/gameplay stages are barely started, and replacing the two
-probes with the real producer is the next milestone.
+**Boot-to-first-FMV: 100%; boot through title, menu and story dialogue: verified.**
+The percentage is a weighted read of the table above, not a line count:
+toolchain, recompilation, EE CRT, SIF init, RPC, module loading, display and
+threading are working, and the boot now continues past the intro FMV, title
+screen, menu and story dialogue into `FUN_001b5ef0`. General disc I/O, audio and
+replacing the stand-in probes with the real producer remain open work.
 
-**Boot-to-title screen: 4 of 8 gates pass outright (≈50%), gate 4 partially
-confirmed and advancing fast.** Gates 1 (opening FMV starts), 2 (FMV
-renders), 3 (attract/title) and 7 (10-minute stability soak) pass. Gate 4
-(menus/3D) is **partially** confirmed and has moved well past the title
-menu itself: menu navigation works (§9.59 BN), a real CDVD RPC bug was found
-and fixed (BS), and the post-menu loading screen's genuine skip-button path
-led into a legitimate memory-card confirmation dialog loop (BV-BZ) that a
-fast enough input pulse (`PS2X_PAD_FORCE_PULSE=0.3`) pushes all the way
-through into brand-new, never-before-reached territory (`0x1644c0`, §9.59
-CA) -- not yet 3D gameplay, so gate 4 isn't a full pass yet, but the
-trajectory there is now mapped in detail rather than blocked on a mystery.
-Gates 5–6 (audio sync, memory card) and gate 8 (packaging) are not
-started. Gate 3's original roadmap criterion `0x32B634` was provably
-unreachable (its only writer `0x1576D0` has no caller), so the gate used a
-different observable instead: the sole active scene manager (`0x488f00`)
-reaching a nonzero `mgr+0x30` gate field. **That observable is now
-satisfied** (`mgr+0x30=0x589a00`, stable) — see §9.59 BA below for the full
-root cause and fix.
+**Boot-to-title screen and beyond: reached and verified through round 29.**
+Gates 1 (opening FMV starts), 2 (FMV renders), 3 (attract/title) and 7
+(10-minute stability soak) pass. Gate 4 has moved well past the title menu:
+menu navigation works (§9.59 BN), the menu's NEW GAME branch enters the
+story-dialogue sequence, and real scripted confirm input (rounds 22-27)
+advances past the dialogue loop into the new `FUN_001b5ef0` opcode-dispatch
+subsystem. The `0x1b5c90` freeze there was root-caused as a missing translation
+and fixed (round 28), and an 1800s uncapped run held to tick 3,191,760+ with
+zero `[guest-branch:missing-target]` events and zero crashes (round 29);
+confirmed 3D gameplay is not yet claimed, so gate 4 is not a full pass. Gates
+5–6 (audio sync, memory card) and gate 8 (packaging) are not started.
+Gate 3's original roadmap criterion `0x32B634` was provably unreachable (its
+only writer `0x1576D0` has no caller), so the gate used a different observable
+instead: the sole active scene manager (`0x488f00`) reaching a nonzero
+`mgr+0x30` gate field. **That observable is satisfied** (`mgr+0x30=0x589a00`,
+stable) — see §9.59 BA below for the full root cause and fix.
 
 **§9.59 finding (latest):** a PCSX2 hardware savestate at the real title screen
 proves the recomp's long-suspected "stuck" scene node (`0x499020`, state 1, null
@@ -690,10 +695,13 @@ over 600 real seconds (uncapped FPS): zero missing-target events, zero crashes, 
 tick=965640 — well past both the old freeze point and the round-25 mark, with counters still
 actively climbing at the end of the run. This is the new deepest verified point.
 
-**Current wall.** None yet identified beyond this point — the 600s run that verified the
-`0x1b5c90` fix didn't surface a new handler family before it ended; next step is probing further
-with the same uncapped-FPS methodology. Separately, continuing to trace forward through the
-story sequence the same way as the
+**Current wall.** None yet identified beyond this point — the round-29 1800s uncapped run
+re-verified the full round-16-28 fix set (minus the round-18 timeout, plus
+`PS2X_FIX_MISSING_ENTRY_1B5C90`): tick=3,191,760+, 46 scene transitions, `dma`/`p1`/`p2`
+climbing continuously, zero `[guest-branch:missing-target]` events, zero crashes, and no new
+handler family beyond the already-documented `0x166xxx`/`0x22exxx` sets; next step is
+probing further with the same uncapped-FPS methodology. Separately, continuing to trace
+forward through the story sequence the same way as the
 original intro — watching for whatever its own next wall turns out to be. (A new handler,
 `0x166a80`, was decompiled and clarified — it starts a short ~60-tick cosmetic delay that the
 round-18 timeout safety net benignly pre-empts; no fix needed.) Separately, three
