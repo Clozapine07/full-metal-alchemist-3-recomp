@@ -1,0 +1,42 @@
+diff --git a/ps2xRecomp/src/lib/elf_parser.cpp b/ps2xRecomp/src/lib/elf_parser.cpp
+index 3c22f2d..d6cdad6 100644
+--- a/ps2xRecomp/src/lib/elf_parser.cpp
++++ b/ps2xRecomp/src/lib/elf_parser.cpp
+@@ -687,11 +687,17 @@ namespace
+         return function == SPECIAL_JR || function == SPECIAL_JALR;
+     }
+ 
++    bool IsUnlinkedRegisterJump(uint32_t raw)
++    {
++        return OPCODE(raw) == OPCODE_SPECIAL &&
++               (FUNCTION(raw) == SPECIAL_JR || (FUNCTION(raw) == SPECIAL_JALR && RD(raw) == GPR_ZERO));
++    }
++
+     bool IsCallInstruction(uint32_t raw)
+     {
+         const uint32_t opcode = OPCODE(raw);
+         return opcode == OPCODE_JAL ||
+-               (opcode == OPCODE_SPECIAL && FUNCTION(raw) == SPECIAL_JALR);
++               (opcode == OPCODE_SPECIAL && FUNCTION(raw) == SPECIAL_JALR && RD(raw) != GPR_ZERO);
+     }
+ 
+     bool TryGetGprCopy(uint32_t raw, uint32_t &outDestination, uint32_t &outSource)
+@@ -1058,7 +1064,7 @@ namespace
+                 continue;
+             }
+ 
+-            if (OPCODE(raw) == OPCODE_SPECIAL && FUNCTION(raw) == SPECIAL_JR)
++            if (IsUnlinkedRegisterJump(raw))
+             {
+                 // A materialized code address used as a JR target is a tail
+                 // callback even though it does not write $ra.
+@@ -1267,7 +1273,7 @@ namespace
+                             }
+                             startsAfterPredecessorTransfer = true;
+                         }
+-                        else if (IsCallInstruction(predecessorRaw) || (OPCODE(predecessorRaw) == OPCODE_SPECIAL && FUNCTION(predecessorRaw) == SPECIAL_JR))
++                        else if (IsCallInstruction(predecessorRaw) || IsUnlinkedRegisterJump(predecessorRaw))
+                         {
+                             // The LUI ran in a call/jump delay slot. An incomplete
+                             // address cannot survive through an unknown callee or
+
