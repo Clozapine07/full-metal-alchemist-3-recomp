@@ -12425,3 +12425,36 @@ climbing in the final samples (not frozen). This is the fix chain's new deepest 
 No new handler family appeared in the `[scene]` log beyond the already-documented `0x166xxx`/
 `0x22exxx` sets (plus a single, benign, one-tick `handler=0x0` transitional state during early
 boot, unrelated to this fix) -- the next wall, if any, lies further out than this run reached.
+
+**§9.59 CX continued 34, round 29: long-horizon re-verification of the round-28 `0x1b5c90` fix --
+holds completely over 1800 real seconds, reaching tick=3,191,760+ with zero regressions.**
+Re-ran the full round-16-28 fix set (minus the round-18 timeout, plus `PS2X_FIX_MISSING_ENTRY_1B5C90`)
+for 1800 uncapped real seconds (`round29deep`). Zero `[guest-branch:missing-target]` events, zero
+crashes, 46 scene transitions. `dma`/`p1`/`p2` climb smoothly and continuously for the entire run
+(sampled every 24000 ticks: p2 goes from 0 to 166258, never plateauing), and the sampled `pc`
+cycles through many different, varied addresses throughout (`0x161a74`, `0x12cf00`, `0x132838`,
+`0x247458`/`0x247ac8`, `0x1835c8`, `0x276bf0`, `0x183448`, `0x1819d0`, `0x1825e8`, etc.) --
+confirms genuinely continuous execution, not a frozen sampling artifact. This is roughly 5.5x
+further than the old hard-freeze point (~576k-810k, reproduced identically across 3 earlier runs)
+and already more than 3x past round 28's own 600s verification mark (965,640). No new handler
+family appeared in the `[scene]` log during this run -- the fix is confirmed robust at this much
+greater depth, and the next wall (if any) lies further out than 1800 uncapped seconds reaches.
+
+**DeepSeek (post-round-30): VU1 XGKICK packet buffer grown on demand — the `0xFFFFFFFB` spin is gone from the code path.**
+
+Root cause (helper-vu1, merged PR #20, `tools/notes/vu1_reserved_0x3ae0.md`): `0xFFFFFFFB` was never a VU instruction. It was the synthetic sentinel passed to `reportReservedInstruction` from `progressXgkick()` when an XGKICK GIF tag claimed more bytes than the fixed `XgkickPipeline::packet` array (`0x10000` bytes) could hold. That call sets `m_stopRequested`, `MSCAL` re-entry calls `resetScheduler()` which clears it and the XGKICK, so the EE retried the same 45-cycle run forever (3,590,218 hits at `pc=0x3ae0`; tick loop froze at 1,944,360).
+
+Fix (`ps2recomp/ps2xRuntime/include/runtime/ps2_vu1.h`, `src/lib/vu/ps2_vu1_core.cpp`):
+- `XgkickPipeline::packet` is now a `std::vector<uint8_t>` that grows on demand up to `kMaxPacketBytes = 8 MiB` (was a fixed 64 KiB `std::array`); `kInitialReserve = 0x10000` keeps the old capacity for normal kicks.
+- `progressXgkick()` resizes before each 16-byte copy and before each tag's payload; only a tag beyond 8 MiB still reports `0xFFFFFFFB`.
+- `XgkickPipeline::clear()` replaces `m_xgkick = {}` in `resetScheduler()` and `startXgkick()`; `packet.clear()` keeps capacity so there is no per-kick reallocation.
+- `PS2X_VU1_TRACE` now logs the first 8 `startXgkick` / `finishXgkick` events (`[vu1:xgkick-start]`, `[vu1:xgkick-finish]`).
+- `tools/patches/0001-runtime-diagnostics.patch` regenerated (537,827 bytes, raw UTF-8). Build `GAME_BUILD_OK`.
+
+Reproduction recipe (round-30-equivalent env; confirmed the scene timeline matches round 30's early sequence handler-for-handler):
+`PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1 PS2X_SIF_IOP_STANDIN=1 PS2X_UNCAPPED_FPS=1 PS2X_PAD_SCRIPT_FILE=pad_script_extended3.txt PS2X_FIX_MISSING_ENTRY_296860=1 PS2X_FIX_MISSING_ENTRY_294ed0=1 PS2X_FIX_JOBQUEUE_BUSYFLAG=1 PS2X_FORCE_MENU_CONFIRM=1 PS2X_FORCE_154E10_BIT8=1 PS2X_FORCE_15FC90_ZERO=1 PS2X_FORCE_161090_10_EMPTY=1 PS2X_FORCE_161090_7000_EMPTY=1 PS2X_FORCE_2342D0_NONZERO=1 PS2X_FORCE_NODE90_BIT08_REAL=1 PS2X_FORCE_NODE90_BIT20_REAL=1 PS2X_SCENE_WATCH=1 PS2X_DISABLE_CONFIRM_PATH_FIX=1`
+(`PS2X_DISABLE_CONFIRM_PATH_FIX=1` is the one flag that was missing: without it the runtime's default-on confirm-path fix diverts `0x22a5b0 -> 0x22a590` at tick ~136k and the run never walks the title/menu/dialogue path.)
+
+Verification state (honest):
+- 240 s run (`run_xgkick_v3`): tick **517,440**, **93 scene transitions** (dialogue sequence cycling `0x166360 -> 0x166be0 -> 0x166b60 -> 0x166ad0 -> 0x166a00 -> 0x166850 -> 0x166360` roughly every 26k ticks; round 30 wedged in `0x166360` from tick 207,305 onward), **0** `fffffffb`/`[VU1 reserved lower]`, **0** missing-target.
+- Caveat: in that same env `PS2X_VU1_TRACE` shows **zero** `xukick-start`/`xukick-finish` events and `p1=0`, i.e. VU1 XGKICK is never executed on that path, so the v3 run does not itself exercise the >64 KiB overflow case (round 30's `p1>0` at tick 224,640 came from a different render path/flags not yet reproduced). The buffer change is validated by construction (same loop, capacity only grows) and by the absence of the sentinel; a direct run that reaches XGKICK traffic is still the missing end-to-end proof.
