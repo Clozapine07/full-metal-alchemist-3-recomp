@@ -29,7 +29,15 @@ GIF packets, zero missing-target). The full chronological engineering log (round
   MODMIDI, MODHSYN, MODMSIN, MUSDVD; **0 missing**.
 - Real pad delivery: PADMAN → SIO2 → guest input (`0x488c40` → `0x36c640`),
   channel model default-off, guest-tick pad scripts drive title/menu gates
-  (`0x22e6b0 → 0x22e670`).
+  (`0x22e6b0 → 0x22e670`). At the title menu `0x22e290`, UP/DOWN (`0x10`/`0x40`
+  via edge+repeat register `0x36c698`) move selection, Circle confirms, Cross
+  exits the save dialog; index 1 default is the card/load dialog, index 0 is
+  direct NEW GAME.
+- MCSERV HLE: `GetEntSpace` returns 1024 and `GetDir` returns the real
+  empty-card directory (no entries for `BISLPM-66073sv01..20`). The clean
+  recipe (`pad_script_newgame.txt`, no `PS2X_FORCE_*` flags) reaches
+  `0x22e290 → 0x22e220 → 0x22e1d0 → 0x22e0f0 → 0x166e50 → 0x166850 → 0x166360`
+  at host tick 331686 (~205 s), 0 missing-target, 10 active threads, 0 crashes.
 - Boot path: opening FMV (rendered) → title → menu → story dialogue →
   `FUN_001b5ef0` subsystem → 3D scene with real VU1 microcode.
 - Last long run (`run_vufix_long`, 600 s uncapped, 3D recipe): tick 1,506,600,
@@ -50,8 +58,9 @@ GIF packets, zero missing-target). The full chronological engineering log (round
   (`PS2X_MODS` / `PS2X_MOD_DIR`), input remap (`PS2X_INPUT_MAP`).
 
 **Active frontier:**
-- MCSERV `GetEntSpace`/`GetDir` directory and save semantics for the menu
-  confirm chain (`0x22e000` → NEW GAME).
+- MCSERV save-card write semantics beyond the real empty-card
+  `GetEntSpace`/`GetDir` (empty directory, space 1024); the NEW GAME confirm
+  chain (`0x22e000`) now runs clean without any `FORCE_*` flags.
 - Story dialogue progression: scripted run reaches title/menu and the loading
   transition (`0x166e50` → `0x166xxx`), but the visible frame stays on
   `Now Loading`; post-caption load stall is the open blocker.
@@ -59,7 +68,7 @@ GIF packets, zero missing-target). The full chronological engineering log (round
 
 **Known gaps:**
 - The two `PS2X_FORCE_*` flags (`FORCE_MENU_CONFIRM`, `FORCE_154E10_BIT8`) are
-  deprecated legacy until MCSERV lands; the pad lane is removing them.
+  retired legacy no longer needed by the clean recipe (see §4).
 - General disc/file I/O beyond boot files, IRX and overlay packs is partial
   (IOMAN/CDVD).
 - FMV subtitles are not implemented (runtime movie-name hook + `subs` frame
@@ -88,15 +97,21 @@ Apply order: `cd ps2recomp && git checkout -- . && git apply ../tools/patches/00
 ## 4. Env flag catalogue (current)
 
 **Minimal clean recipe:** `PS2X_UNCAPPED_FPS=1`,
-`PS2X_PAD_SCRIPT_FILE=<repo>\tools\pad_scripts\pad_script_extended4.txt`.
+`PS2X_PAD_SCRIPT_FILE=<repo>\tools\pad_scripts\pad_script_newgame.txt` (title
+menu NEW GAME) or `pad_script_extended4.txt` (title/menu exploration).
 Optional: `PS2X_SCENE_WATCH=1`, `PS2X_LOAD_STATE=<file>`,
 `PS2X_PATCH_FILE=<file.pnach>` (auto-loads `game\patches.pnach` when empty and
-present). No forced boot flags and no SIF stand-in.
+present). No forced boot/menu flags and no SIF stand-in.
+Pad scripts: `make_pad_script.py --mode newgame` regenerates
+`pad_script_newgame.txt` (guesttick_left prefix through tick 890, UP held
+950–957, Circle at 1015/1060/1100/1150/1200/1300/1400); default `extended4`
+mode regenerates `pad_script_extended4.txt`.
 
 **Retired as real-path no-ops:** `PS2X_DISABLE_CONFIRM_PATH_FIX`,
 `PS2X_SIF_IOP_STANDIN`, `PS2X_IRQ_THREAD_STACK`, `PS2X_SIF_BOOT_READY`.
-**Deprecated legacy (do not add to new recipes):** `PS2X_FORCE_MENU_CONFIRM`,
-`PS2X_FORCE_154E10_BIT8` — kept only until MCSERV directory semantics land.
+**Retired legacy (no longer needed, do not add to new recipes):**
+`PS2X_FORCE_MENU_CONFIRM`, `PS2X_FORCE_154E10_BIT8` — real pad input and
+MCSERV empty-card `GetDir`/`GetEntSpace` replaced them.
 
 **Obsolete:** `PS2X_FIX_JOBQUEUE_BUSYFLAG`, `PS2X_FORCE_161090_10_EMPTY`,
 `PS2X_FORCE_NODE90_BIT20_REAL`, `PS2X_FORCE_161090_7000_EMPTY`,
