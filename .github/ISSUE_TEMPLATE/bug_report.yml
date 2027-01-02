@@ -1,0 +1,81 @@
+name: Bug report
+description: Report a build failure, crash, regression or wrong runtime behaviour in the recomp.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not attach game files, disc images, extracted ELFs/IRX modules or full generated translation units. Log excerpts and numbers are enough.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the failure, crash, hang or wrong output, with any error text or marker (e.g. E_BUILD, missing-target, sentinel).
+      placeholder: "e.g. run exits at tick 0 / GFX garbage / LNK1104 ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps / commands
+      description: Exact commands, config changes and inputs used. Include the full path of the executable you ran.
+      render: shell
+      placeholder: |
+        cmd /c tools\build_game.bat game_r5900 <abs>\recomp_out_r5900
+        powershell -File tools\run_game.ps1 -Seconds 220 -Tag repro
+    validations:
+      required: true
+  - type: textarea
+    id: env-flags
+    attributes:
+      label: Environment flags
+      description: All PS2X_* variables set (or "none"), plus the minimal recipe if used.
+      render: shell
+      placeholder: |
+        PS2X_IRQ_THREAD_STACK=1
+        PS2X_SIF_IOP_STANDIN=1
+        PS2X_UNCAPPED_FPS=1
+        PS2X_SCENE_WATCH=1
+    validations:
+      required: true
+  - type: textarea
+    id: run-log
+    attributes:
+      label: Run log excerpt
+      description: Relevant stdout/stderr lines (tick, p1/p2, missing-target, sentinel, scene transitions) without game data paths.
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: gpu-os
+    attributes:
+      label: GPU / OS
+      description: GPU, driver version and Windows build.
+      placeholder: "e.g. RTX 3060, driver 5xx.xx, Windows 11 24H2 (26100)"
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit / branch
+      description: Base commit SHA and branch (or PR number) you built from.
+      placeholder: "e.g. origin/main @ 3e58c28"
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I am using my own copy of the game and have not attached game data.
+          required: true
+        - label: I searched existing issues and PRs for the same report.
+          required: true
