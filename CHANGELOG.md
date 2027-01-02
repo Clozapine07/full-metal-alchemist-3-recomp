@@ -28,6 +28,20 @@ and this project follows the repository's commit scopes (`runtime:`, `recompiler
   `english_translation_caption_full.png`).
 - **CFC tooling (PR #35):** `CFC.DIG` codec/extractor, text storage survey
   (`tools/notes/text_storage_survey.md`), translation build scripts.
+- **Consolidated runtime (this PR):** single runtime patch
+  (`tools/patches/0001-runtime-diagnostics.patch`) carrying clean boot on
+  real SIF / GS-IRQ paths (9 IRX, 0 missing), real PADMAN→SIO2 input,
+  MCSERV/PFS memory-card saves, real-time 48 kHz SPU2 wall-clock pump with
+  volume/mute/capture (`docs/audio.md`), CDVD handle fix, scene 0xD /
+  `0x242e40` fix, FMV playback + soft subtitles
+  (`docs/english-translation.md` §5, `tools/translation_build_subs.py`),
+  upscaler / true 16:9 widescreen + HUD aspect / render scale, quicksave
+  F5/F9 + HUD F2, pnach (`config/patches.example.pnach`), mod overlay +
+  `CFC.DIG` entry-level overlay (`docs/modding.md`, `tools/cfc_pack.py`,
+  `tools/cfc_dig_probe.py`), IOP→EE RPC bridge, rewind/turbo/pause
+  hotkeys, postfx presets / F12 screenshots / F3 perf overlay, FOV / vsync /
+  gamma (`docs/modern-pc-features.md` §5–7), and the automated verification
+  harness.
 
 ### Changed
 - **Clean boot:** retired `PS2X_DISABLE_CONFIRM_PATH_FIX`,
@@ -40,20 +54,13 @@ and this project follows the repository's commit scopes (`runtime:`, `recompiler
   deprecated legacy pending MCSERV directory semantics.
 - **README / PROJECT_STATE:** progress recalculated to **86%** with updated
   per-workstream weights, feature table, screenshots, roadmap and env catalogue.
-- **`docs/modern-pc-features.md`:** implementation status table added (merged,
-  in-flight, remaining).
-
-### In flight (shared integration branch, not yet merged into `main`)
-- Real pad delivery + channel model default-off + MCSERV `GetEntSpace`/`GetDir`
-  handshake fixes; guest-tick pad script drives title Start gate.
-- Audio real-time wall-clock SPU2 pump (48 kHz, 0 underruns,
-  `PS2X_AUDIO_WALLCLOCK`, `PS2X_SPU2_DIAG`); IOP→EE RPC bridge replaces the
-  audio-ready hack.
-- True 16:9 widescreen (`PS2X_ASPECT_WIDE=1`), present upscaler
-  (`PS2X_UPSCALER`), quicksave F5/F9 + HUD F2, pnach (`PS2X_PATCH_FILE`), mod
-  overlay (`PS2X_MODS`/`PS2X_MOD_DIR`), savestate blob v2.
-- Scene-exit teardown chain verified via pnach experiments
-  (`0x166360 → 0x166be0 → 0x166b60 → 0x166ad0`).
+- **`docs/modern-pc-features.md`:** implementation status table updated to
+  the consolidated runtime (all shared-branch features merged, §1b marked
+  implemented, §5–7 added: rewind/turbo/pause, postfx/screenshot/perf
+  overlay, FOV/vsync/gamma).
+- **Docs:** new `docs/audio.md` (audio controls and content verification) and
+  `docs/modding.md` (mod overlay packs + CFC.DIG entry overlay); FMV subtitle
+  port and playback audit added to `docs/english-translation.md`.
 
 ## Earlier unreleased (prior to 2027-01-02)
 
