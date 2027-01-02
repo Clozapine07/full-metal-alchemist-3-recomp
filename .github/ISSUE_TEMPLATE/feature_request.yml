@@ -1,0 +1,44 @@
+name: Feature request
+description: Propose a runtime feature, tooling improvement, presentation option or documentation change.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What should be added or changed?
+      placeholder: "e.g. window preset, savestate option, new diagnostic, tool improvement"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What problem does it solve, and who benefits (bring-up, daily play, analysis)?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you considered, and why they fall short.
+    validations:
+      required: false
+  - type: input
+    id: area
+    attributes:
+      label: Area
+      description: Subsystem or files this likely touches (if known).
+      placeholder: "e.g. ps2xRuntime present path, tools/, docs/, VU1, IOP"
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: This does not require committing game data or generated translation units.
+          required: true
+        - label: I searched existing issues and PRs for a similar request.
+          required: true

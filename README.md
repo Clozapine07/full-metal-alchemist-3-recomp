@@ -226,10 +226,24 @@ $env:PS2X_LOAD_STATE="<file>"
 | `tools/ghidra_scripts/` | headless exporter variant, `DecompileAt`, `FindCallers`, `ProbeProgram` |
 | `tools/patches/` | every runtime deviation from upstream (`0001` diagnostics/runtime, `0002`–`0008` recompiler/GIF fixes) |
 | `tools/notes/` | short analyses (VU1/XGKICK, synthetic-entry promotion, lifecycle audit) |
-| `docs/` | media, archive of the full bring-up log (`docs/archive/project_log.md`) |
+| `docs/` | building guide, code conventions, modern-PC plan, media, archived bring-up log (`docs/archive/project_log.md`) |
+| `CONTRIBUTING.md` | how to contribute: layout, build/test, patch workflow, verification |
+| `CHANGELOG.md` | concise milestone history (Keep a Changelog style) |
 | `CMakeLists.txt` | attaches generated sources to the upstream runner target |
 | `PROJECT_STATE.md` | current state, verified milestones, active frontier |
 | `AGENTS.md` | working agreement for contributors/agents |
+
+## Contributing
+
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the
+patch-based runtime workflow and verification expectations, then see
+[docs/building.md](docs/building.md) for the full build-from-source guide and
+[docs/code-conventions.md](docs/code-conventions.md) for runtime, tool and
+documentation conventions. Milestone history lives in [CHANGELOG.md](CHANGELOG.md).
+
+You must own a copy of the game; never commit game data or generated translation
+units. Parallel work is coordinated in
+[issue #1](https://github.com/Clozapine07/full-metal-alchemist-3-recomp/issues/1).
 
 ## Credits
 
