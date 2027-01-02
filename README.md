@@ -213,6 +213,22 @@ $env:PS2X_SAVE_STATE_AT_TICK=200000; $env:PS2X_SAVE_STATE_PATH="<file>" ; $env:P
 $env:PS2X_LOAD_STATE="<file>"
 ```
 
+**Quick savestate, quick load and HUD**:
+
+- **Quick savestate slots**: `F5` captures a savestate at the next VBlank safe
+  point and writes it to `<exe dir>/savestate_slot1.bin` (override with
+  `PS2X_QUICKSAVE_PATH`); `F9` restores that slot mid-run using the same
+  capture/restore flow as `PS2X_LOAD_STATE` and resumes without exiting. Both log
+  `[quick] saved <path>` / `[quick] loaded <path>` and show a 1 s on-screen toast.
+- **Overlay HUD**: `F2` toggles a semi-transparent top-left strip showing
+  `FMA3 Recomp | FPS <n> | 640x448 | <window WxH>` plus the last quick-save/load
+  state; `PS2X_HUD=1` enables it at startup (off by default). It is drawn over the
+  presented frame and beneath the debug UI (`F1`), so normal rendering and the
+  debug panel are unchanged.
+- Quick save/load only adds an on-demand next-VBlank stop to `EeScheduler`; the
+  existing `PS2X_SAVE_STATE_AT_TICK`, `PS2X_SAVESTATE_SELFTEST_TICK`,
+  `PS2X_SAVESTATE_DIGEST_TICK` and `PS2X_LOAD_STATE` env paths are unchanged.
+
 **Diagnostics** (all env-gated, zero cost when off): `PS2X_SCENE_WATCH`,
 `PS2X_VU1_TRACE`, `PS2X_VIF1_TRACE`, `PS2X_BRANCH_WATCH=<addr,...>`,
 `PS2X_MEM_WATCH=<addr[:w],...>`, `PS2X_SEMA_TRACE`, `PS2X_THREAD_TRACE`,
