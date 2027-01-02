@@ -172,11 +172,13 @@ launcher\build_launcher.bat
 launcher\FMA3Launcher.exe
 ```
 
-It auto-detects the runner exe, `game\SLPM_660.73` and `pad_script_extended3.txt`,
-launches with the minimal 3D recipe environment, streams stdout/stderr into
-`launcher\logs\run_*.out/.err`, and exposes the display, savestate and diagnostic
-env flags as options. See [launcher/README.md](launcher/README.md) for the full
-env-var mapping and `docs/media/launcher.png` for a screenshot.
+It auto-detects the runner exe, `game\SLPM_660.73`, `pad_script_extended3.txt` and an
+optional disc image, launches from a Play landing page with a big **Play** button
+(minimal 3D recipe environment, streaming output into `launcher\logs\run_*.out/.err`),
+and splits options into **Display / Input / Saves / Advanced / About** tabs with a live
+environment preview, status tiles, and a persistent **YOUR BUILD** strip. See
+[launcher/README.md](launcher/README.md) for the full env-var mapping and
+`docs/media/launcher.png` for a screenshot.
 
 ## Runtime notes
 

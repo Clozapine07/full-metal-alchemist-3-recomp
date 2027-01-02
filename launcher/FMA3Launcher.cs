@@ -1,5 +1,5 @@
 // language: C#, file: launcher/FMA3Launcher.cs, target: Windows 10/11, .NET Framework 4.x (csc 4.0.30319, C# 5)
-// Fullmetal Alchemist 3 — Recomp Launcher: single-file WinForms front end for ps2EntryRunner.exe.
+// Fullmetal Alchemist 3 â€” Recomp Launcher: single-file WinForms front end for ps2EntryRunner.exe.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -9,7 +9,6 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace Fma3Launcher
@@ -17,8 +16,9 @@ namespace Fma3Launcher
     internal static class Theme
     {
         public static readonly Color Bg = Color.FromArgb(0x14, 0x16, 0x1C);
-        public static readonly Color HeaderBg = Color.FromArgb(0x1A, 0x1D, 0x26);
-        public static readonly Color Card = Color.FromArgb(0x1A, 0x1E, 0x27);
+        public static readonly Color HeaderBg = Color.FromArgb(0x1B, 0x1E, 0x26);
+        public static readonly Color StripBg = Color.FromArgb(0x17, 0x1A, 0x22);
+        public static readonly Color Card = Color.FromArgb(0x1B, 0x1E, 0x26);
         public static readonly Color CardBorder = Color.FromArgb(0x2A, 0x31, 0x40);
         public static readonly Color InputBg = Color.FromArgb(0x22, 0x27, 0x36);
         public static readonly Color InputBorder = Color.FromArgb(0x3A, 0x43, 0x58);
@@ -35,8 +35,6 @@ namespace Fma3Launcher
         public static readonly Color SecondaryPress = Color.FromArgb(0x1D, 0x22, 0x30);
         public static readonly Color DisabledFill = Color.FromArgb(0x23, 0x27, 0x33);
         public static readonly Color DisabledText = Color.FromArgb(0x6B, 0x73, 0x85);
-        public static readonly Color ChipBg = Color.FromArgb(0x22, 0x27, 0x35);
-        public static readonly Color ChipHover = Color.FromArgb(0x2C, 0x32, 0x43);
 
         public static GraphicsPath Rounded(Rectangle r, int radius)
         {
@@ -88,7 +86,6 @@ namespace Fma3Launcher
         public Color PressColor = Theme.SecondaryPress;
         public Color BorderColor = Theme.CardBorder;
         public int Glyph = 0; // 0 none, 1 play, 2 stop
-
         private bool _hover;
         private bool _down;
 
@@ -158,9 +155,9 @@ namespace Fma3Launcher
                     {
                         PointF[] tri = new PointF[]
                         {
-                            new PointF(gx, cy - 6.5f),
-                            new PointF(gx, cy + 6.5f),
-                            new PointF(gx + 11f, cy)
+                            new PointF(gx, cy - 7.5f),
+                            new PointF(gx, cy + 7.5f),
+                            new PointF(gx + 13f, cy)
                         };
                         g.FillPolygon(gb, tri);
                     }
@@ -211,8 +208,8 @@ namespace Fma3Launcher
             {
                 if (Checked)
                 {
-                    using (SolidBrush b = new SolidBrush(Enabled ? (_hover ? Theme.AccentHover : Theme.Accent) : Theme.DisabledText))
-                        g.FillPath(b, path);
+                    Color cb = Enabled ? (_hover ? Theme.AccentHover : Theme.Accent) : Theme.DisabledText;
+                    using (SolidBrush b = new SolidBrush(cb)) g.FillPath(b, path);
                     using (Pen cp = new Pen(Color.FromArgb(0x14, 0x16, 0x1C), 2f))
                     {
                         cp.StartCap = LineCap.Round;
@@ -228,8 +225,8 @@ namespace Fma3Launcher
                 }
                 else
                 {
-                    using (SolidBrush b = new SolidBrush(Enabled ? (_hover ? Color.FromArgb(0x2E, 0x35, 0x47) : Theme.InputBg) : Theme.DisabledFill))
-                        g.FillPath(b, path);
+                    Color cb = Enabled ? (_hover ? Color.FromArgb(0x2E, 0x35, 0x47) : Theme.InputBg) : Theme.DisabledFill;
+                    using (SolidBrush b = new SolidBrush(cb)) g.FillPath(b, path);
                     using (Pen bp = new Pen(Enabled ? Color.FromArgb(0x5A, 0x64, 0x7D) : Theme.CardBorder, 1f))
                         g.DrawPath(bp, path);
                 }
@@ -321,6 +318,41 @@ namespace Fma3Launcher
         }
     }
 
+    internal class TabButton : Control
+    {
+        public bool Active;
+        private bool _hover;
+
+        public TabButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            Font = new Font("Segoe UI", 9.25f, FontStyle.Bold);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            Color fore = Active ? Theme.Accent : (_hover ? Theme.Text : Theme.Muted);
+            Rectangle tr = new Rectangle(0, 0, Width, Height - 4);
+            TextRenderer.DrawText(g, Text ?? "", Font, tr, fore,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+                TextFormatFlags.SingleLine);
+            if (Active)
+            {
+                using (SolidBrush b = new SolidBrush(Theme.Accent))
+                    g.FillRectangle(b, 8, Height - 3, Width - 16, 3);
+            }
+        }
+    }
+
     internal class MainForm : Form
     {
         private const string AppTitle = "Fullmetal Alchemist 3 \u2014 Recomp Launcher";
@@ -334,16 +366,26 @@ namespace Fma3Launcher
         private string _exePath;
         private string _elfPath;
         private string _padPath;
+        private string _discPath;
         private string _logsDir;
+        private string _gitInfo = "unavailable";
 
         private PictureBox _logo;
-        private FlatButton _chipExe;
-        private FlatButton _chipElf;
-        private FlatButton _chipPad;
+        private TabButton[] _tabs;
+        private Panel[] _pages;
+        private CardPanel _previewCard;
+        private TextBox _txtEnvPreview;
 
-        private FlatButton _btnLaunch;
+        private Label[] _tileState;
+        private Label[] _tileFile;
+        private FlatButton[] _tileBtn;
+
+        private FlatButton _btnPlay;
         private FlatButton _btnStop;
         private Label _lblStatus;
+        private TextBox _txtLog;
+        private Label _lblLogHint;
+        private FlatCheck _chkShowLog;
 
         private DarkCombo _cboWindow;
         private FlatCheck _chkFullscreen;
@@ -363,11 +405,19 @@ namespace Fma3Launcher
         private FlatCheck _chkSceneWatch;
         private FlatCheck _chkVu1Trace;
         private FlatCheck _chkVif1Trace;
-        private FlatCheck _chkShowLog;
-        private TextBox _txtLog;
-        private Label _lblLogHint;
+
+        private Label _lblAboutRepo;
+        private Label _lblAboutCommit;
+        private Label _lblAboutLogs;
+        private Label[] _aboutPathVals;
+
+        private Label _lblBuildPath;
+        private Label _lblBuildMeta;
+        private Label _lblLastRun;
+
         private ToolTip _tips;
         private System.Windows.Forms.Timer _timer;
+        private bool _uiReady;
 
         private Process _proc;
         private bool _running;
@@ -396,13 +446,18 @@ namespace Fma3Launcher
 
             _tips = new ToolTip();
             _tips.AutoPopDelay = 12000;
-            _tips.InitialDelay = 350;
+            _tips.InitialDelay = 300;
             _tips.ReshowDelay = 100;
 
             BuildUi();
             DetectAndLoad();
+            _uiReady = true;
             RefreshPaths();
+            UpdateForcedControls();
             UpdateSavestateControls();
+            UpdateLogVisibility();
+            UpdateEnvPreview();
+            ShowTab(0);
 
             _timer = new System.Windows.Forms.Timer();
             _timer.Interval = 100;
@@ -417,7 +472,7 @@ namespace Fma3Launcher
             base.OnHandleCreated(e);
             try
             {
-                // .NET Framework 4.x reports 6.x without an app manifest, so probe by build/HRESULT instead of gating on Major.
+                // .NET Framework 4.x reports 6.x without an app manifest, so call DWM directly.
                 int on = 1;
                 DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));
                 DwmSetWindowAttribute(Handle, 19, ref on, sizeof(int));
@@ -432,10 +487,9 @@ namespace Fma3Launcher
             SuspendLayout();
             Text = AppTitle;
             Font = new Font("Segoe UI", 9f);
-            ClientSize = new Size(900, 620);
+            ClientSize = new Size(940, 680);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            MinimizeBox = true;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
@@ -443,86 +497,273 @@ namespace Fma3Launcher
             DoubleBuffered = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            // ---- header
-            Panel header = new Panel();
-            header.Location = new Point(0, 0);
-            header.Size = new Size(900, 104);
-            header.BackColor = Theme.HeaderBg;
-            header.Paint += delegate(object s, PaintEventArgs e)
+            // ---- hero banner
+            Panel hero = new Panel();
+            hero.Location = new Point(0, 0);
+            hero.Size = new Size(940, 150);
+            hero.BackColor = Theme.HeaderBg;
+            hero.Paint += delegate(object s, PaintEventArgs e)
             {
                 using (SolidBrush b = new SolidBrush(Theme.Accent))
-                    e.Graphics.FillRectangle(b, 0, header.Height - 2, header.Width, 2);
+                    e.Graphics.FillRectangle(b, 0, hero.Height - 2, hero.Width, 2);
             };
-            Controls.Add(header);
+            Controls.Add(hero);
 
             _logo = new PictureBox();
-            _logo.Location = new Point(16, 4);
-            _logo.Size = new Size(176, 96);
+            _logo.Location = new Point(24, 16);
+            _logo.Size = new Size(210, 118);
             _logo.SizeMode = PictureBoxSizeMode.CenterImage;
             _logo.BackColor = Theme.HeaderBg;
-            header.Controls.Add(_logo);
+            hero.Controls.Add(_logo);
+
+            Label lblKicker = new Label();
+            lblKicker.AutoSize = true;
+            lblKicker.Text = "FMA3  \u00B7  RECOMP LAUNCHER";
+            lblKicker.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            lblKicker.ForeColor = Theme.Accent;
+            lblKicker.BackColor = Theme.HeaderBg;
+            lblKicker.Location = new Point(262, 22);
+            hero.Controls.Add(lblKicker);
 
             Label lblTitle = new Label();
             lblTitle.AutoSize = true;
-            lblTitle.Text = "FULLMETAL ALCHEMIST 3";
-            lblTitle.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
+            lblTitle.Text = "Fullmetal Alchemist 3 \u2014 Recomp";
+            lblTitle.Font = new Font("Segoe UI", 21f, FontStyle.Bold);
             lblTitle.ForeColor = Theme.Text;
             lblTitle.BackColor = Theme.HeaderBg;
-            lblTitle.Location = new Point(210, 14);
-            header.Controls.Add(lblTitle);
+            lblTitle.Location = new Point(260, 40);
+            hero.Controls.Add(lblTitle);
 
             Label lblSub = new Label();
             lblSub.AutoSize = true;
-            lblSub.Text = "RECOMP LAUNCHER  \u00B7  SLPM_660.73  \u00B7  PS2X RUNTIME";
-            lblSub.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            lblSub.ForeColor = Theme.Accent;
+            lblSub.Text = "A native PS2 static recompilation of SLPM_660.73 \u2014 built on your PC, run from your own copy of the game.";
+            lblSub.Font = new Font("Segoe UI", 9.25f);
+            lblSub.ForeColor = Theme.Muted;
             lblSub.BackColor = Theme.HeaderBg;
-            lblSub.Location = new Point(212, 46);
-            header.Controls.Add(lblSub);
+            lblSub.Location = new Point(264, 92);
+            hero.Controls.Add(lblSub);
 
-            _chipExe = MakeChip(212, 70, 180);
-            _chipExe.Click += delegate { BrowseExe(); };
-            header.Controls.Add(_chipExe);
+            // ---- tab strip
+            Panel tabsBar = new Panel();
+            tabsBar.Location = new Point(0, 150);
+            tabsBar.Size = new Size(940, 42);
+            tabsBar.BackColor = Theme.Bg;
+            tabsBar.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen p = new Pen(Theme.CardBorder, 1f))
+                    e.Graphics.DrawLine(p, 0, tabsBar.Height - 1, tabsBar.Width, tabsBar.Height - 1);
+            };
+            Controls.Add(tabsBar);
 
-            _chipElf = MakeChip(398, 70, 148);
-            _chipElf.Click += delegate { BrowseElf(); };
-            header.Controls.Add(_chipElf);
+            string[] tabNames = new string[] { "Play", "Display", "Input", "Saves", "Advanced", "About" };
+            _tabs = new TabButton[tabNames.Length];
+            int tx = 18;
+            for (int i = 0; i < tabNames.Length; i++)
+            {
+                TabButton tb = new TabButton();
+                tb.Text = tabNames[i];
+                tb.Size = new Size(Math.Max(78, TextRenderer.MeasureText(tabNames[i], tb.Font).Width + 34), 40);
+                tb.Location = new Point(tx, 0);
+                int tabIndex = i;
+                tb.Click += delegate { ShowTab(tabIndex); };
+                _tabs[i] = tb;
+                tabsBar.Controls.Add(tb);
+                tx += tb.Width + 2;
+            }
 
-            _chipPad = MakeChip(552, 70, 172);
-            _chipPad.Click += delegate { BrowsePad(); };
-            header.Controls.Add(_chipPad);
+            // ---- pages
+            _pages = new Panel[tabNames.Length];
+            for (int i = 0; i < _pages.Length; i++)
+            {
+                Panel pg = new Panel();
+                pg.Location = new Point(0, 192);
+                pg.Size = new Size(940, 420);
+                pg.BackColor = Theme.Bg;
+                _pages[i] = pg;
+                Controls.Add(pg);
+            }
 
-            Label lblChipHint = new Label();
-            lblChipHint.AutoSize = true;
-            lblChipHint.Text = "click a status chip to change its path";
-            lblChipHint.Font = new Font("Segoe UI", 7.5f);
-            lblChipHint.ForeColor = Theme.Muted;
-            lblChipHint.BackColor = Theme.HeaderBg;
-            lblChipHint.Location = new Point(734, 75);
-            header.Controls.Add(lblChipHint);
+            BuildPlayPage(_pages[0]);
+            BuildDisplayPage(_pages[1]);
+            BuildInputPage(_pages[2]);
+            BuildSavesPage(_pages[3]);
+            BuildAdvancedPage(_pages[4]);
+            BuildAboutPage(_pages[5]);
 
-            // ---- Play card
-            CardPanel cardPlay = MakeCard(12, 112, 440, 132, "PLAY");
-            Controls.Add(cardPlay);
+            // ---- shared environment preview card (settings tabs)
+            _previewCard = MakeCard(584, 204, 332, 396, "ENVIRONMENT PREVIEW");
+            _txtEnvPreview = new TextBox();
+            _txtEnvPreview.Location = new Point(14, 34);
+            _txtEnvPreview.Size = new Size(304, 348);
+            _txtEnvPreview.Multiline = true;
+            _txtEnvPreview.ReadOnly = true;
+            _txtEnvPreview.ScrollBars = ScrollBars.Vertical;
+            _txtEnvPreview.BackColor = Theme.LogBg;
+            _txtEnvPreview.ForeColor = Color.FromArgb(0xC7, 0xD0, 0xE0);
+            _txtEnvPreview.BorderStyle = BorderStyle.None;
+            _txtEnvPreview.Font = new Font("Consolas", 8f);
+            _txtEnvPreview.WordWrap = true;
+            _txtEnvPreview.TabStop = false;
+            _previewCard.Controls.Add(_txtEnvPreview);
+            Controls.Add(_previewCard);
+            _previewCard.BringToFront();
+            _tips.SetToolTip(_previewCard, "Read-only preview of the PS2X_* variables the next launch will set.");
 
-            _btnLaunch = new FlatButton();
-            _btnLaunch.Location = new Point(14, 34);
-            _btnLaunch.Size = new Size(412, 50);
-            _btnLaunch.Text = "Launch Game";
-            _btnLaunch.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
-            _btnLaunch.ForeColor = Color.FromArgb(0x14, 0x16, 0x1C);
-            _btnLaunch.FillColor = Theme.Accent;
-            _btnLaunch.HoverColor = Theme.AccentHover;
-            _btnLaunch.PressColor = Theme.AccentPress;
-            _btnLaunch.BorderColor = Color.Transparent;
-            _btnLaunch.CornerRadius = 8;
-            _btnLaunch.Glyph = 1;
-            _btnLaunch.Click += delegate { LaunchGame(); };
-            cardPlay.Controls.Add(_btnLaunch);
+            // ---- bottom YOUR BUILD strip
+            Panel strip = new Panel();
+            strip.Location = new Point(0, 612);
+            strip.Size = new Size(940, 68);
+            strip.BackColor = Theme.StripBg;
+            strip.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen p = new Pen(Theme.CardBorder, 1f))
+                    e.Graphics.DrawLine(p, 0, 0, strip.Width, 0);
+            };
+            Controls.Add(strip);
+
+            Label lblBuildTag = new Label();
+            lblBuildTag.AutoSize = true;
+            lblBuildTag.Text = "YOUR BUILD";
+            lblBuildTag.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            lblBuildTag.ForeColor = Theme.Accent;
+            lblBuildTag.BackColor = Theme.StripBg;
+            lblBuildTag.Location = new Point(24, 8);
+            strip.Controls.Add(lblBuildTag);
+
+            _lblBuildPath = new Label();
+            _lblBuildPath.AutoSize = false;
+            _lblBuildPath.Location = new Point(24, 24);
+            _lblBuildPath.Size = new Size(536, 18);
+            _lblBuildPath.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _lblBuildPath.ForeColor = Theme.Text;
+            _lblBuildPath.BackColor = Theme.StripBg;
+            _lblBuildPath.AutoEllipsis = true;
+            strip.Controls.Add(_lblBuildPath);
+
+            _lblBuildMeta = new Label();
+            _lblBuildMeta.AutoSize = false;
+            _lblBuildMeta.Location = new Point(24, 44);
+            _lblBuildMeta.Size = new Size(536, 16);
+            _lblBuildMeta.Font = new Font("Segoe UI", 7.75f);
+            _lblBuildMeta.ForeColor = Theme.Muted;
+            _lblBuildMeta.BackColor = Theme.StripBg;
+            _lblBuildMeta.AutoEllipsis = true;
+            strip.Controls.Add(_lblBuildMeta);
+
+            Label lblLastTag = new Label();
+            lblLastTag.AutoSize = true;
+            lblLastTag.Text = "LAST RUN";
+            lblLastTag.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            lblLastTag.ForeColor = Theme.Accent;
+            lblLastTag.BackColor = Theme.StripBg;
+            lblLastTag.Location = new Point(584, 8);
+            strip.Controls.Add(lblLastTag);
+
+            _lblLastRun = new Label();
+            _lblLastRun.AutoSize = false;
+            _lblLastRun.Location = new Point(584, 24);
+            _lblLastRun.Size = new Size(332, 32);
+            _lblLastRun.Font = new Font("Segoe UI", 8.5f);
+            _lblLastRun.ForeColor = Theme.Muted;
+            _lblLastRun.BackColor = Theme.StripBg;
+            _lblLastRun.AutoEllipsis = true;
+            _lblLastRun.Text = "Not run yet \u2014 press Play on the Play tab.";
+            strip.Controls.Add(_lblLastRun);
+
+            ResumeLayout(false);
+        }
+
+        private void BuildPlayPage(Panel page)
+        {
+            string[] tileTitles = new string[]
+            {
+                "RUNNER EXE", "GAME ELF \u00B7 SLPM_660.73", "PAD SCRIPT", "DISC IMAGE \u00B7 OPTIONAL"
+            };
+            string[] tileButtons = new string[] { "Choose file\u2026", "Choose file\u2026", "Choose file\u2026", "Choose file\u2026" };
+            _tileState = new Label[4];
+            _tileFile = new Label[4];
+            _tileBtn = new FlatButton[4];
+            for (int i = 0; i < 4; i++)
+            {
+                CardPanel tile = new CardPanel();
+                tile.Location = new Point(24 + i * 226, 12);
+                tile.Size = new Size(214, 112);
+                page.Controls.Add(tile);
+
+                Label lblT = new Label();
+                lblT.AutoSize = false;
+                lblT.Location = new Point(14, 10);
+                lblT.Size = new Size(186, 15);
+                lblT.Text = tileTitles[i];
+                lblT.Font = new Font("Segoe UI", 7.25f, FontStyle.Bold);
+                lblT.ForeColor = Theme.Accent;
+                lblT.BackColor = Theme.Card;
+                lblT.AutoEllipsis = true;
+                tile.Controls.Add(lblT);
+
+                Label lblS = new Label();
+                lblS.AutoSize = false;
+                lblS.Location = new Point(14, 27);
+                lblS.Size = new Size(186, 24);
+                lblS.Text = "\u2026";
+                lblS.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+                lblS.ForeColor = Theme.Text;
+                lblS.BackColor = Theme.Card;
+                lblS.AutoEllipsis = true;
+                tile.Controls.Add(lblS);
+                _tileState[i] = lblS;
+
+                Label lblF = new Label();
+                lblF.AutoSize = false;
+                lblF.Location = new Point(14, 54);
+                lblF.Size = new Size(186, 16);
+                lblF.Text = "\u2014";
+                lblF.Font = new Font("Segoe UI", 7.75f);
+                lblF.ForeColor = Theme.Muted;
+                lblF.BackColor = Theme.Card;
+                lblF.AutoEllipsis = true;
+                tile.Controls.Add(lblF);
+                _tileFile[i] = lblF;
+
+                FlatButton btn = new FlatButton();
+                btn.Location = new Point(14, 78);
+                btn.Size = new Size(116, 24);
+                btn.Text = tileButtons[i];
+                btn.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+                btn.ForeColor = Theme.Text;
+                btn.FillColor = Theme.SecondaryFill;
+                btn.HoverColor = Theme.SecondaryHover;
+                btn.PressColor = Theme.SecondaryPress;
+                btn.BorderColor = Theme.InputBorder;
+                btn.CornerRadius = 6;
+                int which = i;
+                btn.Click += delegate { BrowseTile(which); };
+                tile.Controls.Add(btn);
+                _tileBtn[i] = btn;
+            }
+
+            // Play card
+            CardPanel cardPlay = MakeCard(24, 138, 560, 268, "PLAY");
+            page.Controls.Add(cardPlay);
+
+            _btnPlay = new FlatButton();
+            _btnPlay.Location = new Point(20, 42);
+            _btnPlay.Size = new Size(520, 64);
+            _btnPlay.Text = "Play";
+            _btnPlay.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
+            _btnPlay.ForeColor = Color.FromArgb(0x14, 0x16, 0x1C);
+            _btnPlay.FillColor = Theme.Accent;
+            _btnPlay.HoverColor = Theme.AccentHover;
+            _btnPlay.PressColor = Theme.AccentPress;
+            _btnPlay.BorderColor = Color.Transparent;
+            _btnPlay.CornerRadius = 10;
+            _btnPlay.Glyph = 1;
+            _btnPlay.Click += delegate { LaunchGame(); };
+            cardPlay.Controls.Add(_btnPlay);
 
             _btnStop = new FlatButton();
-            _btnStop.Location = new Point(14, 92);
-            _btnStop.Size = new Size(116, 30);
+            _btnStop.Location = new Point(20, 122);
+            _btnStop.Size = new Size(120, 32);
             _btnStop.Text = "Stop";
             _btnStop.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             _btnStop.ForeColor = Theme.Text;
@@ -537,8 +778,8 @@ namespace Fma3Launcher
 
             _lblStatus = new Label();
             _lblStatus.AutoSize = false;
-            _lblStatus.Location = new Point(142, 92);
-            _lblStatus.Size = new Size(284, 30);
+            _lblStatus.Location = new Point(152, 122);
+            _lblStatus.Size = new Size(388, 32);
             _lblStatus.TextAlign = ContentAlignment.MiddleLeft;
             _lblStatus.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             _lblStatus.ForeColor = Theme.Text;
@@ -547,193 +788,328 @@ namespace Fma3Launcher
             _lblStatus.Text = "\u25CF  Ready";
             cardPlay.Controls.Add(_lblStatus);
 
-            // ---- Savestate card
-            CardPanel cardState = MakeCard(12, 252, 440, 208, "SAVESTATE");
-            Controls.Add(cardState);
+            Label lblHow = new Label();
+            lblHow.AutoSize = false;
+            lblHow.Location = new Point(20, 170);
+            lblHow.Size = new Size(520, 78);
+            lblHow.Text = "How it works: the launcher starts ps2EntryRunner.exe inside the game folder, passes SLPM_660.73 and sets the minimal 3D recipe environment (\u201cUse minimal working recipe\u201d on the Advanced tab). Stdout and stderr are written to launcher\\logs\\run_*.out / .err and the newest lines appear in LIVE LOG.";
+            lblHow.Font = new Font("Segoe UI", 8.25f);
+            lblHow.ForeColor = Theme.Muted;
+            lblHow.BackColor = Theme.Card;
+            cardPlay.Controls.Add(lblHow);
 
-            cardState.Controls.Add(MakeFieldLabel("Save file", 16, 37, 70));
-            _txtStatePath = MakeTextBox(88, 34, 256, 24);
-            _tips.SetToolTip(_txtStatePath, "Savestate .bin path. Used for saving at a tick and/or loading on launch.");
-            cardState.Controls.Add(_txtStatePath);
-            FlatButton btnState = MakeSecondaryButton("Browse\u2026", 350, 33, 74, 26);
-            btnState.Click += delegate { BrowseState(); };
-            cardState.Controls.Add(btnState);
+            // Live log card
+            CardPanel cardLog = MakeCard(596, 138, 320, 268, "LIVE LOG");
+            page.Controls.Add(cardLog);
 
-            _chkSaveAtTick = MakeCheck("Save at tick", 16, 70, 108, 22);
-            _chkSaveAtTick.CheckedChanged += delegate { UpdateSavestateControls(); };
-            cardState.Controls.Add(_chkSaveAtTick);
-
-            _txtSaveTick = MakeTextBox(126, 70, 104, 24);
-            _txtSaveTick.Text = "200000";
-            _txtSaveTick.TextAlign = HorizontalAlignment.Center;
-            _txtSaveTick.KeyPress += OnTickKeyPress;
-            cardState.Controls.Add(_txtSaveTick);
-
-            Label lblTickHint = new Label();
-            lblTickHint.AutoSize = true;
-            lblTickHint.Text = "EE VSync tick (e.g. 200000)";
-            lblTickHint.Font = new Font("Segoe UI", 8f);
-            lblTickHint.ForeColor = Theme.Muted;
-            lblTickHint.BackColor = Theme.Card;
-            lblTickHint.Location = new Point(238, 74);
-            cardState.Controls.Add(lblTickHint);
-
-            _chkLoadState = MakeCheck("Load savestate on launch", 16, 102, 300, 22);
-            cardState.Controls.Add(_chkLoadState);
-
-            Label lblStateHint = new Label();
-            lblStateHint.AutoSize = false;
-            lblStateHint.Location = new Point(16, 136);
-            lblStateHint.Size = new Size(408, 56);
-            lblStateHint.Text = "Save at tick sets PS2X_SAVE_STATE_AT_TICK + PS2X_SAVE_STATE_PATH and exits the run when the tick is reached (PS2X_SAVE_STATE_EXIT=1). Load restores the .bin via PS2X_LOAD_STATE.";
-            lblStateHint.Font = new Font("Segoe UI", 7.75f);
-            lblStateHint.ForeColor = Theme.Muted;
-            lblStateHint.BackColor = Theme.Card;
-            cardState.Controls.Add(lblStateHint);
-
-            // ---- Display card
-            CardPanel cardDisplay = MakeCard(460, 112, 428, 124, "DISPLAY");
-            Controls.Add(cardDisplay);
-
-            cardDisplay.Controls.Add(MakeFieldLabel("Window size", 16, 37, 80));
-            _cboWindow = MakeCombo(96, 34, 140);
-            _cboWindow.Items.AddRange(new object[] { "Default (640x448)", "1280x896", "1920x1080" });
-            _cboWindow.SelectedIndex = 0;
-            cardDisplay.Controls.Add(_cboWindow);
-            _tips.SetToolTip(_cboWindow, "PS2X_WINDOW \u2014 requested window/render size. Default keeps 640x448. Runtime-optional: ignored by builds that do not read it.");
-
-            _chkFullscreen = MakeCheck("Fullscreen", 252, 36, 110, 22);
-            cardDisplay.Controls.Add(_chkFullscreen);
-            _tips.SetToolTip(_chkFullscreen, "PS2X_FULLSCREEN=1 \u2014 borderless fullscreen. Runtime-optional.");
-
-            cardDisplay.Controls.Add(MakeFieldLabel("Present", 16, 65, 80));
-            _cboFilter = MakeCombo(96, 62, 140);
-            _cboFilter.Items.AddRange(new object[] { "Default", "Linear", "Nearest" });
-            _cboFilter.SelectedIndex = 0;
-            cardDisplay.Controls.Add(_cboFilter);
-            _tips.SetToolTip(_cboFilter, "PS2X_FILTER=linear|nearest \u2014 output present filter. Runtime-optional.");
-
-            cardDisplay.Controls.Add(MakeFieldLabel("Aspect", 252, 65, 50));
-            _cboAspect = MakeCombo(304, 62, 108);
-            _cboAspect.Items.AddRange(new object[] { "4:3 native", "16:9 stretched" });
-            _cboAspect.SelectedIndex = 0;
-            cardDisplay.Controls.Add(_cboAspect);
-            _tips.SetToolTip(_cboAspect, "PS2X_ASPECT=16:9 \u2014 16:9 stretches the 4:3 frame; default is native 4:3. Runtime-optional.");
-
-            cardDisplay.Controls.Add(MakeFieldLabel("Texture filter", 16, 93, 80));
-            _cboTex = MakeCombo(96, 90, 140);
-            _cboTex.Items.AddRange(new object[] { "Default", "Linear", "Nearest" });
-            _cboTex.SelectedIndex = 0;
-            cardDisplay.Controls.Add(_cboTex);
-            _tips.SetToolTip(_cboTex, "PS2X_TEX_FILTER=linear|nearest \u2014 texture sampling filter. Runtime-optional.");
-
-            // ---- Input card
-            CardPanel cardInput = MakeCard(460, 244, 428, 94, "INPUT");
-            Controls.Add(cardInput);
-
-            cardInput.Controls.Add(MakeFieldLabel("Pad script", 16, 36, 70));
-            _txtPadPath = MakeTextBox(88, 34, 256, 24);
-            _txtPadPath.TextChanged += delegate { _padPath = _txtPadPath.Text.Trim(); UpdateChips(); };
-            _tips.SetToolTip(_txtPadPath, "PS2X_PAD_SCRIPT_FILE \u2014 full path to the pad script (default: pad_script_extended3.txt in the repo root).");
-            cardInput.Controls.Add(_txtPadPath);
-            FlatButton btnPad = MakeSecondaryButton("Browse\u2026", 350, 33, 74, 26);
-            btnPad.Click += delegate { BrowsePad(); };
-            cardInput.Controls.Add(btnPad);
-
-            _chkUncapped = MakeCheck("Uncapped FPS", 16, 64, 200, 22);
-            _chkUncapped.Checked = true;
-            cardInput.Controls.Add(_chkUncapped);
-            _tips.SetToolTip(_chkUncapped, "PS2X_UNCAPPED_FPS=1 \u2014 run as fast as possible instead of the 60 Hz cap. Part of the minimal 3D recipe; leave on for normal runs.");
-
-            // ---- Advanced card
-            CardPanel cardAdv = MakeCard(460, 346, 428, 114, "ADVANCED");
-            Controls.Add(cardAdv);
-
-            _chkMinimal = MakeCheck("Use minimal-recipe defaults", 16, 26, 240, 21);
-            _chkMinimal.Checked = true;
-            _chkMinimal.CheckedChanged += delegate { UpdateForcedControls(); };
-            cardAdv.Controls.Add(_chkMinimal);
-            _tips.SetToolTip(_chkMinimal, "Forces the three A/B-tested recipe flags: PS2X_FORCE_MENU_CONFIRM=1, PS2X_FORCE_154E10_BIT8=1, PS2X_DISABLE_CONFIRM_PATH_FIX=1.");
-
-            _chkForceMenu = MakeCheck("Force menu confirm", 16, 48, 196, 20);
-            _chkForceMenu.Checked = true;
-            cardAdv.Controls.Add(_chkForceMenu);
-            _tips.SetToolTip(_chkForceMenu, "PS2X_FORCE_MENU_CONFIRM=1");
-
-            _chkForce154 = MakeCheck("Force 154E10 bit8", 16, 69, 196, 20);
-            _chkForce154.Checked = true;
-            cardAdv.Controls.Add(_chkForce154);
-            _tips.SetToolTip(_chkForce154, "PS2X_FORCE_154E10_BIT8=1");
-
-            _chkDisableFix = MakeCheck("Disable confirm-path fix", 16, 90, 196, 20);
-            _chkDisableFix.Checked = true;
-            cardAdv.Controls.Add(_chkDisableFix);
-            _tips.SetToolTip(_chkDisableFix, "PS2X_DISABLE_CONFIRM_PATH_FIX=1");
-
-            _chkSceneWatch = MakeCheck("Scene watch", 224, 48, 190, 20);
-            cardAdv.Controls.Add(_chkSceneWatch);
-            _tips.SetToolTip(_chkSceneWatch, "PS2X_SCENE_WATCH=1 \u2014 diagnostic trace (no cost when off).");
-
-            _chkVu1Trace = MakeCheck("VU1 trace", 224, 69, 190, 20);
-            cardAdv.Controls.Add(_chkVu1Trace);
-            _tips.SetToolTip(_chkVu1Trace, "PS2X_VU1_TRACE=1 \u2014 diagnostic trace (no cost when off).");
-
-            _chkVif1Trace = MakeCheck("VIF1 trace", 224, 90, 190, 20);
-            cardAdv.Controls.Add(_chkVif1Trace);
-            _tips.SetToolTip(_chkVif1Trace, "PS2X_VIF1_TRACE=1 \u2014 diagnostic trace (no cost when off).");
-
-            // ---- Log card
-            CardPanel cardLog = MakeCard(12, 466, 876, 142, "LOG");
-            Controls.Add(cardLog);
-
-            _chkShowLog = MakeCheck("Show log tail", 738, 7, 124, 22);
+            _chkShowLog = MakeCheck("Show tail", 204, 7, 102, 22);
             _chkShowLog.Checked = true;
+            _chkShowLog.Font = new Font("Segoe UI", 8f);
             _chkShowLog.CheckedChanged += delegate { UpdateLogVisibility(); };
             cardLog.Controls.Add(_chkShowLog);
-            _tips.SetToolTip(_chkShowLog, "Show the last 200 lines of runner stdout/stderr here. Output is always written to launcher\\logs\\run_*.out/.err.");
+            _tips.SetToolTip(_chkShowLog, "Show the last 200 lines of runner output here. Output is always written to launcher\\logs\\run_*.out/.err.");
 
             _txtLog = new TextBox();
             _txtLog.Location = new Point(14, 32);
-            _txtLog.Size = new Size(848, 98);
+            _txtLog.Size = new Size(292, 222);
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
             _txtLog.ScrollBars = ScrollBars.None;
             _txtLog.BackColor = Theme.LogBg;
             _txtLog.ForeColor = Color.FromArgb(0xC7, 0xD0, 0xE0);
             _txtLog.BorderStyle = BorderStyle.None;
-            _txtLog.Font = new Font("Consolas", 8.25f);
-            _txtLog.WordWrap = false;
+            _txtLog.Font = new Font("Consolas", 7.75f);
+            _txtLog.WordWrap = true;
             _txtLog.TabStop = false;
             cardLog.Controls.Add(_txtLog);
 
             _lblLogHint = new Label();
             _lblLogHint.AutoSize = false;
             _lblLogHint.Location = new Point(14, 32);
-            _lblLogHint.Size = new Size(848, 98);
+            _lblLogHint.Size = new Size(292, 222);
             _lblLogHint.BackColor = Theme.LogBg;
             _lblLogHint.ForeColor = Theme.Muted;
             _lblLogHint.TextAlign = ContentAlignment.MiddleCenter;
-            _lblLogHint.Font = new Font("Segoe UI", 9f);
-            _lblLogHint.Text = "Log tail hidden \u2014 runner output still streams to launcher\\logs\\";
+            _lblLogHint.Font = new Font("Segoe UI", 8.5f);
+            _lblLogHint.Text = "Log tail hidden \u2014 output still streams to launcher\\logs\\";
             _lblLogHint.Visible = false;
             cardLog.Controls.Add(_lblLogHint);
-
-            ResumeLayout(false);
         }
 
-        private FlatButton MakeChip(int x, int y, int w)
+        private void BuildDisplayPage(Panel page)
         {
-            FlatButton b = new FlatButton();
-            b.Location = new Point(x, y);
-            b.Size = new Size(w, 24);
-            b.Font = new Font("Segoe UI", 8.25f, FontStyle.Bold);
-            b.FillColor = Theme.ChipBg;
-            b.HoverColor = Theme.ChipHover;
-            b.PressColor = Theme.SecondaryPress;
-            b.BorderColor = Theme.CardBorder;
-            b.CornerRadius = 7;
-            return b;
+            CardPanel card = MakeCard(24, 12, 548, 396, "DISPLAY");
+            page.Controls.Add(card);
+
+            card.Controls.Add(MakeFieldLabel("Window size", 24, 48, 150));
+            _cboWindow = MakeCombo(184, 46, 260);
+            _cboWindow.Items.AddRange(new object[] { "Default (640x448)", "1280x896", "1920x1080" });
+            _cboWindow.SelectedIndex = 0;
+            _cboWindow.SelectedIndexChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_cboWindow);
+            _tips.SetToolTip(_cboWindow, "PS2X_WINDOW \u2014 requested window/render size. Default keeps 640x448. Runtime-optional: ignored by builds that do not read it.");
+
+            card.Controls.Add(MakeFieldLabel("Fullscreen", 24, 96, 150));
+            _chkFullscreen = MakeCheck("Fullscreen enabled", 184, 95, 260, 22);
+            _chkFullscreen.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkFullscreen);
+            _tips.SetToolTip(_chkFullscreen, "PS2X_FULLSCREEN=1 \u2014 borderless fullscreen. Runtime-optional.");
+
+            Label lblF11 = MakeHintLabel("F11 toggles fullscreen in-game.", 184, 120, 260, 18);
+            card.Controls.Add(lblF11);
+
+            card.Controls.Add(MakeFieldLabel("Present filter", 24, 152, 150));
+            _cboFilter = MakeCombo(184, 150, 260);
+            _cboFilter.Items.AddRange(new object[] { "Default", "Linear", "Nearest" });
+            _cboFilter.SelectedIndex = 0;
+            _cboFilter.SelectedIndexChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_cboFilter);
+            _tips.SetToolTip(_cboFilter, "PS2X_FILTER=linear|nearest \u2014 output present filter. Runtime-optional.");
+
+            card.Controls.Add(MakeFieldLabel("Aspect", 24, 200, 150));
+            _cboAspect = MakeCombo(184, 198, 260);
+            _cboAspect.Items.AddRange(new object[] { "4:3 native", "16:9 stretched" });
+            _cboAspect.SelectedIndex = 0;
+            _cboAspect.SelectedIndexChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_cboAspect);
+            _tips.SetToolTip(_cboAspect, "PS2X_ASPECT=16:9 \u2014 16:9 stretches the 4:3 frame; default is native 4:3. Runtime-optional.");
+
+            card.Controls.Add(MakeFieldLabel("Texture filter", 24, 248, 150));
+            _cboTex = MakeCombo(184, 246, 260);
+            _cboTex.Items.AddRange(new object[] { "Default", "Linear", "Nearest" });
+            _cboTex.SelectedIndex = 0;
+            _cboTex.SelectedIndexChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_cboTex);
+            _tips.SetToolTip(_cboTex, "PS2X_TEX_FILTER=linear|nearest \u2014 texture sampling filter. Runtime-optional.");
+
+            Label lblNote = MakeHintLabel("These map to PS2X_WINDOW, PS2X_FULLSCREEN, PS2X_FILTER, PS2X_ASPECT and PS2X_TEX_FILTER. Runtime-optional: they are passed on launch and harmless when the runner build does not consume them yet. The env preview on the right updates live.", 24, 300, 500, 66);
+            card.Controls.Add(lblNote);
         }
+
+        private void BuildInputPage(Panel page)
+        {
+            CardPanel card = MakeCard(24, 12, 548, 396, "INPUT");
+            page.Controls.Add(card);
+
+            card.Controls.Add(MakeFieldLabel("Pad script", 24, 48, 150));
+            _txtPadPath = MakeTextBox(184, 46, 232, 24);
+            _txtPadPath.TextChanged += delegate { _padPath = _txtPadPath.Text.Trim(); UpdatePathsUi(); OnOptionChanged(); };
+            _tips.SetToolTip(_txtPadPath, "PS2X_PAD_SCRIPT_FILE \u2014 full path to the pad script (default: pad_script_extended3.txt in the repo root).");
+            card.Controls.Add(_txtPadPath);
+
+            FlatButton btnPad = MakeSecondaryButton("Choose file\u2026", 424, 45, 104, 28);
+            btnPad.Click += delegate { BrowsePad(); };
+            card.Controls.Add(btnPad);
+
+            _chkUncapped = MakeCheck("Uncapped FPS", 24, 92, 220, 22);
+            _chkUncapped.Checked = true;
+            _chkUncapped.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkUncapped);
+            _tips.SetToolTip(_chkUncapped, "PS2X_UNCAPPED_FPS=1 \u2014 run as fast as possible instead of the 60 Hz cap. Part of the minimal 3D recipe; leave on for normal runs.");
+
+            Label lblHint = MakeHintLabel("Uncapped FPS removes the 60 Hz frame cap (PS2X_UNCAPPED_FPS=1). It is part of the minimal working recipe \u2014 leave it on for normal runs. The pad script feeds scripted controller input to the game.", 24, 126, 500, 60);
+            card.Controls.Add(lblHint);
+
+            Label lblPath = MakeHintLabel("Default: <repo>\\pad_script_extended3.txt", 184, 70, 360, 16);
+            card.Controls.Add(lblPath);
+        }
+
+        private void BuildSavesPage(Panel page)
+        {
+            CardPanel card = MakeCard(24, 12, 548, 396, "SAVESTATE");
+            page.Controls.Add(card);
+
+            card.Controls.Add(MakeFieldLabel("Save file (.bin)", 24, 48, 132));
+            _txtStatePath = MakeTextBox(160, 46, 240, 24);
+            _txtStatePath.TextChanged += delegate { OnOptionChanged(); };
+            _tips.SetToolTip(_txtStatePath, "Savestate .bin path. Used for saving at a tick and/or loading on launch.");
+            card.Controls.Add(_txtStatePath);
+
+            FlatButton btnState = MakeSecondaryButton("Choose file\u2026", 410, 45, 118, 28);
+            btnState.Click += delegate { BrowseState(); };
+            card.Controls.Add(btnState);
+
+            _chkSaveAtTick = MakeCheck("Save at tick", 24, 92, 140, 22);
+            _chkSaveAtTick.CheckedChanged += delegate { UpdateSavestateControls(); OnOptionChanged(); };
+            card.Controls.Add(_chkSaveAtTick);
+
+            _txtSaveTick = MakeTextBox(168, 92, 110, 24);
+            _txtSaveTick.Text = "200000";
+            _txtSaveTick.TextAlign = HorizontalAlignment.Center;
+            _txtSaveTick.KeyPress += OnTickKeyPress;
+            _txtSaveTick.TextChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_txtSaveTick);
+
+            Label lblTickHint = MakeHintLabel("EE VSync tick (e.g. 200000)", 290, 96, 230, 18);
+            card.Controls.Add(lblTickHint);
+
+            _chkLoadState = MakeCheck("Load savestate on launch", 24, 128, 300, 22);
+            _chkLoadState.CheckedChanged += delegate { UpdateSavestateControls(); OnOptionChanged(); };
+            card.Controls.Add(_chkLoadState);
+
+            Label lblHint = MakeHintLabel("Save at tick sets PS2X_SAVE_STATE_AT_TICK and PS2X_SAVE_STATE_PATH, then exits when the tick is reached (PS2X_SAVE_STATE_EXIT=1). An empty path defaults to launcher\\savestate_<tick>.bin. Load restores the .bin via PS2X_LOAD_STATE.", 24, 168, 500, 76);
+            card.Controls.Add(lblHint);
+        }
+
+        private void BuildAdvancedPage(Panel page)
+        {
+            CardPanel card = MakeCard(24, 12, 548, 396, "ADVANCED");
+            page.Controls.Add(card);
+
+            _chkMinimal = MakeCheck("Use minimal working recipe", 24, 46, 300, 22);
+            _chkMinimal.Checked = true;
+            _chkMinimal.CheckedChanged += delegate { UpdateForcedControls(); OnOptionChanged(); };
+            card.Controls.Add(_chkMinimal);
+            _tips.SetToolTip(_chkMinimal, "Forces the three A/B-tested recipe flags: PS2X_FORCE_MENU_CONFIRM=1, PS2X_FORCE_154E10_BIT8=1, PS2X_DISABLE_CONFIRM_PATH_FIX=1.");
+
+            Label lblForced = new Label();
+            lblForced.AutoSize = true;
+            lblForced.Text = "RECIPE FLAGS (forced while minimal is on)";
+            lblForced.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            lblForced.ForeColor = Theme.Accent;
+            lblForced.BackColor = Theme.Card;
+            lblForced.Location = new Point(24, 84);
+            card.Controls.Add(lblForced);
+
+            _chkForceMenu = MakeCheck("Force menu confirm", 24, 108, 250, 20);
+            _chkForceMenu.Checked = true;
+            _chkForceMenu.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkForceMenu);
+            _tips.SetToolTip(_chkForceMenu, "PS2X_FORCE_MENU_CONFIRM=1");
+
+            _chkForce154 = MakeCheck("Force 154E10 bit8", 24, 130, 250, 20);
+            _chkForce154.Checked = true;
+            _chkForce154.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkForce154);
+            _tips.SetToolTip(_chkForce154, "PS2X_FORCE_154E10_BIT8=1");
+
+            _chkDisableFix = MakeCheck("Disable confirm-path fix", 24, 152, 250, 20);
+            _chkDisableFix.Checked = true;
+            _chkDisableFix.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkDisableFix);
+            _tips.SetToolTip(_chkDisableFix, "PS2X_DISABLE_CONFIRM_PATH_FIX=1");
+
+            Label lblDiag = new Label();
+            lblDiag.AutoSize = true;
+            lblDiag.Text = "DIAGNOSTICS (runtime-optional)";
+            lblDiag.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            lblDiag.ForeColor = Theme.Accent;
+            lblDiag.BackColor = Theme.Card;
+            lblDiag.Location = new Point(304, 84);
+            card.Controls.Add(lblDiag);
+
+            _chkSceneWatch = MakeCheck("Scene watch", 304, 108, 210, 20);
+            _chkSceneWatch.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkSceneWatch);
+            _tips.SetToolTip(_chkSceneWatch, "PS2X_SCENE_WATCH=1 \u2014 diagnostic trace (no cost when off).");
+
+            _chkVu1Trace = MakeCheck("VU1 trace", 304, 130, 210, 20);
+            _chkVu1Trace.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkVu1Trace);
+            _tips.SetToolTip(_chkVu1Trace, "PS2X_VU1_TRACE=1 \u2014 diagnostic trace (no cost when off).");
+
+            _chkVif1Trace = MakeCheck("VIF1 trace", 304, 152, 210, 20);
+            _chkVif1Trace.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkVif1Trace);
+            _tips.SetToolTip(_chkVif1Trace, "PS2X_VIF1_TRACE=1 \u2014 diagnostic trace (no cost when off).");
+
+            Label lblHint = MakeHintLabel("Diagnostics are env-gated and cost nothing when off (PS2X_SCENE_WATCH, PS2X_VU1_TRACE, PS2X_VIF1_TRACE). The minimal recipe forces PS2X_FORCE_MENU_CONFIRM=1, PS2X_FORCE_154E10_BIT8=1 and PS2X_DISABLE_CONFIRM_PATH_FIX=1; untick it to toggle the three individually.", 24, 196, 500, 84);
+            card.Controls.Add(lblHint);
+        }
+
+        private void BuildAboutPage(Panel page)
+        {
+            CardPanel cardAbout = MakeCard(24, 12, 436, 396, "ABOUT & STATUS");
+            page.Controls.Add(cardAbout);
+
+            Label lblVer = new Label();
+            lblVer.AutoSize = false;
+            lblVer.Location = new Point(24, 44);
+            lblVer.Size = new Size(390, 24);
+            lblVer.Text = "Fullmetal Alchemist 3 \u2014 Recomp Launcher";
+            lblVer.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+            lblVer.ForeColor = Theme.Text;
+            lblVer.BackColor = Theme.Card;
+            cardAbout.Controls.Add(lblVer);
+
+            Label lblDesc = MakeHintLabel("Single-file WinForms launcher \u00B7 .NET Framework 4.x \u00B7 v0.2", 24, 72, 390, 18);
+            cardAbout.Controls.Add(lblDesc);
+
+            cardAbout.Controls.Add(MakeTagLabel("REPOSITORY", 24, 108));
+            _lblAboutRepo = new Label();
+            _lblAboutRepo.AutoSize = false;
+            _lblAboutRepo.Location = new Point(24, 126);
+            _lblAboutRepo.Size = new Size(390, 20);
+            _lblAboutRepo.Font = new Font("Segoe UI", 8.5f);
+            _lblAboutRepo.ForeColor = Theme.Text;
+            _lblAboutRepo.BackColor = Theme.Card;
+            _lblAboutRepo.AutoEllipsis = true;
+            cardAbout.Controls.Add(_lblAboutRepo);
+
+            cardAbout.Controls.Add(MakeTagLabel("GIT COMMIT", 24, 162));
+            _lblAboutCommit = new Label();
+            _lblAboutCommit.AutoSize = false;
+            _lblAboutCommit.Location = new Point(24, 180);
+            _lblAboutCommit.Size = new Size(390, 20);
+            _lblAboutCommit.Font = new Font("Segoe UI", 8.5f);
+            _lblAboutCommit.ForeColor = Theme.Text;
+            _lblAboutCommit.BackColor = Theme.Card;
+            _lblAboutCommit.AutoEllipsis = true;
+            cardAbout.Controls.Add(_lblAboutCommit);
+
+            cardAbout.Controls.Add(MakeTagLabel("MINIMAL 3D RECIPE", 24, 218));
+            Label lblRecipe = MakeHintLabel("PS2X_IRQ_THREAD_STACK=1, PS2X_SIF_IOP_STANDIN=1, PS2X_UNCAPPED_FPS=1, PS2X_PAD_SCRIPT_FILE, PS2X_FORCE_MENU_CONFIRM=1, PS2X_FORCE_154E10_BIT8=1, PS2X_DISABLE_CONFIRM_PATH_FIX=1.", 24, 236, 390, 60);
+            cardAbout.Controls.Add(lblRecipe);
+
+            cardAbout.Controls.Add(MakeTagLabel("VERSION", 24, 312));
+            Label lblV = MakeHintLabel("Launcher v0.2 \u00B7 FMA3 recomp bundle \u00B7 SLPM_660.73", 24, 330, 390, 20);
+            cardAbout.Controls.Add(lblV);
+
+            CardPanel cardPaths = MakeCard(484, 12, 432, 396, "PATHS & LOGS");
+            page.Controls.Add(cardPaths);
+
+            string[] tags = new string[] { "RUNNER EXE", "GAME ELF", "PAD SCRIPT", "DISC IMAGE" };
+            _aboutPathVals = new Label[4];
+            for (int i = 0; i < 4; i++)
+            {
+                cardPaths.Controls.Add(MakeTagLabel(tags[i], 24, 40 + i * 42));
+                Label v = new Label();
+                v.AutoSize = false;
+                v.Location = new Point(24, 57 + i * 42);
+                v.Size = new Size(388, 18);
+                v.Font = new Font("Segoe UI", 8f);
+                v.ForeColor = Theme.Text;
+                v.BackColor = Theme.Card;
+                v.AutoEllipsis = true;
+                cardPaths.Controls.Add(v);
+                _aboutPathVals[i] = v;
+            }
+
+            FlatButton btnLogs = MakeSecondaryButton("Open logs", 24, 222, 122, 30);
+            btnLogs.Click += delegate { OpenFolder(_logsDir); };
+            cardPaths.Controls.Add(btnLogs);
+
+            FlatButton btnRepo = MakeSecondaryButton("Open repo", 154, 222, 122, 30);
+            btnRepo.Click += delegate { OpenFolder(_repoRoot); };
+            cardPaths.Controls.Add(btnRepo);
+
+            FlatButton btnSaveLog = MakeSecondaryButton("Save log\u2026", 284, 222, 122, 30);
+            btnSaveLog.Click += delegate { SaveLogAs(); };
+            cardPaths.Controls.Add(btnSaveLog);
+
+            cardPaths.Controls.Add(MakeTagLabel("LOG FOLDER", 24, 272));
+            _lblAboutLogs = new Label();
+            _lblAboutLogs.AutoSize = false;
+            _lblAboutLogs.Location = new Point(24, 290);
+            _lblAboutLogs.Size = new Size(388, 20);
+            _lblAboutLogs.Font = new Font("Segoe UI", 8f);
+            _lblAboutLogs.ForeColor = Theme.Muted;
+            _lblAboutLogs.BackColor = Theme.Card;
+            _lblAboutLogs.AutoEllipsis = true;
+            cardPaths.Controls.Add(_lblAboutLogs);
+        }
+
+        // ------------------------------------------------------------- factories
 
         private FlatButton MakeSecondaryButton(string text, int x, int y, int w, int h)
         {
@@ -741,7 +1117,7 @@ namespace Fma3Launcher
             b.Location = new Point(x, y);
             b.Size = new Size(w, h);
             b.Text = text;
-            b.Font = new Font("Segoe UI", 8.5f);
+            b.Font = new Font("Segoe UI", 8.25f, FontStyle.Bold);
             b.ForeColor = Theme.Text;
             b.FillColor = Theme.SecondaryFill;
             b.HoverColor = Theme.SecondaryHover;
@@ -772,12 +1148,37 @@ namespace Fma3Launcher
             Label l = new Label();
             l.AutoSize = false;
             l.Location = new Point(x, y);
-            l.Size = new Size(w, 20);
+            l.Size = new Size(w, 22);
             l.Text = text;
-            l.Font = new Font("Segoe UI", 8.5f);
-            l.ForeColor = Color.FromArgb(0xB8, 0xC0, 0xD0);
+            l.Font = new Font("Segoe UI", 9f);
+            l.ForeColor = Color.FromArgb(0xC8, 0xD0, 0xDF);
             l.BackColor = Theme.Card;
             l.TextAlign = ContentAlignment.MiddleLeft;
+            return l;
+        }
+
+        private Label MakeHintLabel(string text, int x, int y, int w, int h)
+        {
+            Label l = new Label();
+            l.AutoSize = false;
+            l.Location = new Point(x, y);
+            l.Size = new Size(w, h);
+            l.Text = text;
+            l.Font = new Font("Segoe UI", 8f);
+            l.ForeColor = Theme.Muted;
+            l.BackColor = Theme.Card;
+            return l;
+        }
+
+        private Label MakeTagLabel(string text, int x, int y)
+        {
+            Label l = new Label();
+            l.AutoSize = true;
+            l.Text = text;
+            l.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            l.ForeColor = Theme.Accent;
+            l.BackColor = Theme.Card;
+            l.Location = new Point(x, y);
             return l;
         }
 
@@ -812,6 +1213,24 @@ namespace Fma3Launcher
             return c;
         }
 
+        private void ShowTab(int index)
+        {
+            for (int i = 0; i < _pages.Length; i++)
+            {
+                _pages[i].Visible = (i == index);
+                _tabs[i].Active = (i == index);
+                _tabs[i].Invalidate();
+            }
+            _previewCard.Visible = (index >= 1 && index <= 4);
+            if (index >= 1 && index <= 4) _previewCard.BringToFront();
+            UpdateEnvPreview();
+        }
+
+        private void OnOptionChanged()
+        {
+            if (!_uiReady) return;
+            UpdateEnvPreview();
+        }
         // ------------------------------------------------------------- paths/settings
 
         private static bool IsRepoRoot(string dir)
@@ -853,16 +1272,34 @@ namespace Fma3Launcher
             return Path.GetDirectoryName(Application.ExecutablePath);
         }
 
+        private static string FindOptionalDisc(string root)
+        {
+            try
+            {
+                string[] dirs = new string[] { root, Path.Combine(root, "disc") };
+                foreach (string d in dirs)
+                {
+                    if (!Directory.Exists(d)) continue;
+                    string[] iso = Directory.GetFiles(d, "*.iso");
+                    if (iso.Length > 0) return iso[0];
+                }
+            }
+            catch { }
+            return "";
+        }
+
         private void DetectAndLoad()
         {
             _repoRoot = FindRepoRoot();
             string defExe = Path.Combine(_repoRoot, ExeRel);
             string defElf = Path.Combine(_repoRoot, @"game\SLPM_660.73");
             string defPad = Path.Combine(_repoRoot, "pad_script_extended3.txt");
+            string defDisc = FindOptionalDisc(_repoRoot);
 
             _exePath = defExe;
             _elfPath = defElf;
             _padPath = defPad;
+            _discPath = defDisc;
             _txtPadPath.Text = _padPath;
 
             string ini = Path.Combine(_launcherDir, "settings.ini");
@@ -886,6 +1323,8 @@ namespace Fma3Launcher
                 _elfPath = PickSavedPath(kv, "elf", defElf, false);
                 _padPath = PickSavedPath(kv, "pad", defPad, false);
                 _txtPadPath.Text = _padPath;
+                string savedDisc = Get(kv, "disc", "");
+                _discPath = (savedDisc.Length > 0 && File.Exists(savedDisc)) ? savedDisc : defDisc;
                 _txtStatePath.Text = Get(kv, "savestate", "");
 
                 SetComboIndex(_cboWindow, Get(kv, "window", "0"));
@@ -908,9 +1347,6 @@ namespace Fma3Launcher
                 _chkShowLog.Checked = Get(kv, "show_log", "1") != "0";
             }
 
-            UpdateForcedControls();
-            UpdateLogVisibility();
-
             // logo
             string[] logoCandidates = new string[]
             {
@@ -921,7 +1357,7 @@ namespace Fma3Launcher
             foreach (string lp in logoCandidates)
             {
                 if (!File.Exists(lp)) continue;
-                Bitmap bmp = LoadLogoKeyed(lp);
+                Bitmap bmp = LoadLogoKeyed(lp, 118);
                 if (bmp != null)
                 {
                     _logo.Image = bmp;
@@ -929,6 +1365,57 @@ namespace Fma3Launcher
                 }
             }
             if (_logo.Image == null) _logo.Visible = false;
+
+            // about info
+            _lblAboutRepo.Text = _repoRoot;
+            _tips.SetToolTip(_lblAboutRepo, _repoRoot);
+            _gitInfo = ReadGitInfo(_repoRoot);
+            _lblAboutCommit.Text = _gitInfo;
+            _lblAboutLogs.Text = _logsDir;
+            _tips.SetToolTip(_lblAboutLogs, _logsDir);
+        }
+
+        private static string ReadGitInfo(string root)
+        {
+            try
+            {
+                string branch = RunGit(root, "rev-parse --abbrev-ref HEAD");
+                string hash = RunGit(root, "rev-parse --short HEAD");
+                if (hash.Length > 0 && branch.Length > 0)
+                {
+                    string dirty = RunGit(root, "status --porcelain");
+                    string suffix = dirty.Length > 0 ? " (local changes)" : "";
+                    return branch + " @ " + hash + suffix;
+                }
+                if (hash.Length > 0) return hash;
+            }
+            catch { }
+            return "git not available";
+        }
+
+        private static string RunGit(string root, string args)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "git";
+                psi.Arguments = "-C \"" + root + "\" " + args;
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string output = p.StandardOutput.ReadToEnd();
+                    if (!p.WaitForExit(1500))
+                    {
+                        try { p.Kill(); } catch { }
+                        return "";
+                    }
+                    return output.Trim();
+                }
+            }
+            catch { return ""; }
         }
 
         private static string PickSavedPath(Dictionary<string, string> kv, string key, string def, bool directory)
@@ -953,7 +1440,7 @@ namespace Fma3Launcher
             else cbo.SelectedIndex = 0;
         }
 
-        private static Bitmap LoadLogoKeyed(string path)
+        private static Bitmap LoadLogoKeyed(string path, int targetH)
         {
             try
             {
@@ -983,7 +1470,6 @@ namespace Fma3Launcher
                             SeedWhite(px, isBg, q, w, h, 0, y);
                             SeedWhite(px, isBg, q, w, h, w - 1, y);
                         }
-
                         while (q.Count > 0)
                         {
                             int idx = q.Dequeue();
@@ -994,7 +1480,6 @@ namespace Fma3Launcher
                             if (y > 0) SeedWhite(px, isBg, q, w, h, x, y - 1);
                             if (y < h - 1) SeedWhite(px, isBg, q, w, h, x, y + 1);
                         }
-
                         for (int i = 0; i < count; i++)
                         {
                             if (isBg[i]) px[i] = 0;
@@ -1006,8 +1491,7 @@ namespace Fma3Launcher
                         bmp.UnlockBits(data);
                     }
 
-                    // Pre-scale once with high-quality bicubic so the header logo is crisp at 1:1.
-                    int targetH = 96;
+                    // Pre-scale once with high-quality bicubic so the hero logo is crisp at 1:1.
                     int targetW = (int)Math.Round(targetH * (double)w / h);
                     Bitmap scaled = new Bitmap(targetW, targetH, PixelFormat.Format32bppArgb);
                     using (Graphics sg = Graphics.FromImage(scaled))
@@ -1052,6 +1536,7 @@ namespace Fma3Launcher
                 lines.Add("exe=" + _exePath);
                 lines.Add("elf=" + _elfPath);
                 lines.Add("pad=" + _padPath);
+                lines.Add("disc=" + _discPath);
                 lines.Add("window=" + _cboWindow.SelectedIndex.ToString());
                 lines.Add("fullscreen=" + (_chkFullscreen.Checked ? "1" : "0"));
                 lines.Add("filter=" + _cboFilter.SelectedIndex.ToString());
@@ -1080,31 +1565,125 @@ namespace Fma3Launcher
         private void RefreshPaths()
         {
             _padPath = _txtPadPath.Text.Trim();
-            UpdateChips();
+            UpdatePathsUi();
         }
 
-        private void UpdateChips()
+        private void UpdatePathsUi()
         {
-            SetChip(_chipExe, "Runner exe", _exePath, false);
-            SetChip(_chipElf, "ELF SLPM_660.73", _elfPath, false);
-            SetChip(_chipPad, "Pad script", _padPath, false);
-            _tips.SetToolTip(_chipExe, _exePath);
-            _tips.SetToolTip(_chipElf, _elfPath);
-            _tips.SetToolTip(_chipPad, _padPath);
+            SetTile(0, _exePath, false);
+            SetTile(1, _elfPath, false);
+            SetTile(2, _padPath, false);
+            SetTile(3, _discPath, true);
+
+            string[] paths = new string[] { _exePath, _elfPath, _padPath, _discPath };
+            string[] fallbacks = new string[] { "(not found)", "(not found)", "(not found)", "(optional \u2014 not set)" };
+            for (int i = 0; i < 4; i++)
+            {
+                string p = paths[i] ?? "";
+                bool exists = p.Length > 0 && File.Exists(p);
+                _aboutPathVals[i].Text = p.Length == 0 ? fallbacks[i] : (exists ? p : p + "  (missing)");
+                _aboutPathVals[i].ForeColor = p.Length == 0 ? Theme.Muted : (exists ? Theme.Text : Theme.Bad);
+                _tips.SetToolTip(_aboutPathVals[i], _aboutPathVals[i].Text);
+            }
+            UpdateBuildStrip();
         }
 
-        private void SetChip(FlatButton chip, string label, string path, bool isDir)
+        private void SetTile(int i, string path, bool optional)
         {
-            bool ok = false;
+            bool exists = !string.IsNullOrEmpty(path) && File.Exists(path);
+            Label state = _tileState[i];
+            Label file = _tileFile[i];
+            FlatButton btn = _tileBtn[i];
+            _tips.SetToolTip(state, path ?? "");
+            _tips.SetToolTip(file, path ?? "");
+            _tips.SetToolTip(btn, path ?? "");
+
+            if (exists)
+            {
+                state.Text = "Found \u2713";
+                state.ForeColor = Theme.Ok;
+                file.Text = Path.GetFileName(path);
+                btn.Text = "Change\u2026";
+                StyleTileButton(btn, false);
+            }
+            else if (optional)
+            {
+                state.Text = "Optional";
+                state.ForeColor = Theme.Muted;
+                file.Text = "Not set \u2014 not required";
+                btn.Text = "Choose file\u2026";
+                StyleTileButton(btn, false);
+            }
+            else
+            {
+                state.Text = "Missing";
+                state.ForeColor = Theme.Bad;
+                file.Text = "Click Choose file\u2026 to locate";
+                btn.Text = "Choose file\u2026";
+                StyleTileButton(btn, true);
+            }
+        }
+
+        private void StyleTileButton(FlatButton b, bool attention)
+        {
+            if (attention)
+            {
+                b.FillColor = Theme.Accent;
+                b.HoverColor = Theme.AccentHover;
+                b.PressColor = Theme.AccentPress;
+                b.BorderColor = Color.Transparent;
+                b.ForeColor = Color.FromArgb(0x14, 0x16, 0x1C);
+            }
+            else
+            {
+                b.FillColor = Theme.SecondaryFill;
+                b.HoverColor = Theme.SecondaryHover;
+                b.PressColor = Theme.SecondaryPress;
+                b.BorderColor = Theme.InputBorder;
+                b.ForeColor = Theme.Text;
+            }
+            b.Invalidate();
+        }
+
+        private void UpdateBuildStrip()
+        {
             try
             {
-                if (!string.IsNullOrEmpty(path))
-                    ok = isDir ? Directory.Exists(path) : File.Exists(path);
+                if (!string.IsNullOrEmpty(_exePath) && File.Exists(_exePath))
+                {
+                    FileInfo fi = new FileInfo(_exePath);
+                    _lblBuildPath.Text = _exePath;
+                    _lblBuildPath.ForeColor = Theme.Text;
+                    _lblBuildMeta.Text = string.Format("Built {0:yyyy-MM-dd HH:mm}  \u00B7  {1}  \u00B7  {2}",
+                        fi.LastWriteTime, FormatSize(fi.Length), Path.GetFileName(_exePath));
+                    _lblBuildMeta.ForeColor = Theme.Muted;
+                    _tips.SetToolTip(_lblBuildPath, _exePath);
+                }
+                else
+                {
+                    _lblBuildPath.Text = "Runner exe not found";
+                    _lblBuildPath.ForeColor = Theme.Bad;
+                    _lblBuildMeta.Text = "Build the game with tools\\build_game.bat, or choose ps2EntryRunner.exe from the Play tab.";
+                    _lblBuildMeta.ForeColor = Theme.Muted;
+                    _tips.SetToolTip(_lblBuildPath, _lblBuildMeta.Text);
+                }
             }
             catch { }
-            chip.Text = string.Format("\u25CF  {0} \u00B7 {1}", label, ok ? "OK" : "missing");
-            chip.ForeColor = ok ? Theme.Ok : Theme.Bad;
-            chip.Invalidate();
+        }
+
+        private static string FormatSize(long bytes)
+        {
+            if (bytes >= 1048576) return string.Format("{0:0.00} MB", bytes / 1048576.0);
+            if (bytes >= 1024) return string.Format("{0:0.0} KB", bytes / 1024.0);
+            return bytes + " B";
+        }
+
+        private void BrowseTile(int which)
+        {
+            if (which == 0) BrowseExe();
+            else if (which == 1) BrowseElf();
+            else if (which == 2) BrowsePad();
+            else if (which == 3) BrowseDisc();
         }
 
         private void BrowseExe()
@@ -1118,7 +1697,8 @@ namespace Fma3Launcher
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
                     _exePath = dlg.FileName;
-                    UpdateChips();
+                    UpdatePathsUi();
+                    OnOptionChanged();
                 }
             }
         }
@@ -1134,7 +1714,8 @@ namespace Fma3Launcher
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
                     _elfPath = dlg.FileName;
-                    UpdateChips();
+                    UpdatePathsUi();
+                    OnOptionChanged();
                 }
             }
         }
@@ -1151,7 +1732,24 @@ namespace Fma3Launcher
                 {
                     _padPath = dlg.FileName;
                     _txtPadPath.Text = _padPath;
-                    UpdateChips();
+                    UpdatePathsUi();
+                    OnOptionChanged();
+                }
+            }
+        }
+
+        private void BrowseDisc()
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Title = "Select disc image (optional)";
+                dlg.Filter = "Disc image (*.iso;*.img;*.bin)|*.iso;*.img;*.bin|All files (*.*)|*.*";
+                dlg.InitialDirectory = SafeDir(_discPath.Length > 0 ? _discPath : _repoRoot);
+                if (!string.IsNullOrEmpty(_discPath)) dlg.FileName = _discPath;
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    _discPath = dlg.FileName;
+                    UpdatePathsUi();
                 }
             }
         }
@@ -1197,9 +1795,6 @@ namespace Fma3Launcher
             _chkForceMenu.Enabled = !minimal;
             _chkForce154.Enabled = !minimal;
             _chkDisableFix.Enabled = !minimal;
-            _chkForceMenu.BackColor = Color.Transparent;
-            _chkForce154.BackColor = Color.Transparent;
-            _chkDisableFix.BackColor = Color.Transparent;
             _chkForceMenu.Invalidate();
             _chkForce154.Invalidate();
             _chkDisableFix.Invalidate();
@@ -1219,9 +1814,71 @@ namespace Fma3Launcher
             _lblLogHint.Visible = !show;
         }
 
+        private void UpdateEnvPreview()
+        {
+            if (!_uiReady || _txtEnvPreview == null) return;
+            string err;
+            Dictionary<string, string> env = BuildEnvironment(false, out err);
+            StringBuilder sb = new StringBuilder();
+            List<string> keys = new List<string>(env.Keys);
+            keys.Sort(StringComparer.OrdinalIgnoreCase);
+            foreach (string k in keys) sb.AppendLine(k + "=" + env[k]);
+            if (keys.Count == 0) sb.AppendLine("(no PS2X_* variables)");
+            sb.AppendLine();
+            sb.AppendLine("# " + DescribeSelectionSummary());
+            _txtEnvPreview.Text = sb.ToString();
+        }
+
+        private string DescribeSelectionSummary()
+        {
+            return "Preview only \u2014 values passed on next Play.";
+        }
+
+        private void OpenFolder(string dir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir)) return;
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                Process.Start("explorer.exe", "\"" + dir + "\"");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Could not open folder:\r\n" + ex.Message, AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void SaveLogAs()
+        {
+            if (_logLines.Count == 0)
+            {
+                MessageBox.Show(this, "The log tail is empty \u2014 nothing to save yet.", AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "Save log tail";
+                dlg.Filter = "Log file (*.log;*.txt)|*.log;*.txt|All files (*.*)|*.*";
+                dlg.DefaultExt = "log";
+                dlg.InitialDirectory = _logsDir;
+                dlg.FileName = "run_tail_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log";
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    try
+                    {
+                        File.WriteAllLines(dlg.FileName, _logLines.ToArray(), new UTF8Encoding(false));
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, "Could not save log:\r\n" + ex.Message, AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            }
+        }
+
         // ------------------------------------------------------------- launch/stop
 
-        private Dictionary<string, string> BuildEnvironment(out string error)
+        private Dictionary<string, string> BuildEnvironment(bool strict, out string error)
         {
             error = null;
             Dictionary<string, string> env = new Dictionary<string, string>();
@@ -1232,7 +1889,7 @@ namespace Fma3Launcher
             if (_chkUncapped.Checked) env["PS2X_UNCAPPED_FPS"] = "1";
             if (!string.IsNullOrEmpty(_padPath)) env["PS2X_PAD_SCRIPT_FILE"] = _padPath;
 
-            // Display (runtime-optional; passed unconditionally when selected).
+            // Display (runtime-optional; passed when selected).
             if (_cboWindow.SelectedIndex == 1) env["PS2X_WINDOW"] = "1280x896";
             else if (_cboWindow.SelectedIndex == 2) env["PS2X_WINDOW"] = "1920x1080";
             if (_chkFullscreen.Checked) env["PS2X_FULLSCREEN"] = "1";
@@ -1260,38 +1917,53 @@ namespace Fma3Launcher
                 long tick;
                 if (!long.TryParse(_txtSaveTick.Text.Trim(), out tick) || tick <= 0)
                 {
-                    error = "Save tick must be a positive integer (EE VSync tick, e.g. 200000).";
-                    return null;
+                    if (strict)
+                    {
+                        error = "Save tick must be a positive integer (EE VSync tick, e.g. 200000).";
+                        return null;
+                    }
                 }
-                if (statePath.Length == 0)
-                    statePath = Path.Combine(_launcherDir, string.Format("savestate_{0}.bin", tick));
-                try
+                else
                 {
-                    string dir = Path.GetDirectoryName(statePath);
-                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    string sp = statePath;
+                    if (sp.Length == 0) sp = Path.Combine(_launcherDir, string.Format("savestate_{0}.bin", tick));
+                    if (strict)
+                    {
+                        try
+                        {
+                            string dir = Path.GetDirectoryName(sp);
+                            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                        }
+                        catch (Exception ex)
+                        {
+                            error = "Cannot create savestate folder: " + ex.Message;
+                            return null;
+                        }
+                    }
+                    env["PS2X_SAVE_STATE_AT_TICK"] = tick.ToString();
+                    env["PS2X_SAVE_STATE_PATH"] = sp;
+                    env["PS2X_SAVE_STATE_EXIT"] = "1";
                 }
-                catch (Exception ex)
-                {
-                    error = "Cannot create savestate folder: " + ex.Message;
-                    return null;
-                }
-                env["PS2X_SAVE_STATE_AT_TICK"] = tick.ToString();
-                env["PS2X_SAVE_STATE_PATH"] = statePath;
-                env["PS2X_SAVE_STATE_EXIT"] = "1";
             }
             if (_chkLoadState.Checked)
             {
                 if (statePath.Length == 0)
                 {
-                    error = "Load savestate is checked but no savestate .bin path was chosen.";
-                    return null;
+                    if (strict)
+                    {
+                        error = "Load savestate is checked but no savestate .bin path was chosen.";
+                        return null;
+                    }
                 }
-                if (!File.Exists(statePath))
+                else if (strict && !File.Exists(statePath))
                 {
                     error = "Savestate file not found:\r\n" + statePath;
                     return null;
                 }
-                env["PS2X_LOAD_STATE"] = statePath;
+                else
+                {
+                    env["PS2X_LOAD_STATE"] = statePath;
+                }
             }
             return env;
         }
@@ -1304,7 +1976,7 @@ namespace Fma3Launcher
             {
                 MessageBox.Show(this,
                     "Runner executable not found:\r\n" + (_exePath ?? "(not set)") +
-                    "\r\n\r\nBuild the recompiled game first (tools\\build_game.bat) or click the Runner exe chip in the header to locate it.",
+                    "\r\n\r\nBuild the recompiled game first (tools\\build_game.bat) or use Choose file\u2026 on the Runner exe tile.",
                     AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -1312,7 +1984,7 @@ namespace Fma3Launcher
             {
                 MessageBox.Show(this,
                     "Game ELF not found:\r\n" + (_elfPath ?? "(not set)") +
-                    "\r\n\r\nExtract SLPM_660.73 into the game folder or click the ELF chip in the header.",
+                    "\r\n\r\nExtract SLPM_660.73 into the game folder or use Choose file\u2026 on the Game ELF tile.",
                     AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -1320,7 +1992,7 @@ namespace Fma3Launcher
             {
                 MessageBox.Show(this,
                     "Pad script not found:\r\n" + (_padPath ?? "(not set)") +
-                    "\r\n\r\nThe minimal 3D recipe needs pad_script_extended3.txt. Click the Pad script chip or browse in the INPUT card.",
+                    "\r\n\r\nThe minimal working recipe needs pad_script_extended3.txt. Use Choose file\u2026 on the Pad script tile or the Input tab.",
                     AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -1333,7 +2005,7 @@ namespace Fma3Launcher
             }
 
             string error;
-            Dictionary<string, string> env = BuildEnvironment(out error);
+            Dictionary<string, string> env = BuildEnvironment(true, out error);
             if (env == null)
             {
                 MessageBox.Show(this, error, AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1350,7 +2022,6 @@ namespace Fma3Launcher
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
-            psi.RedirectStandardInput = false;
 
             // Deterministic child environment: drop inherited PS2X_* keys first.
             try
@@ -1428,16 +2099,19 @@ namespace Fma3Launcher
                 _sw.Reset();
                 _sw.Start();
 
-                _btnLaunch.Enabled = false;
+                _btnPlay.Enabled = false;
                 _btnStop.Enabled = true;
+                ShowTab(0);
                 SetStatus("\u25CF  Running \u00B7 00:00:00", Theme.Accent);
+                _lblLastRun.ForeColor = Theme.Accent;
+                _lblLastRun.Text = "Running\u2026 started " + DateTime.Now.ToString("HH:mm:ss");
             }
             catch (Exception ex)
             {
                 CloseWriters();
                 _running = false;
                 _proc = null;
-                _btnLaunch.Enabled = true;
+                _btnPlay.Enabled = true;
                 _btnStop.Enabled = false;
                 SetStatus("\u25CF  Launch failed", Theme.Bad);
                 MessageBox.Show(this, "Could not start the runner:\r\n\r\n" + ex.Message, AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1526,11 +2200,14 @@ namespace Fma3Launcher
                 try { code = p.ExitCode; } catch { }
                 try { p.Dispose(); } catch { }
             }
-            _btnLaunch.Enabled = true;
+            _btnPlay.Enabled = true;
             _btnStop.Enabled = false;
-            SetStatus(string.Format("\u25CF  Exited (code {0}) \u00B7 {1}", code, FormatElapsed(_sw.Elapsed)),
+            string elapsed = FormatElapsed(_sw.Elapsed);
+            SetStatus(string.Format("\u25CF  Exited (code {0}) \u00B7 {1}", code, elapsed),
                 code == 0 ? Theme.Ok : Theme.Bad);
-            AppendIncoming(string.Format("--- process exited with code {0} after {1} ---", code, FormatElapsed(_sw.Elapsed)), false);
+            _lblLastRun.ForeColor = code == 0 ? Theme.Ok : Theme.Bad;
+            _lblLastRun.Text = string.Format("{0} \u00B7 {1} \u00B7 {2}", code == 0 ? "Exited code 0" : "Exit code " + code, elapsed, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            AppendIncoming(string.Format("--- process exited with code {0} after {1} ---", code, elapsed), false);
         }
 
         private void OnTimerTick(object sender, EventArgs e)
@@ -1629,17 +2306,15 @@ namespace Fma3Launcher
                 SaveSettings();
             }
             catch { }
-            try
-            {
-                lock (_logLock) { }
-                CloseWriters();
-            }
-            catch { }
+            try { CloseWriters(); } catch { }
         }
     }
 
     internal static class Program
     {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
         [STAThread]
         private static void Main()
         {
@@ -1648,8 +2323,5 @@ namespace Fma3Launcher
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
         }
-
-        [DllImport("user32.dll")]
-        private static extern bool SetProcessDPIAware();
     }
 }
