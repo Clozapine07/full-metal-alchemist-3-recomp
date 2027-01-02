@@ -69,15 +69,26 @@ Apply order: `cd ps2recomp && git checkout -- . && git apply ../tools/patches/00
 **Structural:** `PS2X_IRQ_THREAD_STACK=1`, `PS2X_SIF_IOP_STANDIN=1` (also satisfies
 the old `PS2X_SIF_BOOT_READY`).
 
-**Still needed in the 3D verification recipe (being A/B-tested):**
-`PS2X_FIX_JOBQUEUE_BUSYFLAG`, `PS2X_FORCE_MENU_CONFIRM`, `PS2X_FORCE_154E10_BIT8`,
-`PS2X_FORCE_15FC90_ZERO`, `PS2X_FORCE_161090_10_EMPTY`, `PS2X_FORCE_2342D0_NONZERO`,
-`PS2X_FORCE_NODE90_BIT20_REAL`, `PS2X_DISABLE_CONFIRM_PATH_FIX` (suppresses the
-legacy default-on confirm-path hack; deleting the hack removes the flag).
+**Minimal working recipe (A/B-tested):** `PS2X_IRQ_THREAD_STACK=1`,
+`PS2X_SIF_IOP_STANDIN=1`, `PS2X_UNCAPPED_FPS=1`,
+`PS2X_PAD_SCRIPT_FILE=<repo>\pad_script_extended3.txt`,
+`PS2X_FORCE_MENU_CONFIRM=1`, `PS2X_FORCE_154E10_BIT8=1`,
+`PS2X_DISABLE_CONFIRM_PATH_FIX=1`. Combined run without every other flag: tick
+351,600, 45 scene transitions, `p1=134,983`, zero missing-target.
 
-**Obsolete (safe to drop):** `PS2X_FIX_MISSING_ENTRY_296860`, `_294ed0`,
-`_1B5C90` (real TUs generated via `entry_points`), `PS2X_FORCE_161090_7000_EMPTY`,
-`PS2X_SIF_BOOT_READY` (redundant with the stand-in).
+**Still required (each fails alone):** `PS2X_FORCE_154E10_BIT8` (title gate
+`0x22e6b0`), `PS2X_FORCE_MENU_CONFIRM` (menu idle `0x22e000`),
+`PS2X_DISABLE_CONFIRM_PATH_FIX` (legacy default-on confirm-path fix diverts
+`0x22a5b0 → 0x22a590`; deleting the hack removes the flag).
+
+**Now droppable (A/B-tested on the current tree):** `PS2X_SIF_BOOT_READY`
+(redundant with the stand-in), `PS2X_FIX_JOBQUEUE_BUSYFLAG`,
+`PS2X_FORCE_161090_10_EMPTY`, `PS2X_FORCE_NODE90_BIT20_REAL`,
+`PS2X_FORCE_161090_7000_EMPTY`, `PS2X_FORCE_15FC90_ZERO`,
+`PS2X_FORCE_2342D0_NONZERO`.
+
+**Obsolete:** `PS2X_FIX_MISSING_ENTRY_296860`, `_294ed0`, `_1B5C90` (real TUs
+generated via `entry_points`).
 
 **Never enable:** `PS2X_FORCE_NODE90_BIT08_REAL` (diverts the scene into a dead
 end at tick ~136k).

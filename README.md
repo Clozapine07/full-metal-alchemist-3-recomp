@@ -134,18 +134,22 @@ fan-patched ELF are separate targets.
 
 ## Runtime notes
 
-**Known-working 3D verification recipe** (env-gated, see `PROJECT_STATE.md` for
-the current minimal set):
+**Minimal working 3D verification recipe** (A/B-tested; only three flags are still
+forced — see `PROJECT_STATE.md` §4):
 
 ```powershell
 $env:PS2X_IRQ_THREAD_STACK=1; $env:PS2X_SIF_IOP_STANDIN=1; $env:PS2X_UNCAPPED_FPS=1
 $env:PS2X_PAD_SCRIPT_FILE="<repo>\pad_script_extended3.txt"
-$env:PS2X_FIX_JOBQUEUE_BUSYFLAG=1; $env:PS2X_FORCE_MENU_CONFIRM=1
-$env:PS2X_FORCE_154E10_BIT8=1; $env:PS2X_FORCE_15FC90_ZERO=1
-$env:PS2X_FORCE_161090_10_EMPTY=1; $env:PS2X_FORCE_2342D0_NONZERO=1
-$env:PS2X_FORCE_NODE90_BIT20_REAL=1; $env:PS2X_SCENE_WATCH=1
+$env:PS2X_FORCE_MENU_CONFIRM=1; $env:PS2X_FORCE_154E10_BIT8=1
 $env:PS2X_DISABLE_CONFIRM_PATH_FIX=1
+# optional: $env:PS2X_SCENE_WATCH=1
 ```
+
+Seven formerly-required flags (`SIF_BOOT_READY`, `FIX_JOBQUEUE_BUSYFLAG`,
+`FORCE_161090_10_EMPTY`, `FORCE_161090_7000_EMPTY`, `FORCE_NODE90_BIT20_REAL`,
+`FORCE_15FC90_ZERO`, `FORCE_2342D0_NONZERO`) are no longer needed — the combined
+minimal run reaches tick 351,600, 45 scene transitions, `p1 = 134,983`, zero
+missing-target.
 
 **Savestate** (cross-process checkpoints, verified bit-identical at tick + delta):
 
