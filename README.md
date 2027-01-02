@@ -200,9 +200,21 @@ $env:PS2X_DISABLE_CONFIRM_PATH_FIX=1
 
 Seven formerly-required flags (`SIF_BOOT_READY`, `FIX_JOBQUEUE_BUSYFLAG`,
 `FORCE_161090_10_EMPTY`, `FORCE_161090_7000_EMPTY`, `FORCE_NODE90_BIT20_REAL`,
-`FORCE_15FC90_ZERO`, `FORCE_2342D0_NONZERO`) are no longer needed — the combined
+`FORCE_15FC90_ZERO`, `FORCE_2342D0_NONZERO`) are no longer needed - the combined
 minimal run reaches tick 351,600, 45 scene transitions, `p1 = 134,983`, zero
 missing-target.
+
+**Guest-tick pad-script generator (experimental, not yet part of the minimal recipe):**
+`tools/pad_scripts/make_pad_script.py` reads `pad_script_extended3.txt` and emits
+`tools/pad_scripts/pad_script_extended4.txt`. It adds Start (`0x0008`), Circle
+(`0x2000`) and early Left (`0x0080`) pulses in the **EE vblank tick domain**
+(`g_ps2CurrentVSyncTick`, counted from tick 0) - not the host-loop monitor `tick=`
+printed by `[run:tick]`/`[scene]` logs, which runs hundreds of times faster in
+uncapped runs and made host-tick-windowed pulses never fire. Verified with real
+PADMAN->SIO2->`0x488c40`->`0x36c640` input: passes `0x1644c0`, `0x163d80->0x163d40`,
+and the title Start gate `0x22e6b0->0x22e670`. The menu confirm chain
+(`0x22e000`->NEW GAME) still needs the HLE MCSERV directory/space semantics; the
+minimal recipe above therefore keeps the two `FORCE_*` flags until that lands.
 
 **Savestate** (cross-process checkpoints, verified bit-identical at tick + delta):
 
