@@ -1,13 +1,45 @@
 # Modern PC features — runtime anchors, feasibility, and first patch
 
-Status: engineering plan, read-only survey of `ps2recomp/ps2xRuntime` (gitignored upstream clone,
-pinned here by line anchors as of main `2a51030`). No runtime source is modified by this PR.
+Status: engineering plan plus implemented presentation upscaler (see "Implemented" section below;
+patch 0001 now carries the `PS2X_UPSCALER` present path). Survey anchors reference
+`ps2recomp/ps2xRuntime` (gitignored upstream clone) at main `2a51030`.
 Target: Fullmetal Alchemist 3 (SLPM-66073), custom compatibility runtime with raylib/OpenGL window,
 software GS rasterizer (`GSCpuBackend` / `GS` frontend), VU1 interpreter.
 
 Priority order: **1) presentation-level 16:9 → 2) modern presentation/upscale → 3) cheap overrides
 (texture filter, fullscreen/frame cap) → 4) true 3D widescreen (deferred, needs guest/VU1 RE) →
 5) controller mapping, save states, fast-forward.**
+
+## Implemented: `PS2X_UPSCALER` present-path upscaler
+
+`ps2recomp/ps2xRuntime/src/lib/ps2_runtime.cpp` (lines ~695-790 shader, ~4850-4940 setup,
+~7860-7960 present draw, ~8160 unload; line anchors shift with the rest of patch 0001):
+
+- Env `PS2X_UPSCALER=nearest|linear|fsr|easu|integer` (unset = unchanged behaviour; invalid values
+  log `[present] ignoring invalid PS2X_UPSCALER=...` and leave the current path alone).
+- `nearest` / `linear`: set the frame-texture filter like `PS2X_FILTER` (still supported; an explicit
+  `PS2X_UPSCALER=nearest|linear` wins if both are set).
+- `easu`: GLSL 330 post-process compiled with `LoadShaderFromMemory(nullptr, ...)` (raylib 5.5,
+  default vertex shader). 12-tap neighborhood around the source texel, directional-continuity
+  weighting along H/V/2-diagonals keeps interpolation on the edge rather than across it.
+- `fsr`: same shader with the RCAS branch enabled — contrast-adaptive sharpening around the 9-tap
+  neighborhood, clamped to the local min/max 3x3 range to contain ringing.
+- Shader samples exact texel centres inside the active `presentWidth x presentHeight` region
+  (clamped at the border, point filter so taps are deterministic) and draws via
+  `BeginShaderMode` + `DrawTexturePro` in place of the plain `DrawTexturePro`.
+- `integer`: whole-number scale `floor(min(winW/srcW, winH/srcH))` (floor 1 when the window is
+  smaller), centred with black bars. `PS2X_WINDOW`, `PS2X_FULLSCREEN`, `PS2X_ASPECT` remain
+  functional; `PS2X_ASPECT=16:9|fill` stretches the non-integer paths as before.
+- Compile failure logs `[present] upscaler=<mode> shader=compile_failed fallback=linear` and falls
+  back to the plain bilinear `DrawTexturePro`.
+
+Smoke (20 s, base env = `PS2X_IRQ_THREAD_STACK=1 PS2X_SIF_BOOT_READY=1 PS2X_SIF_IOP_STANDIN=1` +
+round-30 FORCE set + pad script): baseline untouched (no `[present] upscaler` line), then
+`PS2X_WINDOW=1280x896` with `fsr`, `easu`, `integer`, and `PS2X_WINDOW=2560x1440` with `fsr` — all
+reached nine `loadfile` lines (SIO2MAN/PADMAN/MCMAN/MCSERV/LIBSD/MODMIDI/MODHSYN/MODMSIN/MUSDVD),
+no crash; `fsr`/`easu` logged `shader=ok` and raylib logged the custom fragment shader/program
+compiled (IDs 4/5 alongside the default 1/2/3). `tools/patches/0001-runtime-diagnostics.patch` is
+regenerated raw UTF-8 with this present path included.
 
 ---
 
