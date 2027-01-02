@@ -46,17 +46,17 @@ zero missing-target; clean boot with all 9 disc IRX loaded, 0 missing).
 | --- | ---: | ---: | --- |
 | Toolchain, Ghidra R5900 export, recompiler, build | 15% | 100% | 43,481 TUs, clean regenerate → build → run |
 | EE boot, heap, SIF init + RPC | 12% | 95% | Handshakes through the guest's own callbacks; IOP→EE RPC bridge |
-| IOP modules + input | 12% | 95% | 9 disc IRX load/start; real pad delivery through PADMAN/SIO2, channel model default-off, MCSERV handshakes in progress |
+| IOP modules + input | 12% | 95% | 9 disc IRX load/start; real pad delivery through PADMAN/SIO2, channel model default-off, real empty-card MCSERV `GetEntSpace`/`GetDir`; scripted pad drives NEW GAME |
 | Display / GS / VU1 3D rendering | 15% | 95% | FMV + 3D scene render; VU1 microcode runs; render scale, upscaler, true 16:9 |
 | Boot path to the 3D scene | 10% | 95% | FMV → title → menu → story dialogue → `FUN_001b5ef0` → 3D scene, verified |
-| Clean env-free boot | 10% | 80% | Real SIF/GS-IRQ paths carry boot (no forced boot flags); scripted pad drives title/menu; MCSERV directory semantics remaining |
+| Clean env-free boot | 10% | 85% | Real SIF/GS-IRQ paths carry boot (no forced boot flags); scripted pad + real MCSERV empty-card directory drives title → menu → NEW GAME |
 | Gameplay / scene logic past the intro | 12% | 52% | 3D scene renders and advances through real pad input; scene-exit teardown chain verified; full walk-through not yet proven |
 | Disc / file I/O | 5% | 40% | Boot files, IRX and mod/translation overlays served; general IOMAN/CDVD I/O partial |
 | Audio / SPU2 | 4% | 90% | Real-time wall-clock SPU2 pump at 48 kHz, 0 underruns; audio-ready hack retired |
 | Modern PC features | 3% | 85% | 16:9, render scale 2–4, upscaler, translation, quicksave/HUD, pnach, mod packs |
 | Diagnostics + savestate | 2% | 100% | Cross-process checkpoint verified bit-identical (blob v2); broad env-gated traces |
 
-**What remains to reach 100%:** MCSERV directory/save semantics, story dialogue
+**What remains to reach 100%:** MCSERV save-card write semantics, story dialogue
 progression past the post-caption load, FMV subtitles, the remaining scene
 triggers, and consolidation of the feature branch into main.
 
@@ -78,12 +78,13 @@ present upscalers modernise the picture.
 
 ![3D battle scene: Edward and Alphonse in a cobblestone street facing an enemy, HUD 100/100 and 120/120](docs/media/milestone_3d_battle_tick314520.png)
 
-**Not finished yet:** the menu confirm chain still wants real MCSERV
-space/directory semantics (the `PS2X_FORCE_*` pair is deprecated legacy until
-that lands), story dialogue has not been walked box-by-box, general disc I/O is
-partial, FMV subtitles are not implemented, and gameplay beyond the intro scenes
-is still being verified. Several modern features listed below live on the shared
-integration branch and are pending merge into `main`.
+**Not finished yet:** the scripted NEW GAME flow reaches the `0x166xxx` scene
+chain using real pad input and the real MCSERV empty-card directory/space calls
+(no `PS2X_FORCE_*` flags); save-card write semantics beyond the empty card are
+not implemented yet. Story dialogue has not been walked box-by-box, general disc
+I/O is partial, FMV subtitles are not implemented, and gameplay beyond the intro
+scenes is still being verified. Several modern features listed below live on the
+shared integration branch and are pending merge into `main`.
 
 ## Progress
 
@@ -93,10 +94,10 @@ integration branch and are pending merge into `main`.
 | Recompilation and build (43,481 TUs) | clean regenerate → build → run reproducible |
 | EE CRT init, heap, SIF init | runs to SIF on real paths; handshake answered through the guest's own callbacks |
 | SIF RPC (`BIND`/`CALL`/`END`/`RDATA`) | EE packets routed to `ps2xIOP`; CDVD/LOADFILE/IOP-heap routes; real IRX servers answer |
-| IOP modules (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD, MOD*, MUSDVD) | all nine disc IRX load, start and register RPC servers; MCSERV `GetEntSpace`/`GetDir` handshakes in progress |
+| IOP modules (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD, MOD*, MUSDVD) | all nine disc IRX load, start and register RPC servers; MCSERV `GetEntSpace`/`GetDir` return real empty-card values (no entries for `BISLPM-66073sv01..20`, space 1024) |
 | VBlank + threading | VBlank IRQ fires, 10 live guest threads, stable over long runs |
 | Display / GS | GIF DMA (Path1/Path2) active; FMV and 3D scene render through the software GS rasteriser; render scale 2–4, upscaler, true 16:9 |
-| Title / menu / dialogue | title → menu → story dialogue → `FUN_001b5ef0` subsystem reached; guest-tick pad scripts drive Start/Circle/Left through the real pad path |
+| Title / menu / dialogue | title → menu → NEW GAME reached with real pad input (UP moves selection, Circle confirms) → `0x166e50 → 0x166850 → 0x166360` at host tick 331686; guest-tick pad scripts drive Start/Circle/Left/Cross through the real pad path |
 | VU1 3D rendering | game microcode runs; Path1 XGKICK packets flow (730k+ per run); XGKICK overflow / VIF1 desync / JR-JALR hazards fixed |
 | Audio | real-time wall-clock SPU2 pump (48 kHz, 0 underruns); IOP→EE RPC bridge replaces the audio-ready hack |
 | Savestate | in-process and cross-process checkpoints (`PS2XSAVE`/`LOAD`, blob v2) verified bit-identical; quicksave F5 / quick-load F9 |
@@ -209,11 +210,15 @@ and `docs/media/launcher.png` for a screenshot.
 
 ## Runtime notes
 
-**Minimal clean verification recipe** — no forced boot flags, no SIF stand-in:
+**Minimal clean verification recipe** — real pad input, real MCSERV
+empty-card directory, no forced boot/menu flags, no SIF stand-in:
 
 ```powershell
 $env:PS2X_UNCAPPED_FPS=1
-$env:PS2X_PAD_SCRIPT_FILE="<repo>\tools\pad_scripts\pad_script_extended4.txt"
+# menu NEW GAME (title menu UP -> index 0, Circle confirms):
+$env:PS2X_PAD_SCRIPT_FILE="<repo>\tools\pad_scripts\pad_script_newgame.txt"
+# or title/menu exploration:
+# $env:PS2X_PAD_SCRIPT_FILE="<repo>\tools\pad_scripts\pad_script_extended4.txt"
 # optional:
 $env:PS2X_SCENE_WATCH=1
 # resume from a checkpoint:
@@ -222,20 +227,46 @@ $env:PS2X_LOAD_STATE="<file>"
 $env:PS2X_PATCH_FILE="<file.pnach>"
 ```
 
-Retired as real-path no-ops: `PS2X_DISABLE_CONFIRM_PATH_FIX`,
-`PS2X_SIF_IOP_STANDIN`, `PS2X_IRQ_THREAD_STACK` (also the old
-`PS2X_SIF_BOOT_READY`). **Legacy / deprecated, do not add to new recipes:**
-`PS2X_FORCE_MENU_CONFIRM`, `PS2X_FORCE_154E10_BIT8` — they only paper over the
-menu confirm chain until the pad lane lands real MCSERV directory semantics.
+With `PS2X_PAD_SCRIPT_FILE=tools/pad_scripts/pad_script_newgame.txt` (and
+optional `PS2X_SCENE_WATCH=1`) the clean run reaches the title menu `0x22e290`,
+moves with UP, and follows `0x22e290 → 0x22e220 → 0x22e1d0 → 0x22e0f0 →
+0x166e50 → 0x166850 → 0x166360` at host tick 331686 (~205 s uncapped),
+0 missing-target, 10 active threads, 0 crashes.
 
-**Guest-tick pad scripts:** `tools/pad_scripts/make_pad_script.py` reads
-`pad_script_extended3.txt` and emits `tools/pad_scripts/pad_script_extended4.txt`.
+Retired as real-path no-ops: `PS2X_DISABLE_CONFIRM_PATH_FIX`,
+`PS2X_SIF_IOP_STANDIN`, `PS2X_IRQ_THREAD_STACK`, `PS2X_SIF_BOOT_READY`.
+**Retired legacy (no longer needed, do not add to new recipes):**
+`PS2X_FORCE_MENU_CONFIRM`, `PS2X_FORCE_154E10_BIT8` — the pad lane and real
+MCSERV directory semantics replaced them.
+
+**Title menu navigation (real pad, channel force default off):** at the title
+menu `0x22e290`, UP (`0x10`) / DOWN (`0x40`) move the selection through the
+edge+repeat register `0x36c698`; index 1 (default) is the card/load dialog,
+index 0 is direct NEW GAME. Circle (`0x2000`) confirms. Cross (`0x4000`) exits
+the save dialog.
+
+**MCSERV HLE:** `GetEntSpace` returns 1024 and `GetDir` returns the real
+empty-card directory (no entries for `BISLPM-66073sv01..20`), which is what lets
+the menu confirm chain reach NEW GAME without any force flags.
+
+**Guest-tick pad scripts:** `tools/pad_scripts/make_pad_script.py` has two modes:
+`--mode extended4` (default) reads `pad_script_extended3.txt` and emits
+`tools/pad_scripts/pad_script_extended4.txt`; `--mode newgame` emits
+`tools/pad_scripts/pad_script_newgame.txt` (the compact verified NEW GAME
+timeline: `guesttick_left` prefix through tick 890, UP held ticks 950–957,
+Circle pulses from tick 1015). Regenerate with:
+
+```powershell
+python tools\pad_scripts\make_pad_script.py --mode newgame
+```
+
 Pulses are placed in the **EE vblank tick domain** (`g_ps2CurrentVSyncTick`,
 counted from tick 0) — not the host-loop monitor `tick=` printed by
 `[run:tick]`/`[scene]` logs, which runs hundreds of times faster in uncapped
 runs. Verified with real PADMAN→SIO2→`0x488c40`→`0x36c640` input: passes
-`0x1644c0`, `0x163d80→0x163d40`, and the title Start gate
-`0x22e6b0→0x22e670`.
+`0x1644c0`, `0x163d80→0x163d40`, the title Start gate `0x22e6b0→0x22e670`, and
+the title menu `0x22e290 → 0x22e220 → 0x22e1d0 → 0x22e0f0 → 0x166e50 → 0x166850
+→ 0x166360`.
 
 **Savestate** (cross-process checkpoints, blob v2, verified bit-identical at tick + delta):
 
@@ -287,7 +318,7 @@ names. Sample: `config/input.example.ini`. `PS2X_INPUT_MAP_TRACE=1` logs
 
 | Open item | What it needs |
 | --- | --- |
-| MCSERV directory / save semantics | Real `GetEntSpace` / `GetDir` and save-card directory handling so the menu confirm chain runs without the deprecated `FORCE_*` flags. |
+| MCSERV save-card semantics | Save-card write/create flows beyond the real empty-card `GetEntSpace` / `GetDir` (empty directory, space 1024) so saves round-trip. |
 | Story dialogue progression | Fix the post-caption load stall so the scripted run reaches a visible story dialogue box with the English text/font overlay. |
 | FMV subtitles | Runtime movie-name hook plus the `.ass` → `subs` frame table/font data and a GS packet or post-FMV overlay. |
 | Remaining scene triggers | Walk the scene-exit teardown chain (`0x166360 → 0x166be0 → 0x166b60 → 0x166ad0`) through real input into full gameplay. |
@@ -299,7 +330,7 @@ names. Sample: `config/input.example.ini`. `PS2X_INPUT_MAP_TRACE=1` logs
 | --- | --- |
 | `tools/` | extraction, ELF, Ghidra, build, run, translation and analysis scripts |
 | `tools/ghidra_scripts/` | headless exporter variant, `DecompileAt`, `FindCallers`, `ProbeProgram` |
-| `tools/pad_scripts/` | guest-tick pad script generator and `pad_script_extended4.txt` |
+| `tools/pad_scripts/` | guest-tick pad script generator, `pad_script_newgame.txt` and `pad_script_extended4.txt` |
 | `tools/patches/` | every runtime deviation from upstream (`0001` diagnostics/runtime, `0002`–`0008` recompiler/GIF fixes, `0009` render scale) |
 | `tools/notes/` | short analyses (VU1/XGKICK, render scale, synthetic-entry promotion, lifecycle audit) |
 | `launcher/` | WinForms GUI front end for the runner |
