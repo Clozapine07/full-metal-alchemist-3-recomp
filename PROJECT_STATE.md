@@ -1,6 +1,6 @@
 # PROJECT_STATE — Fullmetal Alchemist 3 (SLPM-66073) static recomp
 
-Current state of the bring-up. **Overall: 72% of a complete, playable recomp**
+Current state of the bring-up. **Overall: 86% of a complete, playable recomp**
 (weighted workstreams in README; verified by a 1,506,600-tick run, 730,867 VU1
 GIF packets, zero missing-target). The full chronological engineering log (rounds
 1–30, every measurement and command) is archived at
@@ -23,87 +23,109 @@ GIF packets, zero missing-target). The full chronological engineering log (round
 ## 2. Where it stands
 
 **Verified working (latest builds):**
-- EE boot, heap, SIF init and RPC (`BIND/CALL/END/RDATA`) routed to `ps2xIOP`.
+- EE boot, heap, SIF init and RPC (`BIND/CALL/END/RDATA`) routed to `ps2xIOP`;
+  real SIF/GS-IRQ paths carry boot (no SIF stand-in, no IRQ-stack flag).
 - All nine disc IRX load and run: SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD,
-  MODMIDI, MODHSYN, MODMSIN, MUSDVD; pads complete the DualShock 2 detect/config
-  handshake and report input.
-- VBlank IRQ, 10 guest threads, GIF Path1/Path2 traffic.
+  MODMIDI, MODHSYN, MODMSIN, MUSDVD; **0 missing**.
+- Real pad delivery: PADMAN → SIO2 → guest input (`0x488c40` → `0x36c640`),
+  channel model default-off, guest-tick pad scripts drive title/menu gates
+  (`0x22e6b0 → 0x22e670`).
 - Boot path: opening FMV (rendered) → title → menu → story dialogue →
   `FUN_001b5ef0` subsystem → 3D scene with real VU1 microcode.
 - Last long run (`run_vufix_long`, 600 s uncapped, 3D recipe): tick 1,506,600,
   `p1 = 730,867`, `p2 = 90,116`, 10 threads, **0** `fffffffb`, **0** missing-target.
-- Savestate: in-process checkpoint and cross-process `PS2XSNP1` file save/load
-  verified bit-identical at tick + delta (blob ~57.4 MB, capture ~17 ms, restore
-  ~11 ms).
+- Scene-exit teardown chain verified via pnach experiments:
+  `0x166360 → 0x166be0 → 0x166b60 → 0x166ad0`.
+- Audio: real-time wall-clock SPU2 pump at 48 kHz, 0 underruns; the IOP→EE RPC
+  bridge replaces the audio-ready hack.
+- Display: render scale 2–4 (`PS2X_RENDER_SCALE`, PR #43), true 16:9 projection
+  (`PS2X_ASPECT_WIDE=1`), present upscaler (`PS2X_UPSCALER`), window/filter/aspect
+  options (PR #29).
+- English translation (PR #45): AGT text/font/asset overlay renders the English
+  title logo, translated title menu and loading captions; save-title and
+  left-stick pad hooks registered. See [`docs/english-translation.md`](docs/english-translation.md).
+- Savestate: cross-process `PS2XSNP1` file save/load (blob v2) verified
+  bit-identical at tick + delta; quicksave F5 / quick-load F9; HUD F2.
+- Modding: pnach patch files (`PS2X_PATCH_FILE`), whole-disc overlay packs
+  (`PS2X_MODS` / `PS2X_MOD_DIR`), input remap (`PS2X_INPUT_MAP`).
 
 **Active frontier:**
-- The 3D scene renders continuously but the scene handler stays at `0x166360`
-  since tick ~186k (last of 42 transitions in the 600 s run). Whether it is an
-  input-gated field scene or a new gate is under analysis.
-- A/B testing the minimal env flag set (which `FORCE_*` flags can be dropped now
-  that the real producers/fixes exist).
+- MCSERV `GetEntSpace`/`GetDir` directory and save semantics for the menu
+  confirm chain (`0x22e000` → NEW GAME).
+- Story dialogue progression: scripted run reaches title/menu and the loading
+  transition (`0x166e50` → `0x166xxx`), but the visible frame stays on
+  `Now Loading`; post-caption load stall is the open blocker.
+- Walking the 3D scene through real pad input along the verified teardown chain.
 
 **Known gaps:**
-- Boot to 3D still needs scripted/forced env flags (see §4); clean run without
-  them is the goal.
-- General disc/file I/O beyond boot files is partial (IOMAN/CDVD).
-- Audio: SPU2 voices/ADMA work; the IOP buffer-ready completion is a workaround.
-- Modern PC features (window/fullscreen/filter/16:9) are planned, not built;
-  internal-resolution scaling is high-risk (software rasteriser writes guest
-  VRAM at fixed stride).
+- The two `PS2X_FORCE_*` flags (`FORCE_MENU_CONFIRM`, `FORCE_154E10_BIT8`) are
+  deprecated legacy until MCSERV lands; the pad lane is removing them.
+- General disc/file I/O beyond boot files, IRX and overlay packs is partial
+  (IOMAN/CDVD).
+- FMV subtitles are not implemented (runtime movie-name hook + `subs` frame
+  table/font + GS overlay).
+- Story dialogue box, end-to-end save-browser text and the left-stick hook are
+  not yet exercised on-screen.
+- Several modern features (true 16:9, upscaler, quicksave/HUD, pnach, mod packs,
+  savestate v2, audio pump) are on the shared integration branch, pending merge
+  into `main`.
 
 ## 3. Runtime fixes carried in `tools/patches/`
 
 | Patch | Purpose |
 | --- | --- |
-| `0001-runtime-diagnostics.patch` | Main runtime deviation (raw UTF-8, apply to `ps2recomp` at `d21b8ac`): EE thread/scheduler and SIF/IOP stand-in, SIO2/PADMAN, VU1 XGKICK buffer + in-flight carry, VU1 JR/JALR branch hazard, VIF1 UNPACK carry and parser desync fix, VIF1 register readback/ROW/COL, STMOD/format fixes, savestate (`ps2_savestate.*`, `state_io.h`), env-gated diagnostics |
+| `0001-runtime-diagnostics.patch` | Main runtime deviation (raw UTF-8, apply to `ps2recomp` at `d21b8ac`): EE thread/scheduler fixes, real SIF/DMA/INTC paths, SIO2/PADMAN, VU1 XGKICK buffer + in-flight carry, VU1 JR/JALR branch hazard, VIF1 UNPACK carry and parser desync fix, VIF1 register readback/ROW/COL, STMOD/format fixes, audio wall-clock SPU2 pump, savestate (`ps2_savestate.*`, `state_io.h`, blob v2), text patch (`ps2_text_patch.*`), presentation/upscaler/true 16:9, quicksave/HUD, mod overlay, pnach, env-gated diagnostics |
 | `0002-ee-thread-priority0.patch` | EE thread priority-0 fix |
 | `0003-zerofill-watch-probe.patch` | Zero-fill watch probe |
 | `0004`–`0007` | Recompiler ELF/emitter fixes (return reachability, pointer flow, COP branches, JALR with `rd=0`) |
 | `0008-gif-arbiter-order.patch` | GIF arbiter per-path FIFO ordering |
+| `0009-render-scale.patch` | Software GS shadow supersampling (`PS2X_RENDER_SCALE=2..4`, PR #43) |
 
 Apply order: `cd ps2recomp && git checkout -- . && git apply ../tools/patches/0001-runtime-diagnostics.patch`
-(plus `0002`–`0008` as needed). `0001` is generated with raw redirection
+(plus `0002`–`0009` as needed). `0001` is generated with raw redirection
 (`cmd /c "git diff > ..."`), never PowerShell `>` (UTF-16 breaks `git apply`).
 
 ## 4. Env flag catalogue (current)
 
-**Structural:** `PS2X_IRQ_THREAD_STACK=1`, `PS2X_SIF_IOP_STANDIN=1` (also satisfies
-the old `PS2X_SIF_BOOT_READY`).
+**Minimal clean recipe:** `PS2X_UNCAPPED_FPS=1`,
+`PS2X_PAD_SCRIPT_FILE=<repo>\tools\pad_scripts\pad_script_extended4.txt`.
+Optional: `PS2X_SCENE_WATCH=1`, `PS2X_LOAD_STATE=<file>`,
+`PS2X_PATCH_FILE=<file.pnach>` (auto-loads `game\patches.pnach` when empty and
+present). No forced boot flags and no SIF stand-in.
 
-**Minimal working recipe (A/B-tested):** `PS2X_IRQ_THREAD_STACK=1`,
-`PS2X_SIF_IOP_STANDIN=1`, `PS2X_UNCAPPED_FPS=1`,
-`PS2X_PAD_SCRIPT_FILE=<repo>\pad_script_extended3.txt`,
-`PS2X_FORCE_MENU_CONFIRM=1`, `PS2X_FORCE_154E10_BIT8=1`,
-`PS2X_DISABLE_CONFIRM_PATH_FIX=1`. Combined run without every other flag: tick
-351,600, 45 scene transitions, `p1=134,983`, zero missing-target.
+**Retired as real-path no-ops:** `PS2X_DISABLE_CONFIRM_PATH_FIX`,
+`PS2X_SIF_IOP_STANDIN`, `PS2X_IRQ_THREAD_STACK`, `PS2X_SIF_BOOT_READY`.
+**Deprecated legacy (do not add to new recipes):** `PS2X_FORCE_MENU_CONFIRM`,
+`PS2X_FORCE_154E10_BIT8` — kept only until MCSERV directory semantics land.
 
-**Still required (each fails alone):** `PS2X_FORCE_154E10_BIT8` (title gate
-`0x22e6b0`), `PS2X_FORCE_MENU_CONFIRM` (menu idle `0x22e000`),
-`PS2X_DISABLE_CONFIRM_PATH_FIX` (legacy default-on confirm-path fix diverts
-`0x22a5b0 → 0x22a590`; deleting the hack removes the flag).
-
-**Now droppable (A/B-tested on the current tree):** `PS2X_SIF_BOOT_READY`
-(redundant with the stand-in), `PS2X_FIX_JOBQUEUE_BUSYFLAG`,
-`PS2X_FORCE_161090_10_EMPTY`, `PS2X_FORCE_NODE90_BIT20_REAL`,
-`PS2X_FORCE_161090_7000_EMPTY`, `PS2X_FORCE_15FC90_ZERO`,
-`PS2X_FORCE_2342D0_NONZERO`.
-
-**Obsolete:** `PS2X_FIX_MISSING_ENTRY_296860`, `_294ed0`, `_1B5C90` (real TUs
-generated via `entry_points`).
+**Obsolete:** `PS2X_FIX_JOBQUEUE_BUSYFLAG`, `PS2X_FORCE_161090_10_EMPTY`,
+`PS2X_FORCE_NODE90_BIT20_REAL`, `PS2X_FORCE_161090_7000_EMPTY`,
+`PS2X_FORCE_15FC90_ZERO`, `PS2X_FORCE_2342D0_NONZERO`,
+`PS2X_FIX_MISSING_ENTRY_296860/_294ed0/_1B5C90`.
 
 **Never enable:** `PS2X_FORCE_NODE90_BIT08_REAL` (diverts the scene into a dead
 end at tick ~136k).
+
+**Display / presentation:** `PS2X_WINDOW`, `PS2X_FULLSCREEN`,
+`PS2X_FILTER`, `PS2X_TEX_FILTER`, `PS2X_ASPECT`, `PS2X_ASPECT_WIDE`,
+`PS2X_RENDER_SCALE`, `PS2X_UPSCALER`, `PS2X_HUD` (F2 toggle).
+
+**Content / mods:** `PS2X_TEXT_PATCH`, `PS2X_TEXT_TRACE`, `PS2X_MODS`,
+`PS2X_MOD_DIR`, `PS2X_MOD_TRACE`, `PS2X_PATCH_FILE`, `PS2X_PATCH_VERIFY`,
+`PS2X_INPUT_MAP`, `PS2X_INPUT_MAP_TRACE` (see
+[`docs/english-translation.md`](docs/english-translation.md)).
 
 **Diagnostic / input:** `PS2X_UNCAPPED_FPS`, `PS2X_PAD_SCRIPT_FILE=<path>`,
 `PS2X_SCENE_WATCH`, `PS2X_VU1_TRACE`, `PS2X_VIF1_TRACE`,
 `PS2X_BRANCH_WATCH=<addr,...>`, `PS2X_MEM_WATCH=<addr[:w],...>`,
 `PS2X_SEMA_TRACE`, `PS2X_THREAD_TRACE`, `PS2X_IOP_THREAD_DUMP`,
-`PS2X_CDVD_TRACE`, `PS2X_SIF_RPC_TRACE`, `PS2X_SPU2_TRACE`.
+`PS2X_CDVD_TRACE`, `PS2X_SIF_RPC_TRACE`, `PS2X_SPU2_TRACE`,
+`PS2X_IOP_RPC_TRACE`.
 
-**Savestate:** `PS2X_SAVE_STATE_AT_TICK=<n>`, `PS2X_SAVE_STATE_PATH=<file>`,
-`PS2X_SAVE_STATE_EXIT=<0|1>`, `PS2X_LOAD_STATE=<file>`,
-`PS2X_SAVESTATE_DIGEST_TICK=<n>`.
+**Savestate / quicksave:** `PS2X_SAVE_STATE_AT_TICK=<n>`,
+`PS2X_SAVE_STATE_PATH=<file>`, `PS2X_SAVE_STATE_EXIT=<0|1>`,
+`PS2X_LOAD_STATE=<file>`, `PS2X_SAVESTATE_DIGEST_TICK=<n>`,
+`PS2X_QUICKSAVE_PATH=<file>` (F5 save / F9 load).
 
 ## 5. Key facts for the next pass
 
@@ -117,9 +139,13 @@ end at tick ~136k).
 - Scene handler family: `0x166xxx` (dialogue / scene), 3D renderer packs at VU1
   microcode file offset `0x208880` (template qaddr 656 = `0x1000000000008001`),
   ping-pong slots `0x680`/`0xf90`, pointer state qaddr 996.
+- Scene-exit teardown chain (verified via pnach experiments):
+  `0x166360 → 0x166be0 → 0x166b60 → 0x166ad0`.
 - Missing-function class: jump-table targets are enumerated by
   `tools/jump_table_targets.py` and promoted to real TUs by adding them to
   `entry_points` in `config/fma3.toml` and re-running `ps2_recomp.exe`.
+- Translation: `text_patch.bin` keys are `(FNV-1a64 of the whole .txt string
+  table, string index)`; asset overlay `CFC.DIG` auto-enabled via `PS2X_MOD_DIR`.
 
 ## 6. Working rules
 

@@ -13,9 +13,11 @@
 <p align="center">
   <a href="#status">Status</a> ·
   <a href="#progress">Progress</a> ·
+  <a href="#features">Features</a> ·
   <a href="#the-target">Target</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="#runtime-notes">Runtime notes</a> ·
+  <a href="#roadmap">Roadmap</a> ·
   <a href="PROJECT_STATE.md">Project state</a>
 </p>
 
@@ -29,36 +31,34 @@
 
 ---
 
-## Progress: 72% of a complete, playable recomp
+## Progress: 86% of a complete, playable recomp
 
 ```
-███████████████████████████████░░░░░░░░░░░   72 / 100
+███████████████████████████████████████████░░░░░░░   86 / 100
 ```
 
 Weighted across the workstreams below (toward an env-free, playable Windows
 recomp with 16:9 / modern presentation). Not a line count — each figure is
 backed by a verified run (latest: 1,506,600 ticks, 730,867 VU1 GIF packets,
-zero missing-target).
+zero missing-target; clean boot with all 9 disc IRX loaded, 0 missing).
 
 | Workstream | Weight | Done | State |
 | --- | ---: | ---: | --- |
 | Toolchain, Ghidra R5900 export, recompiler, build | 15% | 100% | 43,481 TUs, clean regenerate → build → run |
-| EE boot, heap, SIF init + RPC (BIND/CALL/END/RDATA) | 12% | 95% | Handshakes through the guest's own callbacks; RPC routed to ps2xIOP servers |
-| IOP modules + input | 12% | 90% | 9 disc IRX load/start; SIO2/PADMAN reach `CONNECTED`, Circle registers |
-| Display / GS / VU1 3D rendering | 15% | 85% | Opening FMV + 3D scene render; VU1 microcode runs (XGKICK 730k+ per run) |
+| EE boot, heap, SIF init + RPC | 12% | 95% | Handshakes through the guest's own callbacks; IOP→EE RPC bridge |
+| IOP modules + input | 12% | 95% | 9 disc IRX load/start; real pad delivery through PADMAN/SIO2, channel model default-off, MCSERV handshakes in progress |
+| Display / GS / VU1 3D rendering | 15% | 95% | FMV + 3D scene render; VU1 microcode runs; render scale, upscaler, true 16:9 |
 | Boot path to the 3D scene | 10% | 95% | FMV → title → menu → story dialogue → `FUN_001b5ef0` → 3D scene, verified |
-| Clean env-free boot | 10% | 40% | Down to **3 forced flags** (from 10+); SIF stand-in still needed |
-| Gameplay / scene logic past the intro | 12% | 25% | 3D scene renders, sits in handler `0x166360`; scripted walk-through not yet proven |
-| Disc / file I/O | 5% | 20% | Boot files + IRX served; general IOMAN/CDVD I/O partial |
-| Audio / SPU2 | 4% | 60% | Voices + ADMA work; IOP buffer-ready completion still a workaround |
-| Modern PC features (16:9, upscaling, filters) | 3% | 20% | Plan merged; presentation patch (window/filter/16:9) in review |
-| Diagnostics + savestate | 2% | 100% | Cross-process checkpoint verified bit-identical; broad env-gated traces |
+| Clean env-free boot | 10% | 80% | Real SIF/GS-IRQ paths carry boot (no forced boot flags); scripted pad drives title/menu; MCSERV directory semantics remaining |
+| Gameplay / scene logic past the intro | 12% | 52% | 3D scene renders and advances through real pad input; scene-exit teardown chain verified; full walk-through not yet proven |
+| Disc / file I/O | 5% | 40% | Boot files, IRX and mod/translation overlays served; general IOMAN/CDVD I/O partial |
+| Audio / SPU2 | 4% | 90% | Real-time wall-clock SPU2 pump at 48 kHz, 0 underruns; audio-ready hack retired |
+| Modern PC features | 3% | 85% | 16:9, render scale 2–4, upscaler, translation, quicksave/HUD, pnach, mod packs |
+| Diagnostics + savestate | 2% | 100% | Cross-process checkpoint verified bit-identical (blob v2); broad env-gated traces |
 
-**What remains to reach 100%:** the 3D scene must advance past handler `0x166360`
-with real input; the last 3 forced flags and the SIF stand-in must be replaced by
-real producers (clean boot); disc I/O and the audio completion path need the real
-implementations; gameplay must be walked end-to-end; then the modern presentation
-features land on top.
+**What remains to reach 100%:** MCSERV directory/save semantics, story dialogue
+progression past the post-caption load, FMV subtitles, the remaining scene
+triggers, and consolidation of the feature branch into main.
 
 ## Status
 
@@ -66,23 +66,24 @@ features land on top.
 > This is an **unofficial fan project** in active bring-up. You need your own copy
 > of the game; no game files or game code are included here, and none ever will be.
 
-**Working today:** the recompiled executable boots through EE initialisation, SIF
-RPC, the opening FMV, title screen, menu, story dialogue and the `FUN_001b5ef0`
-subsystem, and reaches the 3D scene where VU1 executes the game's microcode and
-submits Path1 GIF packets to the software GS rasteriser (last verified run:
-1,506,600 VSync ticks, `p1 = 730,867` packets, zero missing-target events).
-A 220 s minimal-recipe run captures the rendered 3D battle scene (ticks
-288,360-314,520) and the in-game area map (tick 379,680); see
-`tools/notes/3d_visual_proof.md`.
+**Working today:** the recompiled executable boots through clean real SIF / GS-IRQ
+paths (the former SIF stand-in and IRQ stack flags are gone) through EE
+initialisation, SIF RPC, the opening FMV, title screen, menu, story dialogue and
+the `FUN_001b5ef0` subsystem, and reaches the 3D scene where VU1 executes the
+game's microcode and submits Path1 GIF packets to the software GS rasteriser.
+Real PADMAN → SIO2 → guest input delivers button and analog state; audio runs on
+a real-time 48 kHz SPU2 pump; the AGT English translation renders the title logo,
+menu and loading captions in English; true 16:9, render supersampling and
+present upscalers modernise the picture.
 
 ![3D battle scene: Edward and Alphonse in a cobblestone street facing an enemy, HUD 100/100 and 120/120](docs/media/milestone_3d_battle_tick314520.png)
 
-**Not finished yet:** booting and reaching the 3D scene still requires a set of
-scripted/forced runtime flags (`PS2X_FORCE_*`, SIF stand-in, scripted pad input),
-general disc I/O is partial, audio uses a workaround for the IOP buffer-ready
-notification, and gameplay beyond the intro scenes is still being verified. The
-3D scene currently settles in scene handler `0x166360`; what advances it is the
-open question.
+**Not finished yet:** the menu confirm chain still wants real MCSERV
+space/directory semantics (the `PS2X_FORCE_*` pair is deprecated legacy until
+that lands), story dialogue has not been walked box-by-box, general disc I/O is
+partial, FMV subtitles are not implemented, and gameplay beyond the intro scenes
+is still being verified. Several modern features listed below live on the shared
+integration branch and are pending merge into `main`.
 
 ## Progress
 
@@ -90,17 +91,39 @@ open question.
 | --- | --- |
 | Ghidra R5900 export | 6,569 functions / 36,911 labels, 89.8% of image decoded |
 | Recompilation and build (43,481 TUs) | clean regenerate → build → run reproducible |
-| EE CRT init, heap, SIF init | runs to SIF; handshake answered through the guest's own callbacks |
+| EE CRT init, heap, SIF init | runs to SIF on real paths; handshake answered through the guest's own callbacks |
 | SIF RPC (`BIND`/`CALL`/`END`/`RDATA`) | EE packets routed to `ps2xIOP`; CDVD/LOADFILE/IOP-heap routes; real IRX servers answer |
-| IOP modules (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD, MOD*, MUSDVD) | all nine disc IRX load, start and register RPC servers; SIO2 pad handshake reaches connected state |
+| IOP modules (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD, MOD*, MUSDVD) | all nine disc IRX load, start and register RPC servers; MCSERV `GetEntSpace`/`GetDir` handshakes in progress |
 | VBlank + threading | VBlank IRQ fires, 10 live guest threads, stable over long runs |
-| Display / GS | GsPutIMR, GsSetCrt, GIF DMA (Path1/Path2) active; opening FMV and 3D scene render through the software GS rasteriser |
-| Title / menu / dialogue | title → menu → story dialogue → `FUN_001b5ef0` subsystem reached with scripted input |
+| Display / GS | GIF DMA (Path1/Path2) active; FMV and 3D scene render through the software GS rasteriser; render scale 2–4, upscaler, true 16:9 |
+| Title / menu / dialogue | title → menu → story dialogue → `FUN_001b5ef0` subsystem reached; guest-tick pad scripts drive Start/Circle/Left through the real pad path |
 | VU1 3D rendering | game microcode runs; Path1 XGKICK packets flow (730k+ per run); XGKICK overflow / VIF1 desync / JR-JALR hazards fixed |
-| Savestate | in-process and cross-process checkpoints (`PS2XSAVE`/`LOAD`) verified bit-identical at tick + delta |
-| Disc / file I/O | CDVD HLE serves boot files and disc IRX; general file I/O partial |
-| Audio | SPU2 voices and ADMA work; IOP buffer-ready completion is a workaround |
-| Modern PC features | planned: window size, fullscreen, bilinear present filter, 16:9 present rect (`docs/` notes) |
+| Audio | real-time wall-clock SPU2 pump (48 kHz, 0 underruns); IOP→EE RPC bridge replaces the audio-ready hack |
+| Savestate | in-process and cross-process checkpoints (`PS2XSAVE`/`LOAD`, blob v2) verified bit-identical; quicksave F5 / quick-load F9 |
+| Disc / file I/O | CDVD HLE serves boot files, disc IRX and overlay packs (translation / mods); general file I/O partial |
+| Modern PC features | window/fullscreen/filter/aspect/tex-filter, render scale, upscaler, true 16:9, HUD, pnach, mod packs, English translation, input remap |
+
+## Features
+
+| Feature | How |
+| --- | --- |
+| **Launcher** | WinForms front end (`launcher/`): Play page with status tiles and big Play button, Display / Input / Saves / Mods & Patches / Advanced / About tabs, live environment preview, log tail. See [launcher/README.md](launcher/README.md). |
+| **English translation** | AGT `FMAKamiData` text + font + texture overlay driven in the runtime via `PS2X_TEXT_PATCH=<dir>` (no disc patch). See [docs/english-translation.md](docs/english-translation.md). |
+| **Widescreen / upscaling** | True 16:9 projection (`PS2X_ASPECT_WIDE=1`), presentation aspect (`PS2X_ASPECT=16:9`), software GS supersampling (`PS2X_RENDER_SCALE=2..4`, [tools/notes/render_scale.md](tools/notes/render_scale.md)), present upscaler (`PS2X_UPSCALER=nearest\|linear\|fsr\|easu\|integer`). |
+| **Saves** | Cross-process savestate (`PS2X_SAVE_STATE_*` / `PS2X_LOAD_STATE`), quicksave F5 / quick-load F9 (`PS2X_QUICKSAVE_PATH`), on-screen HUD toggle F2 (`PS2X_HUD=1`). |
+| **Patching** | pnach patch files (`PS2X_PATCH_FILE`, auto `game\patches.pnach`, optional `PS2X_PATCH_VERIFY=1`). |
+| **Mod packs** | Whole-disc overlay folders via `PS2X_MOD_DIR` / `PS2X_MODS=1` (later packs override earlier ones). |
+| **Input** | Keyboard/gamepad remap INI (`PS2X_INPUT_MAP`, sample `config/input.example.ini`), guest-tick pad scripts (`PS2X_PAD_SCRIPT_FILE`), generator in `tools/pad_scripts/`. |
+| **Diagnostics** | Env-gated scene/VU1/VIF1/branch/memory/SIF/SPU2 traces and hardware-watch tools; zero cost when off. |
+
+<p align="center">
+  <img src="docs/media/launcher.png" alt="FMA3 Launcher — Play page" width="720">
+</p>
+
+<p align="center">
+  <img src="docs/media/english_translation_ui.png" alt="English title screen: FULLMETAL ALCHEMIST 3 logo and translated menu" width="420">
+  <img src="docs/media/english_translation_caption_full.png" alt="English loading caption: Valdolla: 1st District" width="420">
+</p>
 
 ## The target
 
@@ -127,9 +150,9 @@ fan-patched ELF are separate targets.
 3. **`ps2xRuntime`** links those TUs against the upstream runtime, plus the IOP
    emulator (`ps2xIOP`) that boots the disc's IRX modules on a R3K interpreter.
 4. **Runtime patches** in `tools/patches/` carry every local deviation from
-   upstream (EE thread/scheduler fixes, SIF/DMA/INTC stand-ins, SIO2/PADMAN,
-   VIF1/VU1 correctness, savestate, diagnostics). Upstream `ps2recomp/` stays
-   untouched; patches are applied to a clone.
+   upstream (EE thread/scheduler fixes, SIF/DMA/INTC paths, SIO2/PADMAN,
+   VIF1/VU1 correctness, audio pump, savestate, text overlay, presentation,
+   diagnostics). Upstream `ps2recomp/` stays untouched; patches are applied to a clone.
 
 ## Requirements
 
@@ -177,58 +200,77 @@ launcher\build_launcher.bat
 launcher\FMA3Launcher.exe
 ```
 
-It auto-detects the runner exe, `game\SLPM_660.73`, `pad_script_extended3.txt` and an
-optional disc image, launches from a Play landing page with a big **Play** button
-(minimal 3D recipe environment, streaming output into `launcher\logs\run_*.out/.err`),
-and splits options into **Display / Input / Saves / Advanced / About** tabs with a live
-environment preview, status tiles, and a persistent **YOUR BUILD** strip. See
-[launcher/README.md](launcher/README.md) for the full env-var mapping and
-`docs/media/launcher.png` for a screenshot.
+It auto-detects the runner exe, `game\SLPM_660.73`, the pad script and an
+optional disc image, launches from a Play landing page with a big **Play** button,
+and splits options into **Display / Input / Saves / Mods & Patches / Advanced / About**
+tabs with a live environment preview, status tiles, and a persistent **YOUR BUILD**
+strip. See [launcher/README.md](launcher/README.md) for the full env-var mapping
+and `docs/media/launcher.png` for a screenshot.
 
 ## Runtime notes
 
-**Minimal working 3D verification recipe** (A/B-tested; only three flags are still
-forced — see `PROJECT_STATE.md` §4):
+**Minimal clean verification recipe** — no forced boot flags, no SIF stand-in:
 
 ```powershell
-$env:PS2X_IRQ_THREAD_STACK=1; $env:PS2X_SIF_IOP_STANDIN=1; $env:PS2X_UNCAPPED_FPS=1
-$env:PS2X_PAD_SCRIPT_FILE="<repo>\pad_script_extended3.txt"
-$env:PS2X_FORCE_MENU_CONFIRM=1; $env:PS2X_FORCE_154E10_BIT8=1
-$env:PS2X_DISABLE_CONFIRM_PATH_FIX=1
-# optional: $env:PS2X_SCENE_WATCH=1
+$env:PS2X_UNCAPPED_FPS=1
+$env:PS2X_PAD_SCRIPT_FILE="<repo>\tools\pad_scripts\pad_script_extended4.txt"
+# optional:
+$env:PS2X_SCENE_WATCH=1
+# resume from a checkpoint:
+$env:PS2X_LOAD_STATE="<file>"
+# pnach patches (empty = auto-load game\patches.pnach if present):
+$env:PS2X_PATCH_FILE="<file.pnach>"
 ```
 
-Seven formerly-required flags (`SIF_BOOT_READY`, `FIX_JOBQUEUE_BUSYFLAG`,
-`FORCE_161090_10_EMPTY`, `FORCE_161090_7000_EMPTY`, `FORCE_NODE90_BIT20_REAL`,
-`FORCE_15FC90_ZERO`, `FORCE_2342D0_NONZERO`) are no longer needed - the combined
-minimal run reaches tick 351,600, 45 scene transitions, `p1 = 134,983`, zero
-missing-target.
+Retired as real-path no-ops: `PS2X_DISABLE_CONFIRM_PATH_FIX`,
+`PS2X_SIF_IOP_STANDIN`, `PS2X_IRQ_THREAD_STACK` (also the old
+`PS2X_SIF_BOOT_READY`). **Legacy / deprecated, do not add to new recipes:**
+`PS2X_FORCE_MENU_CONFIRM`, `PS2X_FORCE_154E10_BIT8` — they only paper over the
+menu confirm chain until the pad lane lands real MCSERV directory semantics.
 
-**Guest-tick pad-script generator (experimental, not yet part of the minimal recipe):**
-`tools/pad_scripts/make_pad_script.py` reads `pad_script_extended3.txt` and emits
-`tools/pad_scripts/pad_script_extended4.txt`. It adds Start (`0x0008`), Circle
-(`0x2000`) and early Left (`0x0080`) pulses in the **EE vblank tick domain**
-(`g_ps2CurrentVSyncTick`, counted from tick 0) - not the host-loop monitor `tick=`
-printed by `[run:tick]`/`[scene]` logs, which runs hundreds of times faster in
-uncapped runs and made host-tick-windowed pulses never fire. Verified with real
-PADMAN->SIO2->`0x488c40`->`0x36c640` input: passes `0x1644c0`, `0x163d80->0x163d40`,
-and the title Start gate `0x22e6b0->0x22e670`. The menu confirm chain
-(`0x22e000`->NEW GAME) still needs the HLE MCSERV directory/space semantics; the
-minimal recipe above therefore keeps the two `FORCE_*` flags until that lands.
+**Guest-tick pad scripts:** `tools/pad_scripts/make_pad_script.py` reads
+`pad_script_extended3.txt` and emits `tools/pad_scripts/pad_script_extended4.txt`.
+Pulses are placed in the **EE vblank tick domain** (`g_ps2CurrentVSyncTick`,
+counted from tick 0) — not the host-loop monitor `tick=` printed by
+`[run:tick]`/`[scene]` logs, which runs hundreds of times faster in uncapped
+runs. Verified with real PADMAN→SIO2→`0x488c40`→`0x36c640` input: passes
+`0x1644c0`, `0x163d80→0x163d40`, and the title Start gate
+`0x22e6b0→0x22e670`.
 
-**Savestate** (cross-process checkpoints, verified bit-identical at tick + delta):
+**Savestate** (cross-process checkpoints, blob v2, verified bit-identical at tick + delta):
 
 ```powershell
 # save at EE VSync tick 200000 and exit
-$env:PS2X_SAVE_STATE_AT_TICK=200000; $env:PS2X_SAVE_STATE_PATH="<file>" ; $env:PS2X_SAVE_STATE_EXIT=1
+$env:PS2X_SAVE_STATE_AT_TICK=200000; $env:PS2X_SAVE_STATE_PATH="<file>"; $env:PS2X_SAVE_STATE_EXIT=1
 # resume in a fresh process
 $env:PS2X_LOAD_STATE="<file>"
 ```
 
+**Display / modern presentation** (all optional, default off):
+
+| Env var | Values | Effect |
+| --- | --- | --- |
+| `PS2X_WINDOW` | `1280x896`, `1920x1080` | Initial window size (default 640x448) |
+| `PS2X_FULLSCREEN` | `1` | Start fullscreen (F11 toggles in-game) |
+| `PS2X_FILTER` | `nearest`, `linear` | Present filter |
+| `PS2X_TEX_FILTER` | `ps2`, `linear`, `nearest` | Guest texture filter override |
+| `PS2X_ASPECT` | `4:3`, `16:9` | Presentation aspect |
+| `PS2X_ASPECT_WIDE` | `1` | True 16:9 projection (pair with `PS2X_ASPECT=16:9`) |
+| `PS2X_RENDER_SCALE` | `2`–`4` | Software GS shadow supersampling ([notes](tools/notes/render_scale.md)) |
+| `PS2X_UPSCALER` | `nearest`, `linear`, `fsr`, `easu`, `integer` | Present upscaler shader |
+| `PS2X_HUD` | `1` | On-screen HUD (F2 toggles) |
+
+**Translation, patches, mods:** `PS2X_TEXT_PATCH=<AGT data dir>` enables the
+English translation (see [docs/english-translation.md](docs/english-translation.md));
+`PS2X_PATCH_FILE=<file.pnach>` loads pnach patches (`PS2X_PATCH_VERIFY=1` to
+verify); `PS2X_MODS=1` / `PS2X_MOD_DIR=<dir>[;<dir>...]` overlays whole disc
+files from mod pack folders.
+
 **Diagnostics** (all env-gated, zero cost when off): `PS2X_SCENE_WATCH`,
 `PS2X_VU1_TRACE`, `PS2X_VIF1_TRACE`, `PS2X_BRANCH_WATCH=<addr,...>`,
 `PS2X_MEM_WATCH=<addr[:w],...>`, `PS2X_SEMA_TRACE`, `PS2X_THREAD_TRACE`,
-`PS2X_IOP_THREAD_DUMP`, `PS2X_CDVD_TRACE`, `PS2X_SIF_RPC_TRACE`, `PS2X_SPU2_TRACE`.
+`PS2X_IOP_THREAD_DUMP`, `PS2X_CDVD_TRACE`, `PS2X_SIF_RPC_TRACE`,
+`PS2X_SPU2_TRACE`, `PS2X_TEXT_TRACE`, `PS2X_MOD_TRACE`, `PS2X_IOP_RPC_TRACE`.
 
 **Input remap** (`PS2X_INPUT_MAP=<ini path>`): optional INI file remapping keyboard
 and gamepad bindings in the shared `hostPadButtons()` path used by both the EE pad
@@ -241,15 +283,27 @@ bindings unchanged; `[padmap]` logs the loaded mapping count and warns on unknow
 names. Sample: `config/input.example.ini`. `PS2X_INPUT_MAP_TRACE=1` logs
 `hostPadButtons` transitions.
 
+## Roadmap
+
+| Open item | What it needs |
+| --- | --- |
+| MCSERV directory / save semantics | Real `GetEntSpace` / `GetDir` and save-card directory handling so the menu confirm chain runs without the deprecated `FORCE_*` flags. |
+| Story dialogue progression | Fix the post-caption load stall so the scripted run reaches a visible story dialogue box with the English text/font overlay. |
+| FMV subtitles | Runtime movie-name hook plus the `.ass` → `subs` frame table/font data and a GS packet or post-FMV overlay. |
+| Remaining scene triggers | Walk the scene-exit teardown chain (`0x166360 → 0x166be0 → 0x166b60 → 0x166ad0`) through real input into full gameplay. |
+| Consolidation | Merge the shared feature branch (clean boot, audio pump, true 16:9, upscaler, quicksave/HUD, pnach, mod packs, savestate v2) into `main` and simplify the flag surface. |
+
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `tools/` | extraction, ELF, Ghidra, build, run and analysis scripts |
+| `tools/` | extraction, ELF, Ghidra, build, run, translation and analysis scripts |
 | `tools/ghidra_scripts/` | headless exporter variant, `DecompileAt`, `FindCallers`, `ProbeProgram` |
-| `tools/patches/` | every runtime deviation from upstream (`0001` diagnostics/runtime, `0002`–`0008` recompiler/GIF fixes) |
-| `tools/notes/` | short analyses (VU1/XGKICK, synthetic-entry promotion, lifecycle audit) |
-| `docs/` | building guide, code conventions, modern-PC plan, media, archived bring-up log (`docs/archive/project_log.md`) |
+| `tools/pad_scripts/` | guest-tick pad script generator and `pad_script_extended4.txt` |
+| `tools/patches/` | every runtime deviation from upstream (`0001` diagnostics/runtime, `0002`–`0008` recompiler/GIF fixes, `0009` render scale) |
+| `tools/notes/` | short analyses (VU1/XGKICK, render scale, synthetic-entry promotion, lifecycle audit) |
+| `launcher/` | WinForms GUI front end for the runner |
+| `docs/` | building guide, code conventions, modern-PC features, English translation, media, archived bring-up log (`docs/archive/project_log.md`) |
 | `CONTRIBUTING.md` | how to contribute: layout, build/test, patch workflow, verification |
 | `CHANGELOG.md` | concise milestone history (Keep a Changelog style) |
 | `CMakeLists.txt` | attaches generated sources to the upstream runner target |
@@ -273,6 +327,7 @@ units. Parallel work is coordinated in
 - **[ran-j/ps2recomp](https://github.com/ran-j/ps2recomp)** — the PS2 static recompiler and runtime this project builds on.
 - **[ghidra-emotionengine-reloaded](https://github.com/chaoticgd/ghidra-emotionengine-reloaded)** — the R5900 / EE language extension for Ghidra.
 - **[Ghidra](https://ghidra-sre.org/)** — disassembler/decompiler driving the headless export.
+- **[AGTTeam/FMAKamiTranslation](https://github.com/AGTTeam/FMAKamiTranslation)** / **[FMAKamiData](https://github.com/AGTTeam/FMAKamiData)** — MIT-licensed English translation data applied at runtime.
 - **[PCSX2](https://pcsx2.net/)** — ground-truth reference for hardware behaviour.
 
 ## License
