@@ -13,4 +13,3 @@ if errorlevel 1 (
     exit /b 1
 )
 echo GHIDRA_SCRIPT_OK
-ddSD
