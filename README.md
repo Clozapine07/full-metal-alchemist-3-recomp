@@ -71,6 +71,11 @@ RPC, the opening FMV, title screen, menu, story dialogue and the `FUN_001b5ef0`
 subsystem, and reaches the 3D scene where VU1 executes the game's microcode and
 submits Path1 GIF packets to the software GS rasteriser (last verified run:
 1,506,600 VSync ticks, `p1 = 730,867` packets, zero missing-target events).
+A 220 s minimal-recipe run captures the rendered 3D battle scene (ticks
+288,360-314,520) and the in-game area map (tick 379,680); see
+`tools/notes/3d_visual_proof.md`.
+
+![3D battle scene: Edward and Alphonse in a cobblestone street facing an enemy, HUD 100/100 and 120/120](docs/media/milestone_3d_battle_tick314520.png)
 
 **Not finished yet:** booting and reaching the 3D scene still requires a set of
 scripted/forced runtime flags (`PS2X_FORCE_*`, SIF stand-in, scripted pad input),
