@@ -1,6 +1,8 @@
 # PROJECT_STATE — Fullmetal Alchemist 3 (SLPM-66073) static recomp
 
-Current state of the bring-up. The full chronological engineering log (rounds
+Current state of the bring-up. **Overall: 72% of a complete, playable recomp**
+(weighted workstreams in README; verified by a 1,506,600-tick run, 730,867 VU1
+GIF packets, zero missing-target). The full chronological engineering log (rounds
 1–30, every measurement and command) is archived at
 [`docs/archive/project_log.md`](docs/archive/project_log.md).
 

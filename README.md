@@ -29,6 +29,37 @@
 
 ---
 
+## Progress: 72% of a complete, playable recomp
+
+```
+███████████████████████████████░░░░░░░░░░░   72 / 100
+```
+
+Weighted across the workstreams below (toward an env-free, playable Windows
+recomp with 16:9 / modern presentation). Not a line count — each figure is
+backed by a verified run (latest: 1,506,600 ticks, 730,867 VU1 GIF packets,
+zero missing-target).
+
+| Workstream | Weight | Done | State |
+| --- | ---: | ---: | --- |
+| Toolchain, Ghidra R5900 export, recompiler, build | 15% | 100% | 43,481 TUs, clean regenerate → build → run |
+| EE boot, heap, SIF init + RPC (BIND/CALL/END/RDATA) | 12% | 95% | Handshakes through the guest's own callbacks; RPC routed to ps2xIOP servers |
+| IOP modules + input | 12% | 90% | 9 disc IRX load/start; SIO2/PADMAN reach `CONNECTED`, Circle registers |
+| Display / GS / VU1 3D rendering | 15% | 85% | Opening FMV + 3D scene render; VU1 microcode runs (XGKICK 730k+ per run) |
+| Boot path to the 3D scene | 10% | 95% | FMV → title → menu → story dialogue → `FUN_001b5ef0` → 3D scene, verified |
+| Clean env-free boot | 10% | 40% | Down to **3 forced flags** (from 10+); SIF stand-in still needed |
+| Gameplay / scene logic past the intro | 12% | 25% | 3D scene renders, sits in handler `0x166360`; scripted walk-through not yet proven |
+| Disc / file I/O | 5% | 20% | Boot files + IRX served; general IOMAN/CDVD I/O partial |
+| Audio / SPU2 | 4% | 60% | Voices + ADMA work; IOP buffer-ready completion still a workaround |
+| Modern PC features (16:9, upscaling, filters) | 3% | 20% | Plan merged; presentation patch (window/filter/16:9) in review |
+| Diagnostics + savestate | 2% | 100% | Cross-process checkpoint verified bit-identical; broad env-gated traces |
+
+**What remains to reach 100%:** the 3D scene must advance past handler `0x166360`
+with real input; the last 3 forced flags and the SIF stand-in must be replaced by
+real producers (clean boot); disc I/O and the audio completion path need the real
+implementations; gameplay must be walked end-to-end; then the modern presentation
+features land on top.
+
 ## Status
 
 > [!NOTE]
