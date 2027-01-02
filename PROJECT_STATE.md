@@ -35,6 +35,14 @@ GIF packets, zero missing-target). The full chronological engineering log (round
 - Savestate: in-process checkpoint and cross-process `PS2XSNP1` file save/load
   verified bit-identical at tick + delta (blob ~57.4 MB, capture ~17 ms, restore
   ~11 ms).
+- IOP→EE RPC callbacks: `sceSifBindRpc`/`sceSifCallRpc` in ps2xIOP now map the
+  client SID and forward payloads to `PS2Runtime::submitIopRpcToEe`, which walks
+  the guest EE RPC registry, copies into the server buffer and queues the real
+  handler (`FUN_00152190`). With `PS2X_DISABLE_AUDIO_READY_FIX=1`,
+  `PS2X_DISABLE_RESLIST_READY_FIX=1` and no `PS2X_FIX_JOBQUEUE_BUSYFLAG`, a
+  200 s minimal-recipe run reached tick 263,400, 42 scene transitions, handler
+  `0x166360` at tick 196,848, `p1=31,596`, 0 missing-target; the bridge-disabled
+  control never sets buffer-ready bit 2 (`activeStatus` stays 0).
 
 **Active frontier:**
 - The 3D scene renders continuously but the scene handler stays at `0x166360`
@@ -47,7 +55,9 @@ GIF packets, zero missing-target). The full chronological engineering log (round
 - Boot to 3D still needs scripted/forced env flags (see §4); clean run without
   them is the goal.
 - General disc/file I/O beyond boot files is partial (IOMAN/CDVD).
-- Audio: SPU2 voices/ADMA work; the IOP buffer-ready completion is a workaround.
+- Audio: SPU2 voices/ADMA work; IOP MUSDVD→EE SID 0x1011 RPC callbacks now
+  invoke the guest handler `FUN_00152190` and the stream pump sets buffer-ready
+  naturally; the old timer force is opt-in (`PS2X_ENABLE_AUDIO_READY_FIX`).
 - Modern PC features (window/fullscreen/filter/16:9) are planned, not built;
   internal-resolution scaling is high-risk (software rasteriser writes guest
   VRAM at fixed stride).
@@ -94,6 +104,12 @@ generated via `entry_points`).
 
 **Never enable:** `PS2X_FORCE_NODE90_BIT08_REAL` (diverts the scene into a dead
 end at tick ~136k).
+
+**Retired / diagnostic:** `PS2X_ENABLE_AUDIO_READY_FIX=1` opts back into the legacy
+audio-ready timer force (default-off now that the real IOP→EE RPC path sets bit 2);
+`PS2X_DISABLE_IOP_RPC_BRIDGE=1` disables the new IOP→EE RPC forwarding for A/B
+controls; `PS2X_IOP_RPC_TRACE=1` logs `[iop:rpc->ee]`. `PS2X_DISABLE_AUDIO_READY_FIX`
+is obsolete (the force is already off by default).
 
 **Diagnostic / input:** `PS2X_UNCAPPED_FPS`, `PS2X_PAD_SCRIPT_FILE=<path>`,
 `PS2X_SCENE_WATCH`, `PS2X_VU1_TRACE`, `PS2X_VIF1_TRACE`,

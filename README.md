@@ -50,7 +50,7 @@ zero missing-target).
 | Clean env-free boot | 10% | 40% | Down to **3 forced flags** (from 10+); SIF stand-in still needed |
 | Gameplay / scene logic past the intro | 12% | 25% | 3D scene renders, sits in handler `0x166360`; scripted walk-through not yet proven |
 | Disc / file I/O | 5% | 20% | Boot files + IRX served; general IOMAN/CDVD I/O partial |
-| Audio / SPU2 | 4% | 60% | Voices + ADMA work; IOP buffer-ready completion still a workaround |
+| Audio / SPU2 | 4% | 70% | Voices + ADMA work; IOP MUSDVD→EE SID 0x1011 RPC callbacks now run the guest handler (`FUN_00152190`), so the stream pump sets buffer-ready naturally; the old timer hack is opt-in (`PS2X_ENABLE_AUDIO_READY_FIX`) |
 | Modern PC features (16:9, upscaling, filters) | 3% | 20% | Plan merged; presentation patch (window/filter/16:9) in review |
 | Diagnostics + savestate | 2% | 100% | Cross-process checkpoint verified bit-identical; broad env-gated traces |
 
@@ -79,8 +79,8 @@ A 220 s minimal-recipe run captures the rendered 3D battle scene (ticks
 
 **Not finished yet:** booting and reaching the 3D scene still requires a set of
 scripted/forced runtime flags (`PS2X_FORCE_*`, SIF stand-in, scripted pad input),
-general disc I/O is partial, audio uses a workaround for the IOP buffer-ready
-notification, and gameplay beyond the intro scenes is still being verified. The
+general disc I/O is partial, the IOP buffer-ready notification now comes from the
+real MUSDVD→EE RPC callback path (SPU2 output still being verified), and gameplay beyond the intro scenes is still being verified. The
 3D scene currently settles in scene handler `0x166360`; what advances it is the
 open question.
 
@@ -99,7 +99,7 @@ open question.
 | VU1 3D rendering | game microcode runs; Path1 XGKICK packets flow (730k+ per run); XGKICK overflow / VIF1 desync / JR-JALR hazards fixed |
 | Savestate | in-process and cross-process checkpoints (`PS2XSAVE`/`LOAD`) verified bit-identical at tick + delta |
 | Disc / file I/O | CDVD HLE serves boot files and disc IRX; general file I/O partial |
-| Audio | SPU2 voices and ADMA work; IOP buffer-ready completion is a workaround |
+| Audio | SPU2 voices/ADMA work; real IOP→EE RPC callback (MUSDVD SID 0x1011) drives guest stream pump; timer workaround opt-in |
 | Modern PC features | planned: window size, fullscreen, bilinear present filter, 16:9 present rect (`docs/` notes) |
 
 ## The target
