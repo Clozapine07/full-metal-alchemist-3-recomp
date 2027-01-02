@@ -1,13 +1,37 @@
-# Modern PC features — runtime anchors, feasibility, and first patch
+# Modern PC features — runtime anchors, feasibility, and implementation status
 
-Status: engineering plan, read-only survey of `ps2recomp/ps2xRuntime` (gitignored upstream clone,
-pinned here by line anchors as of main `2a51030`). No runtime source is modified by this PR.
+Status: the sections below are the original engineering plan, kept as the survey of
+`ps2recomp/ps2xRuntime` (gitignored upstream clone, line anchors as of main `2a51030`).
+The **Implementation status** section at the top reflects `main` as of 2027-01-02.
 Target: Fullmetal Alchemist 3 (SLPM-66073), custom compatibility runtime with raylib/OpenGL window,
 software GS rasterizer (`GSCpuBackend` / `GS` frontend), VU1 interpreter.
 
 Priority order: **1) presentation-level 16:9 → 2) modern presentation/upscale → 3) cheap overrides
-(texture filter, fullscreen/frame cap) → 4) true 3D widescreen (deferred, needs guest/VU1 RE) →
-5) controller mapping, save states, fast-forward.**
+(texture filter, fullscreen/frame cap) → 4) true 3D widescreen → 5) controller mapping, save
+states, fast-forward.**
+
+---
+
+## Implementation status (2027-01-02)
+
+| Feature | Env / key | State | Where |
+| --- | --- | --- | --- |
+| Window size, fullscreen, F11 toggle | `PS2X_WINDOW`, `PS2X_FULLSCREEN=1`, F11 | **Merged** | `tools/patches/0001` (presentation) |
+| Present filter | `PS2X_FILTER=nearest\|linear` | **Merged** | `tools/patches/0001` |
+| Presentation aspect | `PS2X_ASPECT=4:3\|16:9` | **Merged** | `tools/patches/0001` |
+| Texture filter override | `PS2X_TEX_FILTER=ps2\|linear\|nearest` | **Merged** | `tools/patches/0001` |
+| Render scale (software GS supersampling) | `PS2X_RENDER_SCALE=2..4` | **Merged** (PR #43) | `tools/patches/0009-render-scale.patch`, [`tools/notes/render_scale.md`](../tools/notes/render_scale.md) |
+| Present upscaler shader | `PS2X_UPSCALER=nearest\|linear\|fsr\|easu\|integer` | **Shared branch, pending merge** (launcher exposes it, PR #42) | `tools/patches/0001` |
+| True 16:9 widescreen (projection X scale, not stretch) | `PS2X_ASPECT_WIDE=1` (+ `PS2X_ASPECT=16:9`) | **Shared branch, pending merge** (verified on-screen) | `tools/patches/0001` |
+| English translation (text + fonts + asset overlay + save title + left-stick hook) | `PS2X_TEXT_PATCH=<AGT dir>` | **Merged** (PR #45) | [`docs/english-translation.md`](english-translation.md), `tools/translation_build_*.py` |
+| Input remap (keyboard / gamepad / analog) | `PS2X_INPUT_MAP=<ini>` | **Merged** (PR #33) | `tools/patches/0001`, `config/input.example.ini` |
+| Pad fixes (real PADMAN→SIO2 delivery, channel model default-off, MCSERV handshake) | `PS2X_PAD_SCRIPT_FILE` | **Shared branch, pending merge**; MCSERV `GetEntSpace`/`GetDir` in progress | `tools/patches/0001`, `tools/pad_scripts/` |
+| Audio (real-time wall-clock SPU2 pump, 48 kHz, 0 underruns) | `PS2X_AUDIO_WALLCLOCK`, `PS2X_SPU2_DIAG` | **Shared branch, pending merge**; IOP→EE RPC bridge replaces the audio-ready hack | `tools/patches/0001` |
+| Savestate (blob v2) + quicksave / quick-load + HUD | `PS2X_SAVE_STATE_*`, `PS2X_LOAD_STATE`, `PS2X_QUICKSAVE_PATH` (F5/F9), `PS2X_HUD=1` (F2) | Savestate **merged**; quicksave / HUD **shared branch, pending merge** | `tools/patches/0001` |
+| pnach patches | `PS2X_PATCH_FILE` (auto `game\patches.pnach`), `PS2X_PATCH_VERIFY=1` | **Shared branch, pending merge** (launcher exposes it) | `tools/patches/0001` |
+| Mod overlay packs | `PS2X_MODS=1`, `PS2X_MOD_DIR=<dir>[;...]` | **Shared branch, pending merge**; `PS2X_MOD_DIR` overlay merged via PR #45 | `tools/patches/0001` |
+| Fast-forward / guest speed multiplier | — | **Not implemented** (scheduler wall-clock scaling still open) | §3b |
+| Internal VRAM-resolution scaling | — | **Superseded** by shadow render scale (`PS2X_RENDER_SCALE`) | §2, `tools/notes/render_scale.md` |
 
 ---
 

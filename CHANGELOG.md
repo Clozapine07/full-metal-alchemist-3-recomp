@@ -6,30 +6,76 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows the repository's commit scopes (`runtime:`, `recompiler:`,
 `tools:`, `docs:`, `diag:`, `fix:`, `feat:`, `chore:`).
 
-## [Unreleased]
+## [Unreleased] — 2027-01-02
+
+### Added
+- **Launcher upgrade (PR #42):** Display / Input / Saves / Mods & Patches / Advanced
+  / About tabs with live environment preview, status tiles and log tail; exposes
+  upscaler, true 16:9, HUD, mods/patches, English translation and input-map
+  options (`launcher/README.md`, refreshed `docs/media/launcher.png`).
+- **Render scale (PR #43):** `PS2X_RENDER_SCALE=2..4` software GS shadow
+  supersampling (`tools/patches/0009-render-scale.patch`,
+  `tools/notes/render_scale.md`, A/B screenshots in `docs/media/`).
+- **Guest-tick pad scripts (PR #44):** `tools/pad_scripts/make_pad_script.py`
+  emits `pad_script_extended4.txt` with pulses in the EE vblank tick domain;
+  real PADMAN→SIO2 guest input passes title/menu gates.
+- **English translation (PR #45):** runtime AGT `FMAKamiData` text patch
+  (`PS2X_TEXT_PATCH`) with VWF glyph draw/measure/cursor/center hooks, 18-page
+  font atlas, 8bpp CSM1 button strip, 167-texture + 6-file `CFC.DIG` overlay
+  pack, save-card title and left-stick pad-mask hooks; verified English title
+  logo/menu and loading caption screenshots
+  (`docs/english-translation.md`, `docs/media/english_translation_ui.png`,
+  `english_translation_caption_full.png`).
+- **CFC tooling (PR #35):** `CFC.DIG` codec/extractor, text storage survey
+  (`tools/notes/text_storage_survey.md`), translation build scripts.
+
+### Changed
+- **Clean boot:** retired `PS2X_DISABLE_CONFIRM_PATH_FIX`,
+  `PS2X_SIF_IOP_STANDIN` and `PS2X_IRQ_THREAD_STACK` as real-path no-ops; real
+  SIF / GS-IRQ paths carry boot with all 9 IRX loaded and 0 missing. Minimal
+  recipe is now `PS2X_UNCAPPED_FPS=1` +
+  `PS2X_PAD_SCRIPT_FILE=tools/pad_scripts/pad_script_extended4.txt`
+  (+ optional `PS2X_SCENE_WATCH=1`, `PS2X_LOAD_STATE`, `PS2X_PATCH_FILE`).
+  `PS2X_FORCE_MENU_CONFIRM` / `PS2X_FORCE_154E10_BIT8` are documented as
+  deprecated legacy pending MCSERV directory semantics.
+- **README / PROJECT_STATE:** progress recalculated to **86%** with updated
+  per-workstream weights, feature table, screenshots, roadmap and env catalogue.
+- **`docs/modern-pc-features.md`:** implementation status table added (merged,
+  in-flight, remaining).
+
+### In flight (shared integration branch, not yet merged into `main`)
+- Real pad delivery + channel model default-off + MCSERV `GetEntSpace`/`GetDir`
+  handshake fixes; guest-tick pad script drives title Start gate.
+- Audio real-time wall-clock SPU2 pump (48 kHz, 0 underruns,
+  `PS2X_AUDIO_WALLCLOCK`, `PS2X_SPU2_DIAG`); IOP→EE RPC bridge replaces the
+  audio-ready hack.
+- True 16:9 widescreen (`PS2X_ASPECT_WIDE=1`), present upscaler
+  (`PS2X_UPSCALER`), quicksave F5/F9 + HUD F2, pnach (`PS2X_PATCH_FILE`), mod
+  overlay (`PS2X_MODS`/`PS2X_MOD_DIR`), savestate blob v2.
+- Scene-exit teardown chain verified via pnach experiments
+  (`0x166360 → 0x166be0 → 0x166b60 → 0x166ad0`).
+
+## Earlier unreleased (prior to 2027-01-02)
 
 ### Added
 - Project docs: `CONTRIBUTING.md`, `docs/building.md`, `docs/code-conventions.md`,
   issue forms, pull request template and this changelog.
-- Minimal A/B-tested 3D verification recipe: boot to the rendered 3D scene with
-  only three flags still forced (`PS2X_FORCE_MENU_CONFIRM`,
-  `PS2X_FORCE_154E10_BIT8`, `PS2X_DISABLE_CONFIRM_PATH_FIX`), the seven formerly
-  required flags dropped; combined run reaches tick 351,600, 45 scene transitions,
-  `p1 = 134,983`, zero missing-target.
 - Modern presentation env options: `PS2X_WINDOW`, `PS2X_FULLSCREEN`,
   `PS2X_FILTER`, `PS2X_ASPECT` (4:3 / 16:9), `PS2X_TEX_FILTER`, all presentation-only
   and default off.
 - Visual proof of the rendered 3D battle scene and in-game area map
   (`docs/media/milestone_3d_battle_tick288360.png`,
   `milestone_3d_battle_tick314520.png`, `milestone_3d_map_tick379680.png`,
-  `tools/notes/3d_visual_proof.md`), captured with the 220 s minimal recipe.
+  `tools/notes/3d_visual_proof.md`), captured with the 220 s recipe.
 - Professional README and concise `PROJECT_STATE.md`; full chronological log archived
   at `docs/archive/project_log.md`; `AGENTS.md` working agreement for parallel
   agents.
+- Input remap (`PS2X_INPUT_MAP`, PR #33) and the Longshot-style Windows launcher
+  (PR #31).
 
 ### Changed
-- Progress reporting: explicit weighted progress percentage (72% of a complete,
-  playable recomp) with verified run numbers across both README and `PROJECT_STATE.md`.
+- Progress reporting: explicit weighted progress percentage with verified run
+  numbers across both README and `PROJECT_STATE.md`.
 
 ## [0.1.0] - 2027-01-01
 
