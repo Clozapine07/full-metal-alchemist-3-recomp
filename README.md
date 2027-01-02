@@ -218,6 +218,17 @@ $env:PS2X_LOAD_STATE="<file>"
 `PS2X_MEM_WATCH=<addr[:w],...>`, `PS2X_SEMA_TRACE`, `PS2X_THREAD_TRACE`,
 `PS2X_IOP_THREAD_DUMP`, `PS2X_CDVD_TRACE`, `PS2X_SIF_RPC_TRACE`, `PS2X_SPU2_TRACE`.
 
+**Input remap** (`PS2X_INPUT_MAP=<ini path>`): optional INI file remapping keyboard
+and gamepad bindings in the shared `hostPadButtons()` path used by both the EE pad
+stubs and the IOP's SIO2 DualShock2 state. Sections: `[keyboard]` (`Cross=X`, raylib
+`KEY_*` names, prefix optional), `[gamepad]` (`Cross=RIGHT_FACE_DOWN`, raylib
+`GAMEPAD_BUTTON_*` names), `[analog]` (`LeftX=A/D`, `LeftY=W/S`, `RightX=...`,
+`RightY=...`, `deadzone=0.15`; keyboard stick axes feed the EE libpad analog read
+path, while the IOP DualShock2 path is button-only). Unset keeps the built-in
+bindings unchanged; `[padmap]` logs the loaded mapping count and warns on unknown
+names. Sample: `config/input.example.ini`. `PS2X_INPUT_MAP_TRACE=1` logs
+`hostPadButtons` transitions.
+
 ## Repository layout
 
 | Path | Contents |
