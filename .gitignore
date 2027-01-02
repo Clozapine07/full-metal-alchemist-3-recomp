@@ -85,3 +85,8 @@ tools/ghidra_mcp/
 # Timed-run console captures (scratch logs)
 *.console.txt
 *.pkl
+
+# Windows launcher (build output, local settings, run logs)
+launcher/*.exe
+launcher/settings.ini
+launcher/logs/
