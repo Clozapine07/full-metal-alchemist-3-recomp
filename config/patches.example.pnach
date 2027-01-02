@@ -1,0 +1,27 @@
+// Fullmetal Alchemist 3 runtime patch file (PCSX2 .pnach-style, write patches only)
+//
+// Usage:
+//   - copy this file to game/patches.pnach (auto-loaded when present), or
+//   - set PS2X_PATCH_FILE=<path to this file>.
+//   - set PS2X_PATCH_VERIFY=1 to log readback at host tick 120.
+//
+// Format:
+//   patch=1,EE,<hex EE address>,<type>,<hex value>
+//     patch=1 enables the line; patch=0 is disabled and ignored.
+//     EE      is the only supported address space (EE guest address).
+//     address is the EE virtual/physical address (hex, 0x prefix optional).
+//     type    is word (4 bytes), short (2 bytes), or byte (1 byte), written
+//             little-endian to EE RDRAM/scratchpad.
+//     value   is the value to write (hex).
+//
+// Comments start with // (whole line or trailing). Other PCSX2 metadata lines
+// (gametitle=, author=, ...) are ignored. The 'extended' type is not supported;
+// unsupported lines are skipped with a [patch] warning.
+//
+// Harmless example: writes 0x12345678 to unused high RDRAM scratch (above the
+// 0x01F00000 heap limit and below the stack); safe to keep for a smoke test.
+patch=1,EE,01FC0000,word,12345678
+//
+// More examples (disabled; remove the leading // and use real addresses):
+////patch=1,EE,01FC0010,short,ABCD
+////patch=1,EE,01FC0020,byte,EF

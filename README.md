@@ -229,6 +229,15 @@ bindings unchanged; `[padmap]` logs the loaded mapping count and warns on unknow
 names. Sample: `config/input.example.ini`. `PS2X_INPUT_MAP_TRACE=1` logs
 `hostPadButtons` transitions.
 
+**Runtime patches** (pnach-style write cheats, default off): `PS2X_PATCH_FILE=<path>`
+(or an auto-loaded `game/patches.pnach` if present) reads lines of the form
+`patch=1,EE,<hex addr>,word|short|byte,<hex value>` (PCSX2-like; `//` comments and
+metadata lines ignored, values written little-endian to EE RDRAM/scratchpad).
+Patches apply once after startup memory init and are re-applied after savestate
+restores; the applied count is logged as `[patch] applied N patches from <file>`.
+`PS2X_PATCH_VERIFY=1` logs a readback of each patch at host tick 120. Sample:
+`config/patches.example.pnach`.
+
 ## Repository layout
 
 | Path | Contents |
