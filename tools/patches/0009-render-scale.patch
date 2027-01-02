@@ -1,0 +1,1233 @@
+diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+index 7f1c20d..7637a2c 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+@@ -186,6 +186,14 @@ private:
+         RasterStats *stats = nullptr;
+         // Set for a band of a queued batch, whose primitives never sample memory the batch writes.
+         bool batched = false;
++        // PS2X_RENDER_SCALE shadow pass: linear host target instead of swizzled VRAM.
++        bool shadowPass = false;
++        uint8_t *shadowFrameBase = nullptr;
++        uint8_t *shadowDepthBase = nullptr;
++        uint32_t shadowFrameStride = 0;
++        uint32_t shadowDepthStride = 0;
++        uint32_t shadowWidth = 0;
++        uint32_t shadowHeight = 0;
+ 
+         bool ownsRow(int y) const
+         {
+@@ -303,11 +311,18 @@ private:
+         uint16_t minV = 0;
+         uint16_t maxV = 0;
+         bool linear = false;
++        // PS2X_RENDER_SCALE: sample a linear N-scaled framebuffer shadow instead of swizzled VRAM.
++        const uint8_t *shadowData = nullptr;
++        uint32_t shadowScale = 1;
++        uint32_t shadowStridePixels = 0;
++        uint32_t shadowMaxWidth = 0;
++        uint32_t shadowMaxHeight = 0;
+     };
+     TextureSampler MakeTextureSampler(const GSDrawState &state, GSMem::TexturePageCache &cache, const uint32_t *clut = nullptr);
++    void ApplyShadowTextureSampler(TextureSampler &sampler, const GSDrawState &state, const RasterContext &raster) const;
+     void ExpandClut(const GSDrawState &state, uint32_t *rgba);
+     uint32_t SampleTexture(const TextureSampler &sampler, float s, float t, float q, uint16_t u, uint16_t v);
+-    static TextureAxis PrepareTextureAxis(float coordinate, int size, uint8_t mode, uint16_t regionMin, uint16_t regionMax, bool linear);
++    static TextureAxis PrepareTextureAxis(float coordinate, int size, uint8_t mode, uint32_t regionMin, uint32_t regionMax, bool linear);
+     uint32_t SampleTexel(const TextureSampler &sampler, int u, int v);
+     static uint32_t ConvertTexel(const TextureSampler &sampler, uint32_t raw);
+     uint32_t SampleTextureAxes(const TextureSampler &sampler, const TextureAxis &u, const TextureAxis &v);
+@@ -315,6 +330,61 @@ private:
+ 
+     void PerformLocalToLocalTransfer();
+     void PerformLocalToHostTransfer();
++
++    // Host-side supersampled shadow of a presented scene framebuffer (PS2X_RENDER_SCALE=2..4).
++    struct ShadowTarget
++    {
++        bool active = false;
++        uint32_t fbp = 0;
++        uint32_t fbw = 0;
++        uint32_t psm = 0;
++        uint32_t zbp = 0;
++        uint32_t zpsm = 0;
++        bool depthSeeded = false;
++        uint32_t logicalWidth = 0;
++        uint32_t logicalHeight = 0;
++        uint32_t scaledWidth = 0;
++        uint32_t scaledHeight = 0;
++        uint64_t lastUsed = 0;
++        std::vector<uint8_t> color;
++        std::vector<uint8_t> depth;
++    };
++    struct ShadowSnapshot
++    {
++        uint32_t fbp = 0;
++        uint32_t fbw = 0;
++        uint32_t psm = 0;
++        uint32_t logicalWidth = 0;
++        uint32_t logicalHeight = 0;
++        std::shared_ptr<const std::vector<uint8_t>> color;
++    };
++    struct FrameKey
++    {
++        uint32_t fbp = 0;
++        uint32_t fbw = 0;
++        uint32_t psm = 0;
++    };
++    void RegisterDisplayFrame(uint32_t fbp, uint32_t fbw, uint32_t psm);
++    void RegisterLiveDisplayFrames();
++    bool IsDisplayFrameCandidate(uint32_t fbp, uint32_t fbw, uint32_t psm) const;
++    void UpdatePreferredSourceForDraw(const GSPrimitiveBatch &batch);
++    ShadowTarget *FindShadowTarget(const GSContext &ctx);
++    void PrepareShadowForBatch(const GSPrimitiveBatch &batch);
++    void SeedShadowColor(ShadowTarget &shadow, const GSContext &ctx);
++    void SeedShadowDepth(ShadowTarget &shadow, const GSContext &ctx);
++    void DrawShadowPass(const GSPrimitiveBatch &batch, const RasterContext &raster);
++    void MirrorShadowClear(const GSContext &context, uint32_t source, uint32_t mask);
++    void InvalidateShadowsForWrite(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y,
++                                   uint32_t maxX, uint32_t maxY);
++    bool ShadowPresentDownsample(const std::vector<ShadowSnapshot> &shadows,
++                                 const GSFrameReg &frame,
++                                 uint32_t width,
++                                 uint32_t height,
++                                 uint32_t originX,
++                                 uint32_t originY,
++                                 bool frameFbpIsPages,
++                                 bool preserveAlpha,
++                                 std::vector<uint8_t> &outPixels) const;
+     PresentationFrame PresentFromLocalMemory(const GSPresentationRequest &request);
+     bool CopyFrameToHostRgba(const GSFrameReg &frame,
+                              uint32_t width,
+@@ -395,8 +465,20 @@ private:
+     // Written by the GS thread at each vblank in the stream, read by presentation.
+     mutable std::mutex m_captureMutex;
+     std::vector<uint8_t> m_capturedVram;
++    std::vector<ShadowSnapshot> m_capturedShadows;
++    std::vector<ShadowSnapshot> m_captureShadowScratch;
+     GSPresentationRequest m_capturedDisplay{};
+     std::vector<uint8_t> m_captureScratch;
++    // Presented-target shadow state (only used when PS2X_RENDER_SCALE > 1).
++    static constexpr uint32_t kMaxShadowTargets = 4u;
++    std::array<ShadowTarget, kMaxShadowTargets> m_shadows{};
++    std::array<FrameKey, 6> m_displayFrames{};
++    uint32_t m_displayFrameCount = 0;
++    uint32_t m_renderScale = 1;
++    uint64_t m_shadowClock = 0;
++    bool m_shadowLogDone = false;
++    // Copied from the capture at present time into the snapshot backend, consumed by PresentFromLocalMemory.
++    std::vector<ShadowSnapshot> m_presentShadows;
+     uint32_t m_rasterParticipants = 0;
+     // Rebuilds the texture cache's copied page after a parallel draw into the page it holds.
+     std::vector<uint8_t> m_pageRebuildScratch;
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index 61805ca..f96aa84 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -20,6 +20,7 @@
+ #include <thread>
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <fstream>
+ #include <iostream>
+@@ -37,6 +38,20 @@ namespace
+         return enabled;
+     }
+ 
++    // PS2X_RENDER_SCALE=1..4 supersamples the presented framebuffer on the host; 1 (default) is off.
++    uint32_t renderScaleEnv()
++    {
++        static const uint32_t scale = []()
++        {
++            const char *value = std::getenv("PS2X_RENDER_SCALE");
++            if (!value || !*value)
++                return 1u;
++            const int parsed = std::atoi(value);
++            return static_cast<uint32_t>(std::clamp(parsed, 1, 4));
++        }();
++        return scale;
++    }
++
+     enum GSTimeCategory : uint32_t
+     {
+         kTimeTracked,
+@@ -328,19 +343,21 @@ namespace
+     int wrapTextureCoordinate(int coordinate,
+                               int textureSize,
+                               uint8_t mode,
+-                              uint16_t regionMin,
+-                              uint16_t regionMax)
++                              uint32_t regionMin,
++                              uint32_t regionMax)
+     {
+         switch (mode & 0x3u)
+         {
+         case 0: // REPEAT
+-            return static_cast<int>(static_cast<uint32_t>(coordinate) & static_cast<uint32_t>(textureSize - 1));
++            if ((textureSize & (textureSize - 1)) == 0)
++                return static_cast<int>(static_cast<uint32_t>(coordinate) & static_cast<uint32_t>(textureSize - 1));
++            return static_cast<int>(((coordinate % textureSize) + textureSize) % textureSize);
+         case 1: // CLAMP
+             return clampInt(coordinate, 0, textureSize - 1);
+         case 2: // REGION_CLAMP
+             return std::min(std::max(coordinate, static_cast<int>(regionMin)), static_cast<int>(regionMax));
+         case 3: // REGION_REPEAT
+-            return static_cast<int>((static_cast<uint32_t>(coordinate) & static_cast<uint32_t>(regionMin)) | static_cast<uint32_t>(regionMax));
++            return static_cast<int>((static_cast<uint32_t>(coordinate) & regionMin) | regionMax);
+         default:
+             return coordinate;
+         }
+@@ -684,6 +701,7 @@ namespace
+ GSCpuBackend::GSCpuBackend()
+ {
+     using namespace GSMem;
++    m_renderScale = renderScaleEnv();
+     static std::once_flag lookupTablesOnce;
+     std::call_once(lookupTablesOnce, []()
+                    { InitLookupTables(); });
+@@ -1324,6 +1342,20 @@ void GSCpuBackend::FlushPendingAsyncUnlocked(FlushReason reason)
+ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+ {
+     InFlight &f = m_inflight;
++    if (m_renderScale > 1u && !m_pending.empty())
++    {
++        const GSPrimitiveBatch *prepare = &m_pending[0];
++        for (const GSPrimitiveBatch &pending : m_pending)
++        {
++            const auto type = pending.state.prim.type;
++            if (type == GS_PRIM_TRIANGLE || type == GS_PRIM_TRISTRIP || type == GS_PRIM_TRIFAN)
++            {
++                prepare = &pending;
++                break;
++            }
++        }
++        PrepareShadowForBatch(*prepare);
++    }
+     // The page cached before the batch keeps whatever a sequential draw would leave in it: a page about to
+     // be drawn over is snapshotted first, exactly as PrepareTexturePageCache does for the first writer.
+     uint32_t livePage = 0u;
+@@ -1893,6 +1925,15 @@ void GSCpuBackend::ResetUnlocked()
+     m_localToHostBuffer.clear();
+     m_localToHostReadPos = 0u;
+     m_uploadCarryBytes = 0u;
++    for (ShadowTarget &shadow : m_shadows)
++    {
++        shadow.active = false;
++        shadow.depthSeeded = false;
++        shadow.color.clear();
++        shadow.depth.clear();
++    }
++    m_displayFrameCount = 0u;
++    m_presentShadows.clear();
+ }
+ 
+ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
+@@ -1900,6 +1941,8 @@ void GSCpuBackend::SubmitNow(const GSPrimitiveBatch &batch)
+     std::lock_guard<std::mutex> lock(m_mutex);
+     if (!m_vram || batch.vertexCount == 0u)
+         return;
++    if (m_renderScale > 1u)
++        UpdatePreferredSourceForDraw(batch);
+     if (gsStatsEnabled())
+     {
+         gsStats().prims[batch.state.prim.type & 7u].fetch_add(1u, std::memory_order_relaxed);
+@@ -2066,6 +2109,7 @@ void GSCpuBackend::WriteVramNow(uint32_t psm, uint32_t base, uint32_t bw, uint32
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Readback);
+     WriteVramUnlocked(psm, base, bw, x, y, value);
++    InvalidateShadowsForWrite(psm, base, bw, x, y, x, y);
+ }
+ 
+ void GSCpuBackend::WriteVramUnlocked(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+@@ -2101,9 +2145,38 @@ void GSCpuBackend::CaptureFrameNow(const GSPresentationRequest &display)
+             return;
+         m_captureScratch.resize(m_vramSize);
+         std::memcpy(m_captureScratch.data(), m_vram, m_vramSize);
++        if (m_renderScale > 1u)
++        {
++            auto addDisplay = [&](uint64_t dispfb)
++            {
++                RegisterDisplayFrame(static_cast<uint32_t>(dispfb & 0x1FFu),
++                                     static_cast<uint32_t>((dispfb >> 9u) & 0x3Fu),
++                                     static_cast<uint32_t>((dispfb >> 15u) & 0x1Fu));
++            };
++            addDisplay(display.dispfb1);
++            addDisplay(display.dispfb2);
++            const uint32_t dispFbp1 = static_cast<uint32_t>(display.dispfb1 & 0x1FFu);
++            const uint32_t dispFbp2 = static_cast<uint32_t>(display.dispfb2 & 0x1FFu);
++            m_captureShadowScratch.clear();
++            for (const ShadowTarget &shadow : m_shadows)
++            {
++                if (!shadow.active || shadow.color.empty() || (shadow.fbp != dispFbp1 && shadow.fbp != dispFbp2))
++                    continue;
++                ShadowSnapshot snap;
++                snap.fbp = shadow.fbp;
++                snap.fbw = shadow.fbw;
++                snap.psm = shadow.psm;
++                snap.logicalWidth = shadow.logicalWidth;
++                snap.logicalHeight = shadow.logicalHeight;
++                snap.color = std::make_shared<const std::vector<uint8_t>>(shadow.color);
++                m_captureShadowScratch.push_back(std::move(snap));
++            }
++        }
+     }
+     std::lock_guard<std::mutex> lock(m_captureMutex);
+     m_capturedVram.swap(m_captureScratch);
++    m_capturedShadows.swap(m_captureShadowScratch);
++    m_captureShadowScratch.clear();
+     m_capturedDisplay = display;
+ }
+ 
+@@ -2257,6 +2330,7 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
+         }
+     });
+ 
++    PrepareShadowForBatch(batch);
+     PrepareTexturePageCache(state);
+     struct CopyOnMissReset
+     {
+@@ -2277,6 +2351,8 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
+ 
+ void GSCpuBackend::DrawPrimitiveRows(const GSPrimitiveBatch &batch, const RasterContext &raster)
+ {
++    if (!raster.shadowPass && m_renderScale > 1u)
++        DrawShadowPass(batch, raster);
+     const GSDrawState &state = batch.state;
+     switch (state.prim.type)
+     {
+@@ -2372,6 +2448,14 @@ struct GSCpuBackend::PixelPipeline
+     // Direct addressing for colour and depth; null falls back to the generic VRAM accessors.
+     GSMem::PixelOffsetFn frameOffset = nullptr;
+     GSMem::PixelOffsetFn depthOffset = nullptr;
++    // PS2X_RENDER_SCALE shadow pass: linear host target bases instead of swizzled VRAM.
++    bool linearTarget = false;
++    uint8_t *linearFrameBase = nullptr;
++    uint8_t *linearDepthBase = nullptr;
++    uint32_t linearFrameStride = 0;
++    uint32_t linearDepthStride = 0;
++    uint32_t linearWidth = 0;
++    uint32_t linearHeight = 0;
+     // Set in tracked batches: words overwritten in undoPages are logged for the pixel being drawn.
+     std::vector<UndoEntry> *undo = nullptr;
+     const std::bitset<512> *undoPages = nullptr;
+@@ -2474,6 +2558,9 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+     const auto &ctx = state.context;
+     if (x < ctx.scissor.x0 || x > ctx.scissor.x1 || y < ctx.scissor.y0 || y > ctx.scissor.y1)
+         return false;
++    if (pipe.linearTarget && (x < 0 || y < 0 || static_cast<uint32_t>(x) >= pipe.linearWidth ||
++                              static_cast<uint32_t>(y) >= pipe.linearHeight))
++        return false;
+ 
+     if (pipe.fge)
+     {
+@@ -2495,6 +2582,8 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+     const u32 zpsm = knownDepth ? DepthPsm : pipe.zpsm;
+     auto frameOffset = [&]() -> u32
+     {
++        if (pipe.linearTarget)
++            return static_cast<u32>(y) * pipe.linearFrameStride + static_cast<u32>(x) * 4u;
+         if constexpr (knownFrame)
+             return GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(FramePsm)>(fbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
+         else
+@@ -2502,14 +2591,18 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+     };
+     auto depthOffset = [&]() -> u32
+     {
++        if (pipe.linearTarget)
++            return static_cast<u32>(y) * pipe.linearDepthStride + static_cast<u32>(x) * 4u;
+         if constexpr (knownDepth)
+             return GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(DepthPsm)>(zbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
+         else
+             return pipe.depthOffset(zbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
+     };
+-    const bool hasFrameOffset = knownFrame || pipe.frameOffset != nullptr;
+-    const bool hasDepthOffset = knownDepth || pipe.depthOffset != nullptr;
++    const bool hasFrameOffset = knownFrame || pipe.frameOffset != nullptr || pipe.linearTarget;
++    const bool hasDepthOffset = knownDepth || pipe.depthOffset != nullptr || pipe.linearTarget;
+     const bool framebuffer16 = knownFrame ? bitsPerPixel(FramePsm) == 16 : pipe.framebuffer16;
++    uint8_t *const frameBase = pipe.linearTarget ? pipe.linearFrameBase : m_vram;
++    uint8_t *const depthBase = pipe.linearTarget ? pipe.linearDepthBase : m_vram;
+ 
+     const PixelWriteMask writeMask = classifyAlphaTest(ctx.test, a, static_cast<uint8_t>(fpsm));
+     if (!writeMask.writesAnything())
+@@ -2533,7 +2626,7 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+     {
+         if (hasFrameOffset)
+         {
+-            framePixel = m_vram + frameOffset();
++            framePixel = frameBase + frameOffset();
+             rawFramebufferPixel = readTarget(fpsm, framePixel);
+         }
+         else
+@@ -2565,7 +2658,7 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+     {
+         if (!hasDepthOffset)
+             return ReadVramUnlocked(zpsm, zbp, fbw, x, y);
+-        depthPixel = m_vram + depthOffset();
++        depthPixel = depthBase + depthOffset();
+         return readTarget(zpsm, depthPixel);
+     };
+     switch (ztestMethod)
+@@ -2663,7 +2756,7 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+         if (hasFrameOffset)
+         {
+             if (!framePixel)
+-                framePixel = m_vram + frameOffset();
++                framePixel = frameBase + frameOffset();
+             if (pipe.undo)
+                 RecordUndo(pipe, framePixel, x, y);
+             writeTarget(fpsm, framePixel, pixel);
+@@ -2679,7 +2772,7 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+         if (hasDepthOffset)
+         {
+             if (!depthPixel)
+-                depthPixel = m_vram + depthOffset();
++                depthPixel = depthBase + depthOffset();
+             if (pipe.undo)
+                 RecordUndo(pipe, depthPixel, x, y);
+             writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
+@@ -2730,15 +2823,27 @@ uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels
+             span.b[i] = applyFog(span.b[i], state.fogB);
+         }
+         const PixelWriteMask writeMask = classifyAlphaTest(ctx.test, span.a[i], static_cast<uint8_t>(fpsm));
+-        const bool inside = rowInScissor && x >= ctx.scissor.x0 && x <= ctx.scissor.x1;
++        const bool inside = rowInScissor && x >= ctx.scissor.x0 && x <= ctx.scissor.x1 &&
++                            (!pipe.linearTarget || (x >= 0 && y >= 0 && static_cast<uint32_t>(x) < pipe.linearWidth &&
++                                                    static_cast<uint32_t>(y) < pipe.linearHeight));
+         mask[i] = inside ? static_cast<uint8_t>((writeMask.writeRgb ? 1u : 0u) | (writeMask.writeAlpha ? 2u : 0u) | (writeMask.writeDepth ? 4u : 0u)) : 0u;
+-        frameOff[i] = GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(FramePsm)>(fbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
+-        depthOff[i] = GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(DepthPsm)>(zbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
++        if (pipe.linearTarget)
++        {
++            frameOff[i] = static_cast<uint32_t>(y) * pipe.linearFrameStride + static_cast<uint32_t>(x) * 4u;
++            depthOff[i] = static_cast<uint32_t>(y) * pipe.linearDepthStride + static_cast<uint32_t>(x) * 4u;
++        }
++        else
++        {
++            frameOff[i] = GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(FramePsm)>(fbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
++            depthOff[i] = GSMem::TargetOffset<static_cast<GSMem::PixelStorageMode>(DepthPsm)>(zbp, fbw, static_cast<u32>(x), static_cast<u32>(y));
++        }
+     }
++    uint8_t *const frameBase = pipe.linearTarget ? pipe.linearFrameBase : m_vram;
++    uint8_t *const depthBase = pipe.linearTarget ? pipe.linearDepthBase : m_vram;
+     for (int i = 0; i < n; ++i)
+     {
+-        frameRaw[i] = readTarget(fpsm, m_vram + frameOff[i]);
+-        depthRaw[i] = readTarget(zpsm, m_vram + depthOff[i]);
++        frameRaw[i] = readTarget(fpsm, frameBase + frameOff[i]);
++        depthRaw[i] = readTarget(zpsm, depthBase + depthOff[i]);
+     }
+ 
+     // Blended colour for every pixel, as if it passes and blends; the ordered loop below decides which
+@@ -2896,14 +3001,14 @@ uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels
+                 pixel = (pixel & ~ctx.frame.fbmsk) | (fbrgba & ctx.frame.fbmsk);
+             if (preserveDestinationAlpha)
+                 pixel = (pixel & 0x00FFFFFFu) | (fbrgba & 0xFF000000u);
+-            uint8_t *framePixel = m_vram + frameOff[i];
++            uint8_t *framePixel = frameBase + frameOff[i];
+             if (pipe.undo)
+                 RecordUndo(pipe, framePixel, x, y);
+             writeTarget(fpsm, framePixel, pixel);
+         }
+         if (writeDepth && !ctx.zbuf.zmask)
+         {
+-            uint8_t *depthPixel = m_vram + depthOff[i];
++            uint8_t *depthPixel = depthBase + depthOff[i];
+             if (pipe.undo)
+                 RecordUndo(pipe, depthPixel, x, y);
+             writeTarget(zpsm, depthPixel, static_cast<uint32_t>(z));
+@@ -2916,9 +3021,25 @@ uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels
+ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &state, const RasterContext &raster)
+ {
+     PixelPipeline pipe = MakePixelPipeline(state);
+-    pipe.undo = raster.undo;
+-    pipe.undoPages = raster.undoPages;
+-    pipe.primitive = raster.primitive;
++    if (raster.shadowFrameBase != nullptr)
++    {
++        pipe.linearTarget = true;
++        pipe.linearFrameBase = raster.shadowFrameBase;
++        pipe.linearDepthBase = raster.shadowDepthBase;
++        pipe.linearFrameStride = raster.shadowFrameStride;
++        pipe.linearDepthStride = raster.shadowDepthStride;
++        pipe.linearWidth = raster.shadowWidth;
++        pipe.linearHeight = raster.shadowHeight;
++        pipe.undo = nullptr;
++        pipe.undoPages = nullptr;
++        pipe.primitive = 0u;
++    }
++    else
++    {
++        pipe.undo = raster.undo;
++        pipe.undoPages = raster.undoPages;
++        pipe.primitive = raster.primitive;
++    }
+     return pipe;
+ }
+ 
+@@ -2949,6 +3070,477 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
+     return pipe;
+ }
+ 
++// ---- PS2X_RENDER_SCALE: host-side supersampled shadow of the presented framebuffer ----------------
++
++void GSCpuBackend::RegisterDisplayFrame(uint32_t fbp, uint32_t fbw, uint32_t psm)
++{
++    if (fbw == 0u || psm != GS_PSM_CT32)
++        return;
++    for (uint32_t i = 0; i < m_displayFrameCount; ++i)
++        if (m_displayFrames[i].fbp == fbp && m_displayFrames[i].fbw == fbw && m_displayFrames[i].psm == psm)
++            return;
++    const size_t slot = m_displayFrameCount < m_displayFrames.size() ? m_displayFrameCount++ : (m_shadowClock++ % m_displayFrames.size());
++    m_displayFrames[slot] = FrameKey{fbp, fbw, psm};
++}
++
++void GSCpuBackend::RegisterLiveDisplayFrames()
++{
++    if (!m_displayRegs)
++        return;
++    auto add = [&](uint64_t dispfb)
++    {
++        const uint32_t fbp = static_cast<uint32_t>(dispfb & 0x1FFu);
++        const uint32_t fbw = static_cast<uint32_t>((dispfb >> 9u) & 0x3Fu);
++        const uint32_t psm = static_cast<uint32_t>((dispfb >> 15u) & 0x1Fu);
++        RegisterDisplayFrame(fbp, fbw, psm);
++    };
++    add(m_displayRegs->dispfb1);
++    add(m_displayRegs->dispfb2);
++}
++
++bool GSCpuBackend::IsDisplayFrameCandidate(uint32_t fbp, uint32_t fbw, uint32_t psm) const
++{
++    for (uint32_t i = 0; i < m_displayFrameCount; ++i)
++        if (m_displayFrames[i].fbp == fbp && m_displayFrames[i].fbw == fbw && m_displayFrames[i].psm == psm)
++            return true;
++    return false;
++}
++
++void GSCpuBackend::UpdatePreferredSourceForDraw(const GSPrimitiveBatch &batch)
++{
++    if (m_renderScale <= 1u)
++        return;
++    const GSDrawState &state = batch.state;
++    const GSContext &ctx = state.context;
++    const uint32_t fbw = std::max<uint32_t>(ctx.frame.fbw, 1u);
++    if (ctx.frame.psm != GS_PSM_CT32 || !IsDisplayFrameCandidate(ctx.frame.fbp, fbw, ctx.frame.psm))
++        return;
++    // A textured full-width sprite blitting a framebuffer into a display buffer: register the source
++    // buffer as a shadow candidate (the game renders to an offscreen 512x448 target, then copies it).
++    if (state.prim.type != GS_PRIM_SPRITE || batch.vertexCount < 2u || !state.prim.tme)
++        return;
++    if (ctx.tex0.psm != GS_PSM_CT32 || ctx.tex0.tbw != fbw || ctx.tex0.tbw == 0u || (ctx.tex0.tbp0 & 31u) != 0u)
++        return;
++    if ((ctx.tex0.tbp0 >> 5u) == ctx.frame.fbp)
++        return;
++    RegisterDisplayFrame(ctx.tex0.tbp0 >> 5u, ctx.tex0.tbw, ctx.tex0.psm);
++}
++
++GSCpuBackend::ShadowTarget *GSCpuBackend::FindShadowTarget(const GSContext &ctx)
++{
++    const uint32_t fbw = std::max<u32>(ctx.frame.fbw, 1u);
++    for (ShadowTarget &shadow : m_shadows)
++        if (shadow.active && shadow.fbp == ctx.frame.fbp && shadow.fbw == fbw && shadow.psm == ctx.frame.psm)
++            return &shadow;
++    return nullptr;
++}
++
++void GSCpuBackend::SeedShadowColor(ShadowTarget &shadow, const GSContext &)
++{
++    if (!m_vram)
++        return;
++    const uint32_t n = m_renderScale;
++    const uint32_t lw = shadow.logicalWidth;
++    const uint32_t lh = shadow.logicalHeight;
++    const uint32_t sw = shadow.scaledWidth;
++    const uint32_t base = shadow.fbp << 5u;
++    for (uint32_t y = 0; y < lh; ++y)
++    {
++        uint8_t *dstRow = shadow.color.data() + static_cast<size_t>(y) * n * sw * 4u;
++        for (uint32_t x = 0; x < lw; ++x)
++        {
++            const uint32_t off = GSMem::TargetOffset<GSMem::C32>(base, shadow.fbw, x, y);
++            uint32_t value = 0u;
++            std::memcpy(&value, m_vram + off, sizeof(value));
++            uint8_t *dst = dstRow + static_cast<size_t>(x) * n * 4u;
++            for (uint32_t dy = 0; dy < n; ++dy)
++            {
++                uint8_t *d = dst + static_cast<size_t>(dy) * sw * 4u;
++                for (uint32_t dx = 0; dx < n; ++dx)
++                    std::memcpy(d + static_cast<size_t>(dx) * 4u, &value, 4u);
++            }
++        }
++    }
++}
++
++void GSCpuBackend::SeedShadowDepth(ShadowTarget &shadow, const GSContext &ctx)
++{
++    if (!m_vram)
++        return;
++    const uint32_t n = m_renderScale;
++    const uint32_t lw = shadow.logicalWidth;
++    const uint32_t lh = shadow.logicalHeight;
++    const uint32_t sw = shadow.scaledWidth;
++    const uint32_t fbw = std::max<u32>(ctx.frame.fbw, 1u);
++    const uint32_t zbp = ctx.zbuf.zbp << 5u;
++    const uint8_t zpsm = ctx.zbuf.psm;
++    auto nativeRead = [&](uint32_t x, uint32_t y) -> uint32_t
++    {
++        switch (zpsm)
++        {
++        case GS_PSM_Z32:
++        {
++            const uint32_t off = GSMem::TargetOffset<GSMem::Z32>(zbp, fbw, x, y);
++            uint32_t v = 0u;
++            std::memcpy(&v, m_vram + off, sizeof(v));
++            return v;
++        }
++        case GS_PSM_Z24:
++        {
++            const uint32_t off = GSMem::TargetOffset<GSMem::Z24>(zbp, fbw, x, y);
++            uint32_t v = 0u;
++            std::memcpy(&v, m_vram + off, sizeof(v));
++            return v & 0x00FFFFFFu;
++        }
++        case GS_PSM_Z16:
++        {
++            const uint32_t off = GSMem::TargetOffset<GSMem::Z16>(zbp, fbw, x, y);
++            uint16_t v = 0u;
++            std::memcpy(&v, m_vram + off, sizeof(v));
++            return v;
++        }
++        case GS_PSM_Z16S:
++        {
++            const uint32_t off = GSMem::TargetOffset<GSMem::Z16S>(zbp, fbw, x, y);
++            uint16_t v = 0u;
++            std::memcpy(&v, m_vram + off, sizeof(v));
++            return v;
++        }
++        default:
++            return 0u;
++        }
++    };
++    for (uint32_t y = 0; y < lh; ++y)
++    {
++        for (uint32_t x = 0; x < lw; ++x)
++        {
++            const uint32_t value = nativeRead(x, y);
++            for (uint32_t dy = 0; dy < n; ++dy)
++            {
++                for (uint32_t dx = 0; dx < n; ++dx)
++                {
++                    uint8_t *pixel = shadow.depth.data() +
++                                     (static_cast<size_t>(y) * n + dy) * sw * 4u +
++                                     (static_cast<size_t>(x) * n + dx) * 4u;
++                    writeTarget(zpsm, pixel, value);
++                }
++            }
++        }
++    }
++}
++
++void GSCpuBackend::PrepareShadowForBatch(const GSPrimitiveBatch &batch)
++{
++    if (m_renderScale <= 1u || !m_vram)
++        return;
++    const GSContext &ctx = batch.state.context;
++    RegisterLiveDisplayFrames();
++    if (ctx.frame.psm != GS_PSM_CT32 || ctx.frame.fbw == 0u)
++        return;
++    const uint32_t fbw = std::max<u32>(ctx.frame.fbw, 1u);
++    ShadowTarget *existing = FindShadowTarget(ctx);
++    if (existing)
++    {
++        existing->lastUsed = ++m_shadowClock;
++        if (!existing->depthSeeded || existing->zbp != ctx.zbuf.zbp || existing->zpsm != ctx.zbuf.psm)
++        {
++            existing->zbp = ctx.zbuf.zbp;
++            existing->zpsm = ctx.zbuf.psm;
++            existing->depthSeeded = false;
++            SeedShadowDepth(*existing, ctx);
++            existing->depthSeeded = true;
++        }
++        return;
++    }
++    if (!IsDisplayFrameCandidate(ctx.frame.fbp, fbw, ctx.frame.psm))
++        return;
++    ShadowTarget *slot = nullptr;
++    for (ShadowTarget &shadow : m_shadows)
++    {
++        if (!shadow.active)
++        {
++            slot = &shadow;
++            break;
++        }
++    }
++    if (!slot)
++    {
++        slot = &m_shadows[0];
++        for (ShadowTarget &shadow : m_shadows)
++            if (shadow.lastUsed < slot->lastUsed)
++                slot = &shadow;
++    }
++    const uint32_t n = m_renderScale;
++    const uint32_t logicalW = std::clamp<uint32_t>(fbw * 64u, 64u, 1024u);
++    const uint32_t logicalH = 512u;
++    *slot = ShadowTarget{};
++    slot->active = true;
++    slot->fbp = ctx.frame.fbp;
++    slot->fbw = fbw;
++    slot->psm = ctx.frame.psm;
++    slot->logicalWidth = logicalW;
++    slot->logicalHeight = logicalH;
++    slot->scaledWidth = logicalW * n;
++    slot->scaledHeight = logicalH * n;
++    slot->color.assign(static_cast<size_t>(slot->scaledWidth) * slot->scaledHeight * 4u, 0u);
++    slot->depth.assign(static_cast<size_t>(slot->scaledWidth) * slot->scaledHeight * 4u, 0u);
++    slot->lastUsed = ++m_shadowClock;
++    SeedShadowColor(*slot, ctx);
++    slot->zbp = ctx.zbuf.zbp;
++    slot->zpsm = ctx.zbuf.psm;
++    SeedShadowDepth(*slot, ctx);
++    slot->depthSeeded = true;
++    slot->depthSeeded = true;
++    if (!m_shadowLogDone)    if (!m_shadowLogDone)
++    {
++        m_shadowLogDone = true;
++        std::cout << "[rs] render scale=" << m_renderScale << " target=fbp=" << slot->fbp
++                  << " fbw=" << slot->fbw << " psm=0x" << std::hex << slot->psm << std::dec
++                  << " size=" << slot->logicalWidth << "x" << slot->logicalHeight << std::endl;
++    }
++}
++
++void GSCpuBackend::DrawShadowPass(const GSPrimitiveBatch &batch, const RasterContext &raster)
++{
++    if (m_renderScale <= 1u || batch.vertexCount == 0u)
++        return;
++    const GSDrawState &state = batch.state;
++    const auto &ctx = state.context;
++    ShadowTarget *shadow = FindShadowTarget(ctx);
++    if (!shadow || shadow->color.empty() || shadow->depth.empty())
++        return;
++    const uint32_t n = m_renderScale;
++    if (ctx.xyoffset.ofx > 0xFFFFu / n || ctx.xyoffset.ofy > 0xFFFFu / n)
++        return;
++    const uint32_t scaledW = shadow->scaledWidth;
++    const uint32_t scaledH = shadow->scaledHeight;
++    const int sx0 = static_cast<int>(ctx.scissor.x0) * static_cast<int>(n);
++    const int sy0 = static_cast<int>(ctx.scissor.y0) * static_cast<int>(n);
++    const int sx1 = std::min<int>(static_cast<int>(ctx.scissor.x1) * static_cast<int>(n) + static_cast<int>(n) - 1,
++                                  static_cast<int>(scaledW) - 1);
++    const int sy1 = std::min<int>(static_cast<int>(ctx.scissor.y1) * static_cast<int>(n) + static_cast<int>(n) - 1,
++                                  static_cast<int>(scaledH) - 1);
++    if (sx0 > sx1 || sy0 > sy1 || sx0 >= static_cast<int>(scaledW) || sy0 >= static_cast<int>(scaledH))
++        return;
++    GSPrimitiveBatch sbatch = batch;
++    for (uint32_t i = 0; i < batch.vertexCount; ++i)
++    {
++        sbatch.vertices[i].x *= static_cast<float>(n);
++        sbatch.vertices[i].y *= static_cast<float>(n);
++    }
++    auto &sctx = sbatch.state.context;
++    sctx.scissor.x0 = static_cast<uint16_t>(sx0);
++    sctx.scissor.x1 = static_cast<uint16_t>(sx1);
++    sctx.scissor.y0 = static_cast<uint16_t>(sy0);
++    sctx.scissor.y1 = static_cast<uint16_t>(sy1);
++    sctx.xyoffset.ofx = static_cast<uint16_t>(ctx.xyoffset.ofx * n);
++    sctx.xyoffset.ofy = static_cast<uint16_t>(ctx.xyoffset.ofy * n);
++
++    thread_local GSMem::TexturePageCache shadowCache;
++    shadowCache.ResetForBand(false);
++
++    RasterContext sr = raster;
++    sr.shadowPass = true;
++    constexpr int kBound = 1000000;
++    sr.rowBegin = raster.rowBegin <= -kBound ? std::numeric_limits<int>::min()
++                                              : raster.rowBegin * static_cast<int>(n);
++    sr.rowEnd = raster.rowEnd >= kBound ? std::numeric_limits<int>::max()
++                                        : raster.rowEnd * static_cast<int>(n);
++    sr.cache = &shadowCache;
++    sr.trace = nullptr;
++    sr.undo = nullptr;
++    sr.undoPages = nullptr;
++    sr.stats = nullptr;
++    sr.trackReads = false;
++    sr.clut = raster.clut;
++    sr.primitive = 0u;
++    sr.shadowFrameBase = shadow->color.data();
++    sr.shadowDepthBase = shadow->depth.data();
++    sr.shadowFrameStride = scaledW * 4u;
++    sr.shadowDepthStride = scaledW * 4u;
++    sr.shadowWidth = scaledW;
++    sr.shadowHeight = scaledH;
++
++    switch (state.prim.type)
++    {
++    case GS_PRIM_SPRITE:
++        DrawSprite(sbatch, sr);
++        break;
++    case GS_PRIM_TRIANGLE:
++    case GS_PRIM_TRISTRIP:
++    case GS_PRIM_TRIFAN:
++        DrawTriangle(sbatch, sr);
++        break;
++    case GS_PRIM_LINE:
++    case GS_PRIM_LINESTRIP:
++        DrawLine(sbatch, sr);
++        break;
++    case GS_PRIM_POINT:
++    {
++        const GSVertex &v = batch.vertices[0];
++        const int px = static_cast<int>(v.x) - (ctx.xyoffset.ofx >> 4);
++        const int py = static_cast<int>(v.y) - (ctx.xyoffset.ofy >> 4);
++        if (raster.ownsRow(py))
++        {
++            const PixelPipeline pipe = MakePixelPipeline(sbatch.state, sr);
++            for (uint32_t dy = 0; dy < n; ++dy)
++                for (uint32_t dx = 0; dx < n; ++dx)
++                {
++                    const int x = px * static_cast<int>(n) + static_cast<int>(dx);
++                    const int y = py * static_cast<int>(n) + static_cast<int>(dy);
++                    WritePixel(pipe, x, y, static_cast<u32>(v.z), v.r, v.g, v.b, v.a, v.fog);
++                }
++        }
++        break;
++    }
++    default:
++        break;
++    }
++}
++
++void GSCpuBackend::MirrorShadowClear(const GSContext &context, uint32_t source, uint32_t mask)
++{
++    if (m_renderScale <= 1u || context.frame.psm != GS_PSM_CT32)
++        return;
++    const uint32_t n = m_renderScale;
++    const uint32_t fbw = std::max<uint32_t>(context.frame.fbw, 1u);
++    for (ShadowTarget &shadow : m_shadows)
++    {
++        if (!shadow.active || shadow.fbp != context.frame.fbp || shadow.fbw != fbw || shadow.psm != GS_PSM_CT32)
++            continue;
++        const uint16_t clearX1 = std::max<uint16_t>(context.scissor.x0, context.scissor.x1);
++        const uint16_t clearY1 = std::max<uint16_t>(context.scissor.y0, context.scissor.y1);
++        const int xs = static_cast<int>(context.scissor.x0) * static_cast<int>(n);
++        const int ys = static_cast<int>(context.scissor.y0) * static_cast<int>(n);
++        const int xe = std::min<int>((static_cast<int>(clearX1) * static_cast<int>(n)) + static_cast<int>(n) - 1,
++                                     static_cast<int>(shadow.scaledWidth) - 1);
++        const int ye = std::min<int>((static_cast<int>(clearY1) * static_cast<int>(n)) + static_cast<int>(n) - 1,
++                                     static_cast<int>(shadow.scaledHeight) - 1);
++        if (xs > xe || ys > ye || xs >= static_cast<int>(shadow.scaledWidth) || ys >= static_cast<int>(shadow.scaledHeight))
++            continue;
++        const uint32_t sw = shadow.scaledWidth;
++        if (mask == 0u)
++        {
++            for (int y = ys; y <= ye; ++y)
++            {
++                uint32_t *row = reinterpret_cast<uint32_t *>(shadow.color.data() + static_cast<size_t>(y) * sw * 4u);
++                std::fill(row + xs, row + xe + 1, source);
++            }
++        }
++        else
++        {
++            for (int y = ys; y <= ye; ++y)
++            {
++                uint8_t *row = shadow.color.data() + static_cast<size_t>(y) * sw * 4u;
++                for (int x = xs; x <= xe; ++x)
++                {
++                    uint8_t *pixel = row + static_cast<size_t>(x) * 4u;
++                    uint32_t old = 0u;
++                    std::memcpy(&old, pixel, sizeof(old));
++                    const uint32_t value = (source & ~mask) | (old & mask);
++                    std::memcpy(pixel, &value, sizeof(value));
++                }
++            }
++        }
++    }
++}
++
++void GSCpuBackend::InvalidateShadowsForWrite(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y,
++                                             uint32_t maxX, uint32_t maxY)
++{
++    if (m_renderScale <= 1u || !m_vram)
++        return;
++    if (maxX < x) std::swap(x, maxX);
++    if (maxY < y) std::swap(y, maxY);
++    const uint32_t bwSafe = std::max<uint32_t>(bw, 1u);
++    for (ShadowTarget &shadow : m_shadows)
++    {
++        if (!shadow.active)
++            continue;
++        const PageSpan target = pageSpan(shadow.fbp << 5u, shadow.fbw, shadow.psm, 0u, 0u,
++                                         shadow.logicalWidth - 1u, shadow.logicalHeight - 1u);
++        const PageSpan write = pageSpan(base, bwSafe, psm, x, y, maxX, maxY);
++        if (spansOverlap(target, write))
++        {
++            shadow.active = false;
++            shadow.depthSeeded = false;
++            shadow.color.clear();
++            shadow.depth.clear();
++        }
++    }
++}
++
++bool GSCpuBackend::ShadowPresentDownsample(const std::vector<ShadowSnapshot> &shadows,
++                                           const GSFrameReg &frame,
++                                           uint32_t width,
++                                           uint32_t height,
++                                           uint32_t originX,
++                                           uint32_t originY,
++                                           bool frameFbpIsPages,
++                                           bool preserveAlpha,
++                                           std::vector<uint8_t> &outPixels) const
++{
++    if (m_renderScale <= 1u || preserveAlpha || !m_vram)
++        return false;
++    if (width == 0u || height == 0u || width > kHostFrameWidth || height > kHostFrameHeight || frame.psm != GS_PSM_CT32)
++        return false;
++    uint32_t keyFbp = 0u;
++    if (frameFbpIsPages)
++    {
++        keyFbp = frame.fbp;
++    }
++    else
++    {
++        if ((frame.fbp & 31u) != 0u)
++            return false;
++        keyFbp = frame.fbp >> 5u;
++    }
++    const uint32_t fbw = std::max<uint32_t>(frame.fbw, 1u);
++    const ShadowSnapshot *match = nullptr;
++    for (const ShadowSnapshot &snap : shadows)
++        if (snap.fbp == keyFbp && snap.fbw == fbw && snap.psm == frame.psm && snap.color)
++            match = &snap;
++    if (!match)
++        return false;
++    const uint32_t n = m_renderScale;
++    if (originX + width > match->logicalWidth || originY + height > match->logicalHeight)
++        return false;
++    const uint32_t scaledW = match->logicalWidth * n;
++    const uint32_t scaledH = match->logicalHeight * n;
++    if (match->color->size() != static_cast<size_t>(scaledW) * scaledH * 4u)
++        return false;
++    const uint8_t *src = match->color->data();
++    outPixels.assign(kHostFrameWidth * kHostFrameHeight * 4u, 0u);
++    const uint32_t area = n * n;
++    for (uint32_t y = 0; y < height; ++y)
++    {
++        uint8_t *dstRow = outPixels.data() + y * kHostFrameWidth * 4u;
++        const uint32_t sy = originY + y;
++        for (uint32_t x = 0; x < width; ++x)
++        {
++            const uint32_t sx = originX + x;
++            uint32_t sumR = 0u, sumG = 0u, sumB = 0u;
++            for (uint32_t dy = 0; dy < n; ++dy)
++            {
++                const uint8_t *row = src + static_cast<size_t>(sy * n + dy) * scaledW * 4u;
++                for (uint32_t dx = 0; dx < n; ++dx)
++                {
++                    const uint8_t *p = row + static_cast<size_t>(sx * n + dx) * 4u;
++                    sumR += p[0];
++                    sumG += p[1];
++                    sumB += p[2];
++                }
++            }
++            uint8_t *dst = dstRow + x * 4u;
++            dst[0] = static_cast<uint8_t>((sumR + area / 2u) / area);
++            dst[1] = static_cast<uint8_t>((sumG + area / 2u) / area);
++            dst[2] = static_cast<uint8_t>((sumB + area / 2u) / area);
++            dst[3] = 255u;
++        }
++    }
++    return true;
++}
++
+ uint32_t GSCpuBackend::LookupCLUT(const GSDrawState &state,
+                                   uint8_t index,
+                                   uint8_t cpsm,
+@@ -3064,6 +3656,35 @@ GSCpuBackend::TextureSampler GSCpuBackend::MakeTextureSampler(const GSDrawState
+ #pragma float_control(precise, on, push)
+ #endif
+ 
++void GSCpuBackend::ApplyShadowTextureSampler(TextureSampler &sampler, const GSDrawState &state, const RasterContext &raster) const
++{
++    if (!raster.shadowPass || !state.prim.tme || sampler.psm != GS_PSM_CT32 || sampler.clut != nullptr)
++        return;
++    const GSTex0Reg &tex = state.context.tex0;
++    if ((tex.tbp0 & 31u) != 0u)
++        return;
++    const uint32_t srcPage = tex.tbp0 >> 5u;
++    const uint32_t srcFbw = std::max<uint32_t>(tex.tbw, 1u);
++    const ShadowTarget *source = nullptr;
++    for (const ShadowTarget &shadow : m_shadows)
++        if (shadow.active && shadow.fbp == srcPage && shadow.fbw == srcFbw && shadow.psm == GS_PSM_CT32 &&
++            !shadow.color.empty() && shadow.logicalWidth != 0u && shadow.logicalHeight != 0u)
++        {
++            source = &shadow;
++            break;
++        }
++    if (!source)
++        return;
++    if (!state.prim.fst && (sampler.texW > static_cast<int>(source->logicalWidth) ||
++                            sampler.texH > static_cast<int>(source->logicalHeight)))
++        return;
++    sampler.shadowData = source->color.data();
++    sampler.shadowScale = m_renderScale;
++    sampler.shadowStridePixels = source->scaledWidth;
++    sampler.shadowMaxWidth = source->scaledWidth;
++    sampler.shadowMaxHeight = source->scaledHeight;
++}
++
+ uint32_t GSCpuBackend::SampleTexture(const TextureSampler &sampler, float s, float t, float q, uint16_t u, uint16_t v)
+ {
+     const int texW = sampler.texW;
+@@ -3081,13 +3702,19 @@ uint32_t GSCpuBackend::SampleTexture(const TextureSampler &sampler, float s, flo
+         texUf = s * invQ * static_cast<float>(texW);
+         texVf = t * invQ * static_cast<float>(texH);
+     }
+-
++    const uint32_t scale = sampler.shadowData ? sampler.shadowScale : 1u;
++    const int axisW = texW * static_cast<int>(scale);
++    const int axisH = texH * static_cast<int>(scale);
+     return SampleTextureAxes(sampler,
+-                             PrepareTextureAxis(texUf, texW, sampler.wrapU, sampler.minU, sampler.maxU, sampler.linear),
+-                             PrepareTextureAxis(texVf, texH, sampler.wrapV, sampler.minV, sampler.maxV, sampler.linear));
++                             PrepareTextureAxis(texUf * static_cast<float>(scale), axisW, sampler.wrapU,
++                                                static_cast<uint32_t>(sampler.minU) * scale,
++                                                static_cast<uint32_t>(sampler.maxU) * scale, sampler.linear),
++                             PrepareTextureAxis(texVf * static_cast<float>(scale), axisH, sampler.wrapV,
++                                                static_cast<uint32_t>(sampler.minV) * scale,
++                                                static_cast<uint32_t>(sampler.maxV) * scale, sampler.linear));
+ }
+ 
+-GSCpuBackend::TextureAxis GSCpuBackend::PrepareTextureAxis(float coordinate, int size, uint8_t mode, uint16_t regionMin, uint16_t regionMax, bool linear)
++GSCpuBackend::TextureAxis GSCpuBackend::PrepareTextureAxis(float coordinate, int size, uint8_t mode, uint32_t regionMin, uint32_t regionMax, bool linear)
+ {
+     TextureAxis axis{};
+     if (!linear)
+@@ -3105,6 +3732,16 @@ GSCpuBackend::TextureAxis GSCpuBackend::PrepareTextureAxis(float coordinate, int
+ 
+ PS2_FORCE_INLINE uint32_t GSCpuBackend::SampleTexel(const TextureSampler &sampler, int u, int v)
+ {
++    if (sampler.shadowData)
++    {
++        if (u < 0 || v < 0 || static_cast<uint32_t>(u) >= sampler.shadowMaxWidth ||
++            static_cast<uint32_t>(v) >= sampler.shadowMaxHeight)
++            return ConvertTexel(sampler, 0u);
++        uint32_t value = 0u;
++        std::memcpy(&value, sampler.shadowData +
++                                (static_cast<size_t>(v) * sampler.shadowStridePixels + static_cast<uint32_t>(u)) * 4u, 4u);
++        return ConvertTexel(sampler, value);
++    }
+     return ConvertTexel(sampler, sampler.fetch(*sampler.cache, m_vram, sampler.tbp0, sampler.tbw, static_cast<u32>(u), static_cast<u32>(v)));
+ }
+ 
+@@ -3140,8 +3777,28 @@ uint32_t GSCpuBackend::SampleTextureAxes(const TextureSampler &sampler, const Te
+     const float fx = u.frac;
+     const float fy = v.frac;
+     uint32_t quad[4];
+-    sampler.fetchQuad(*sampler.cache, m_vram, sampler.tbp0, sampler.tbw, static_cast<u32>(u.c0), static_cast<u32>(u.c1),
+-                      static_cast<u32>(v.c0), static_cast<u32>(v.c1), quad);
++    if (sampler.shadowData)
++    {
++        auto raw = [&](int sx, int sy) -> uint32_t
++        {
++            if (sx < 0 || sy < 0 || static_cast<uint32_t>(sx) >= sampler.shadowMaxWidth ||
++                static_cast<uint32_t>(sy) >= sampler.shadowMaxHeight)
++                return 0u;
++            uint32_t value = 0u;
++            std::memcpy(&value, sampler.shadowData +
++                                    (static_cast<size_t>(sy) * sampler.shadowStridePixels + static_cast<uint32_t>(sx)) * 4u, 4u);
++            return value;
++        };
++        quad[0] = raw(u.c0, v.c0);
++        quad[1] = raw(u.c1, v.c0);
++        quad[2] = raw(u.c0, v.c1);
++        quad[3] = raw(u.c1, v.c1);
++    }
++    else
++    {
++        sampler.fetchQuad(*sampler.cache, m_vram, sampler.tbp0, sampler.tbw, static_cast<u32>(u.c0), static_cast<u32>(u.c1),
++                          static_cast<u32>(v.c0), static_cast<u32>(v.c1), quad);
++    }
+     const uint32_t c00 = ConvertTexel(sampler, quad[0]);
+     const uint32_t c10 = ConvertTexel(sampler, quad[1]);
+     const uint32_t c01 = ConvertTexel(sampler, quad[2]);
+@@ -3263,6 +3920,12 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+         const uint16_t maxU = static_cast<uint16_t>((clamp >> 14) & 0x3FFu);
+         const uint16_t minV = static_cast<uint16_t>((clamp >> 24) & 0x3FFu);
+         const uint16_t maxV = static_cast<uint16_t>((clamp >> 34) & 0x3FFu);
++        const PixelPipeline pipe = MakePixelPipeline(state, raster);
++        TextureSampler sampler = MakeTextureSampler(state, *raster.cache, raster.clut);
++        ApplyShadowTextureSampler(sampler, state, raster);
++        const uint32_t texScale = sampler.shadowData ? sampler.shadowScale : 1u;
++        const int axisW = texW * static_cast<int>(texScale);
++        const int axisH = texH * static_cast<int>(texScale);
+         auto axisCoordinate = [&](float texF, int size) -> float
+         {
+             if (state.prim.fst)
+@@ -3275,6 +3938,12 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+             const float invQ = 1.0f / fabsQ(1.0f);
+             return normalized * invQ * static_cast<float>(size);
+         };
++        auto prepareAxis = [&](float texF, int size, int axisSize, uint8_t wrap, uint16_t rmin, uint16_t rmax) -> TextureAxis
++        {
++            const float coord = axisCoordinate(texF, size) * static_cast<float>(texScale);
++            return PrepareTextureAxis(coord, axisSize, wrap, static_cast<uint32_t>(rmin) * texScale,
++                                      static_cast<uint32_t>(rmax) * texScale, state.linearFilter);
++        };
+ 
+         thread_local std::vector<TextureAxis> columns;
+         columns.resize(static_cast<size_t>(drawX1 - drawX0 + 1));
+@@ -3282,17 +3951,14 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+         {
+             float tx = (static_cast<float>(x - unclippedX0) + 0.5f) / spriteW;
+             float texUf = u0f + (u1f - u0f) * tx;
+-            columns[static_cast<size_t>(x - drawX0)] =
+-                PrepareTextureAxis(axisCoordinate(texUf, texW), texW, wrapU, minU, maxU, state.linearFilter);
++            columns[static_cast<size_t>(x - drawX0)] = prepareAxis(texUf, texW, axisW, wrapU, minU, maxU);
+         }
+ 
+-        const PixelPipeline pipe = MakePixelPipeline(state, raster);
+-        const TextureSampler sampler = MakeTextureSampler(state, *raster.cache, raster.clut);
+         for (int y = raster.firstRow(drawY0); y <= raster.lastRow(drawY1); ++y)
+         {
+             float ty = (static_cast<float>(y - unclippedY0) + 0.5f) / spriteH;
+             float texVf = v0f + (v1f - v0f) * ty;
+-            const TextureAxis row = PrepareTextureAxis(axisCoordinate(texVf, texH), texH, wrapV, minV, maxV, state.linearFilter);
++            const TextureAxis row = prepareAxis(texVf, texH, axisH, wrapV, minV, maxV);
+ 
+             if (raster.batched)
+             {
+@@ -3410,7 +4076,9 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+     if (raster.firstRow(minY) > raster.lastRow(maxY))
+         return;
+     const PixelPipeline pipe = MakePixelPipeline(state, raster);
+-    const TextureSampler sampler = state.prim.tme ? MakeTextureSampler(state, *raster.cache, raster.clut) : TextureSampler{};
++    TextureSampler sampler = state.prim.tme ? MakeTextureSampler(state, *raster.cache, raster.clut) : TextureSampler{};
++    if (state.prim.tme)
++        ApplyShadowTextureSampler(sampler, state, raster);
+ 
+     float denom = (fy1 - fy2) * (fx0 - fx2) + (fx2 - fx1) * (fy0 - fy2);
+     if (std::fabs(denom) < 0.001f)
+@@ -3542,8 +4210,16 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch, const RasterConte
+                         texUf = is * invQ * texWf;
+                         texVf = it * invQ * texHf;
+                     }
+-                    axesU[i] = PrepareTextureAxis(texUf, sampler.texW, sampler.wrapU, sampler.minU, sampler.maxU, sampler.linear);
+-                    axesV[i] = PrepareTextureAxis(texVf, sampler.texH, sampler.wrapV, sampler.minV, sampler.maxV, sampler.linear);
++                    axesU[i] = PrepareTextureAxis(
++                        texUf * static_cast<float>(sampler.shadowData ? sampler.shadowScale : 1u),
++                        sampler.texW * static_cast<int>(sampler.shadowData ? sampler.shadowScale : 1u), sampler.wrapU,
++                        static_cast<uint32_t>(sampler.minU) * (sampler.shadowData ? sampler.shadowScale : 1u),
++                        static_cast<uint32_t>(sampler.maxU) * (sampler.shadowData ? sampler.shadowScale : 1u), sampler.linear);
++                    axesV[i] = PrepareTextureAxis(
++                        texVf * static_cast<float>(sampler.shadowData ? sampler.shadowScale : 1u),
++                        sampler.texH * static_cast<int>(sampler.shadowData ? sampler.shadowScale : 1u), sampler.wrapV,
++                        static_cast<uint32_t>(sampler.minV) * (sampler.shadowData ? sampler.shadowScale : 1u),
++                        static_cast<uint32_t>(sampler.maxV) * (sampler.shadowData ? sampler.shadowScale : 1u), sampler.linear);
+                 }
+                 for (int i = 0; i < count; ++i)
+                 {
+@@ -3809,6 +4485,8 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
+     const uint8_t dpsm = m_transfer.bitbltbuf.dpsm;
+     const uint32_t rrw = m_transfer.trxreg.rrw;
+     const uint32_t dsax = m_transfer.trxpos.dsax;
++    InvalidateShadowsForWrite(dpsm, dbp, dbw, dsax, m_transfer.trxpos.dsay,
++                              dsax + rrw - 1u, m_transfer.trxpos.dsay + m_transfer.trxreg.rrh - 1u);
+     uint32_t offset = 0u;
+     // Track the column/row of copiedPixels incrementally; a divide per uploaded pixel showed up in movie playback.
+     uint32_t column = m_transferState.copiedPixels % rrw;
+@@ -3943,6 +4621,10 @@ void GSCpuBackend::PerformLocalToLocalTransfer()
+         m_transferState.direction = 3u;
+         return;
+     }
++    InvalidateShadowsForWrite(m_transfer.bitbltbuf.dpsm, m_transfer.bitbltbuf.dbp,
++                              std::max<uint32_t>(m_transfer.bitbltbuf.dbw, 1u),
++                              m_transfer.trxpos.dsax, m_transfer.trxpos.dsay,
++                              m_transfer.trxpos.dsax + rrw - 1u, m_transfer.trxpos.dsay + rrh - 1u);
+ 
+     for (uint32_t pixel = 0; pixel < total; ++pixel)
+     {
+@@ -4109,6 +4791,7 @@ bool GSCpuBackend::ClearFramebufferNow(const GSContext &context, uint32_t rgba)
+     if (pixels < kMinParallelPixels || RasterParticipants() <= 1u)
+     {
+         clearRows(y0, y1);
++        MirrorShadowClear(context, source, mask);
+         return true;
+     }
+     // A pixel's bytes belong to its row alone, so rows clear independently.
+@@ -4117,6 +4800,7 @@ bool GSCpuBackend::ClearFramebufferNow(const GSContext &context, uint32_t rgba)
+     const uint32_t chunks = (y1 - y0) / 8u + 1u;
+     m_workers->runBands(chunks, [&](uint32_t chunk)
+                         { clearRows(y0 + chunk * 8u, std::min(y1, y0 + chunk * 8u + 7u)); });
++    MirrorShadowClear(context, source, mask);
+     return true;
+ }
+ 
+@@ -4203,6 +4887,7 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+     // Snapshot local memory under the backend lock, then perform the expensive
+     // display conversion without holding the producer-side raster lock.
+     thread_local std::vector<uint8_t> snapshot;
++    thread_local std::vector<ShadowSnapshot> shadowSnapshot;
+     GSPresentationRequest shown = request;
+     bool behind = false;
+     if (m_async)
+@@ -4220,9 +4905,10 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+         // the GS thread is behind, in which case the previous capture is the newest consistent frame.
+         std::lock_guard<std::mutex> lock(m_captureMutex);
+         const bool captureIsCurrent = !m_capturedVram.empty() && m_capturedDisplay.vsyncTick == request.vsyncTick;
+-        if (!m_capturedVram.empty() && (captureIsCurrent || behind))
++        if (!m_capturedVram.empty() && (captureIsCurrent || behind || m_renderScale > 1u))
+         {
+             snapshot = m_capturedVram;
++            shadowSnapshot = m_capturedShadows;
+             shown.pmode = m_capturedDisplay.pmode;
+             shown.smode2 = m_capturedDisplay.smode2;
+             shown.dispfb1 = m_capturedDisplay.dispfb1;
+@@ -4235,12 +4921,16 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+         }
+     }
+     if (!captured)
++    {
+         SnapshotVramNow(snapshot);
++        shadowSnapshot.clear();
++    }
+     if (snapshot.empty())
+         return {};
+ 
+     thread_local GSCpuBackend snapshotBackend;
+     snapshotBackend.Initialize(snapshot.data(), static_cast<uint32_t>(snapshot.size()));
++    snapshotBackend.m_presentShadows = shadowSnapshot;
+     return snapshotBackend.PresentFromLocalMemory(shown);
+ }
+ 
+@@ -4279,13 +4969,23 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+         pixels.clear();
+         usedPreferred = false;
+         if (allowPreferred && request.hasPreferredSource && request.preferredDestFbp == displayFrame.fbp &&
+-            (request.preferredSource.fbw != 0u || request.preferredSource.fbp != displayFrame.fbp) &&
+-            CopyFrameToHostRgba(request.preferredSource, width, height, pixels, preserveAlpha, true, false, 0u, 0u))
++            (request.preferredSource.fbw != 0u || request.preferredSource.fbp != displayFrame.fbp))
+         {
+-            selected = request.preferredSource;
+-            usedPreferred = true;
++            if (ShadowPresentDownsample(m_presentShadows, request.preferredSource, width, height, 0u, 0u, false,
++                                        preserveAlpha, pixels))
++            {
++                selected = request.preferredSource;
++                usedPreferred = true;
++            }
++            else if (CopyFrameToHostRgba(request.preferredSource, width, height, pixels, preserveAlpha, true, false, 0u, 0u))
++            {
++                selected = request.preferredSource;
++                usedPreferred = true;
++            }
+         }
+-        if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
++        if (pixels.empty() &&
++            !ShadowPresentDownsample(m_presentShadows, displayFrame, width, height, origin.x, origin.y, true, preserveAlpha, pixels) &&
++            !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
+             return false;
+ 
+         if (!usedPreferred && displayFrame.fbp == 0u && countNonBlackPixels(pixels, width, height) == 0u)
