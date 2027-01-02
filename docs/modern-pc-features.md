@@ -6,7 +6,7 @@ Target: Fullmetal Alchemist 3 (SLPM-66073), custom compatibility runtime with ra
 software GS rasterizer (`GSCpuBackend` / `GS` frontend), VU1 interpreter.
 
 Priority order: **1) presentation-level 16:9 → 2) modern presentation/upscale → 3) cheap overrides
-(texture filter, fullscreen/frame cap) → 4) true 3D widescreen (deferred, needs guest/VU1 RE) →
+(texture filter, fullscreen/frame cap) → 4) true 3D widescreen (implemented: `PS2X_ASPECT_WIDE`) →
 5) controller mapping, save states, fast-forward.**
 
 ---
@@ -91,40 +91,92 @@ window is already resizable and `DrawTexturePro` is resolution-independent, a 16
 1920x1080 window is the cheapest visible "modern" win: one click-to-fullscreen, crisp linear upscale,
 full-width image. HUD distortion is the accepted tradeoff for option (a).
 
-### 1b. True widescreen (widen the projection, not the presentation) — DEFERRED
+### 1b. True widescreen (widen the projection, not the presentation) — IMPLEMENTED (`PS2X_ASPECT_WIDE`)
 
-What "true widescreen" needs: the 640x448 framebuffer must contain a **wider horizontal frustum**
-(horizontally squeezed into 4:3), then the present stage stretches it back to 16:9, so circles stay
-round and the player sees more scene while HUD stays proportionally correct (or is separately
-compensated). This cannot be done by any post-projection vertex transform in the GS: by the time
-vertices reach the GS they are already in screen space (12.4 fixed point converted to `GSVertex.x/y`
-floats in guest pixel space, `include/runtime/gs/gs_types.h:103-118`), and the rasterizer subtracts
-`xyoffset` and clamps to scissor/framebuffer stride 640 (`gs_cpu_backend.cpp:3391-3409`,
-`3186-3215`; stride from `fbw * 64 * bpp` at `4139-4141`). Scaling X at the GS just zooms/crops;
-it cannot add scene that the projection never produced.
+Status: implemented in `tools/patches/0001-runtime-diagnostics.patch` (VU1 palette load hook),
+verified on the battle scene at deterministic EE VSync tick 1160 (savestate resume) and in live
+1280x720 windows. Default off: unset or `0` has zero effect.
 
-Where the hook actually lives:
+What "true widescreen" needs: the guest frame (here 512x448, presented letterboxed inside 640x448)
+must contain a **wider horizontal frustum** (horizontally compressed into 4:3), then the present
+stage stretches the frame back to 16:9 so world shapes keep their original proportions while the
+player sees more scene. This cannot be done by a post-projection transform in the GS: vertices
+arrive in screen space (`GSVertex.x/y`, `include/runtime/gs/gs_types.h:103-118`) after the VU1
+viewport transform; scaling X there only zooms/crops.
 
-- **VU1 path**: `XGKICK` drains VU1 data memory into GIF packets
-  (`vu/ps2_vu1_lower.cpp:667` handling opcode `0x6C`; `vu/ps2_vu1_core.cpp:845-926` packet copy +
-  `processGIFPacket` / `submitGifPacket` at line 923-925; CLIP at `vu/ps2_vu1_upper.cpp:385`).
-  A runtime-level FOV hack would intercept the VU1's transform constants or scale vertex X **before
-  the perspective divide / clip** in the game's microcode, i.e., a per-title microcode patch — not a
-  generic runtime knob.
-- **EE/guest path**: the projection/viewport matrix (likely built by the EE render walker
-  `FUN_001612C0` -> `FUN_00151790` per issue #1 discussion) is uploaded to VU1 via VIF1. Patching
-  that matrix's X scale (or a game constant / GsSetDefDrawEnv hook) is the cleanest true-widescreen
-  route but is game-specific reverse engineering. `sceGsSetDefDispEnv` (`Kernel/Stubs/GS.cpp:70-95`)
-  builds DISPLAY from `g_gparam` mode only; it carries no aspect decision to override.
-- **HUD**: UI in this game is drawn through the same GS path (sprites and/or triangles). A
-  widescreen patch must decide per-primitive or per-object whether to counter-scale HUD; GS-side
-  sprite detection (`GS_PRIM_SPRITE` in `GS::buildDrawBatch`, `gs_frontend.cpp:1741-1765`) is a
-  possible heuristic later, but it cannot fix sprites drawn in 3D or triangle UI.
+**How the game's 3D projection works (RE summary):**
 
-**Recommendation**: ship 1a now. Treat 1b as a dedicated RE task once the 3D render path is stable:
-identify the projection matrix upload and patch its X term by `4/3`, present with 16:9 stretch,
-then audit HUD primitives. Difficulty: **high**; compatibility risk: **medium-high** (per-title,
-can break culling/clipping assumptions).
+- The EE composes each complete 4x4 model-view-projection matrix per object/bone and uploads it
+  through VIF1. VU1 microcode copies the matrices into the VU data matrix palette at qaddr
+  `682..849` (4 qwords = 16 floats per row-vector matrix: stored rows `r0..r3`, output component
+  `j = dot(v, column j)`).
+- qaddr `682` is a fixed viewport/framebuffer matrix
+  `[256,0,0,0 / 0,224,0,0 / 0,0,8388500,17000 / 2048,2048,8388500,17000]` (maps NDC to the
+  512x448 12.4-fixed-point screen coordinates).
+- Palette slots from qaddr `686` are per-object clip-space matrices. Example captured at tick
+  1160: `r0=[0.14672,0.61587,0.95489,-0.95375]`, `r1=[0,2.0534,-0.28867,0.28832]`,
+  `r2=[1.6447,-0.054939,-0.085182,0.08508]`, `r3=[266.28,-60.844,-129.29,135.13]` — column 3 is the
+  perspective w row (unit view direction + camera distance), so the projection is already baked in
+  by the EE. Affine world/skinning matrices keep w column `[0,0,0,1]` and do not match.
+- VU1 loads the matrix rows with `LQ vf24..27, 682(vi1)` and multiplies input vertices into clip
+  space (VU PC `0x03b8..0x0488`), then clips in clip space (VU PC `0x1928..0x1d50`) and applies the
+  viewport transform (`0x0a68`, `0x1c88`). The 3D scene is entirely VU1; the 2D HUD is EE GIF
+  (Path2/Path3) and never touches these matrices.
+
+**Hook (runtime):**
+
+- `vu1ApplyWidescreenPaletteLoad()` in `ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp`, called from the
+  VU1 lower-unit `LQ`/`LQI`/`LQD` paths (`ps2x_vu1_lower.cpp`, declared in `ps2_vu1_detail.h`).
+- When `PS2X_ASPECT_WIDE` is set, every palette row load whose 4-row block passes the perspective
+  test (all three upper rows have a non-zero w column, sane homogeneous row 3) has its clip-space
+  X coefficient (lane 0 = column 0 of the row-vector matrix) multiplied by **3/4**. That widens the
+  horizontal tangent range by 4/3 inside the same 512x448 frame. The palette memory itself is not
+  modified; only the value loaded into the VF register is scaled, and with the env unset the helper
+  returns on its first branch.
+- Combine with the present stretch from 1a (`PS2X_ASPECT=16:9`): stretching 512x448 to 16:9 gives
+  pixel aspect 1.5556; with the 3/4 clip X the 3D shapes return to their original 4:3 proportions
+  and the extra frustum remains visible at the left/right edges.
+- Values: unset or `0` = off; `1` = 3/4 (16:9); a numeric value in `(0.25, 1)` overrides the
+  clip-space X multiplier directly (e.g. `0.5625` for wider targets).
+
+**Exact usage (env-gated, both needed for the finished picture):**
+
+```powershell
+$env:PS2X_ASPECT_WIDE = "1"     # widen the 3D frustum in the guest frame (VU1 palette hook)
+$env:PS2X_ASPECT      = "16:9"  # present-time stretch of the guest frame
+$env:PS2X_WINDOW      = "1280x720"   # or 1920x1080 / $env:PS2X_FULLSCREEN = "1"
+```
+
+`PS2X_ASPECT_WIDE=1` alone renders the wider 3D frustum squeezed into the 4:3 frame (useful as a
+diagnostic); add `PS2X_ASPECT=16:9` for the final 16:9 output.
+
+**Verification (2027-01-01, savestate `savestate_3d_t200k.bin` + minimal recipe env):**
+
+- `docs/media/widescreen_native_raw_pair_tick1160.png` — deterministic guest frames (512x448) at EE
+  VSync tick 1160: left baseline, right `PS2X_ASPECT_WIDE=1`. Vertical geometry is identical, the
+  wider frustum shows more of the street on both sides, and the HUD 1P/CPU panels keep exactly the
+  same frame pixels/positions (2D EE path untouched).
+- `docs/media/widescreen_native_16x9_pair_tick1160.png` — same two frames through the present 16:9
+  stretch (512x448 -> 1280x720): top is plain 16:9 stretch (fat 3D, stretched HUD), bottom is
+  wide + 16:9 (natural 3D proportions, more scene; HUD panels stay anchored at the bottom corners).
+- `docs/media/widescreen_native_window_base_16x9.png` / `widescreen_native_window_wide_16x9.png` —
+  real 1280x720 `PrintWindow` captures of the runtime window (baseline 16:9 vs wide + 16:9, later
+  battle animation frame where the HUD panels have faded).
+- Stability: 55 s wall run from the savestate (uncapped) with the feature on — no crash, no
+  missing-target, stable scene through the battle animation; baseline frame at tick 1160 is
+  bit-identical with the feature off (off = zero effect).
+
+**Limitations:**
+
+- The palette base/range (qaddr `686..849`) and the perspective test come from this title's VU1
+  microcode (`SLPM_660.73`); this is per-title runtime RE, not a universal PS2 rule. A rebuilt
+  microcode with a different palette layout needs the range re-derived.
+- HUD stays at fixed frame coordinates (not touched by the projection hook), but the 16:9 present
+  stretch still stretches those 2D pixels horizontally by 4/3 relative to the original 4:3 display,
+  with the panels anchored at the corners. Per-sprite HUD counter-scaling in the GS frontend is a
+  separate follow-up.
+- Any EE-side culling using the unscaled matrix could clip objects newly visible at the far sides;
+  none observed in the battle-scene frames captured.
 
 ---
 
@@ -236,10 +288,10 @@ compatibility risk is zero and each can be turned off individually.
 **Patch B — force-bilinear texture filter (2 lines, `gs_frontend.cpp:1764`):**
 `PS2X_TEX_FILTER=linear|nearest` overriding `batch.state.linearFilter`.
 
-**Patch C (after 3D gameplay is stable) — true widescreen:** identify the game's projection matrix
-upload (EE `FUN_001612C0` draw walker → VIF1/VU1 path; VU1 `XGKICK` at
-`vu/ps2_vu1_core.cpp:845-926`) and scale its X term by 4/3, then present with `PS2X_ASPECT=16:9`.
-Requires per-title RE and HUD audit; do not block 1/2 on it.
+**Patch C — true widescreen (implemented as 1b):** `PS2X_ASPECT_WIDE=1` scales the clip-space X
+coefficient of projection-carrying matrices in the VU1 palette by 3/4 at load time
+(`vu1ApplyWidescreenPaletteLoad`, VU1 `LQ/LQI/LQD`); combine with `PS2X_ASPECT=16:9` to present the
+wider frustum. See §1b for the RE anchors, usage and verification images.
 
 **Verification**: run with `PS2X_PERF_LOG=1` (existing perf line, `ps2_runtime.cpp:394-439, 468-513`)
 to confirm `guest_vps`/`host_fps` unchanged after the present changes, and `PS2X_FRAME_DUMP` to
