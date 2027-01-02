@@ -168,6 +168,23 @@ fan-patched ELF are separate targets.
 7. Run for a fixed window (hard timeout): `powershell -File tools\run_game.ps1 -Seconds 220 -Tag run1`
    (defaults to `build\game_r5900`; `-StockMips` selects the old stock-MIPS build).
 
+### Launcher
+
+A GUI front end for the runner lives in `launcher/`:
+
+```bat
+launcher\build_launcher.bat
+launcher\FMA3Launcher.exe
+```
+
+It auto-detects the runner exe, `game\SLPM_660.73`, `pad_script_extended3.txt` and an
+optional disc image, launches from a Play landing page with a big **Play** button
+(minimal 3D recipe environment, streaming output into `launcher\logs\run_*.out/.err`),
+and splits options into **Display / Input / Saves / Advanced / About** tabs with a live
+environment preview, status tiles, and a persistent **YOUR BUILD** strip. See
+[launcher/README.md](launcher/README.md) for the full env-var mapping and
+`docs/media/launcher.png` for a screenshot.
+
 ## Runtime notes
 
 **Minimal working 3D verification recipe** (A/B-tested; only three flags are still
