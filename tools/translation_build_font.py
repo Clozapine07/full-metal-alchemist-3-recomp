@@ -72,6 +72,35 @@ def swizzle_p6t4(pixels, w: int, h: int, size: int) -> bytearray:
     return out
 
 
+def swizzle8(pixels, w: int, h: int, default=0) -> list:
+    out = [default] * len(pixels)
+    length = len(pixels)
+    for index in range(w * h):
+        x = index % w
+        y = index // w
+        block_location = (y & ~0xF) * w + (x & ~0xF) * 2
+        swap_selector = (((y + 2) >> 2) & 0x1) * 4
+        position_y = (((y & ~3) >> 1) + (y & 1)) & 0x7
+        column_location = position_y * w * 2 + ((x + swap_selector) & 0x7) * 4
+        byte_number = ((y >> 1) & 1) + ((x >> 2) & 2)
+        coord = block_location + column_location + byte_number
+        if coord < length:
+            out[coord] = pixels[index]
+    return out
+
+
+def unswizzle_palette(swizzled) -> list:
+    out = [0] * 256
+    j = 0
+    for i in range(0, 256, 32):
+        out[i:i + 8] = swizzled[j:j + 8]
+        out[i + 16:i + 24] = swizzled[j + 8:j + 16]
+        out[i + 8:i + 16] = swizzled[j + 16:j + 24]
+        out[i + 24:i + 32] = swizzled[j + 24:j + 32]
+        j += 32
+    return out
+
+
 def color_distance(c1, c2, checkalpha: bool) -> float:
     s = (c1[0] - c2[0]) ** 2 + (c1[1] - c2[1]) ** 2 + (c1[2] - c2[2]) ** 2
     if checkalpha:
@@ -135,10 +164,9 @@ def build_font_tex(archive_path: Path, entry_idx: int, section_idx: int,
         png = work_folder / f"{base_name}_{texi:02d}.png"
         if not png.is_file():
             continue
-        width = math.ceil(texture["width"] / 0x80) * 0x80
-        height = math.ceil(texture["height"] / 0x80) * 0x80
         texptr = ptrs[texture["data"]]
         pal = []
+        clutptr = None
         if texture["clut"] != 0xFFFF:
             clutptr = ptrs[texture["clut"]]
             start = headersize + clutptr["offset"]
@@ -148,8 +176,17 @@ def build_font_tex(archive_path: Path, entry_idx: int, section_idx: int,
                     a = min(255, int((a * 255) / 128))
                 pal.append((r, g, b, a))
             if len(pal) == 256:
-                # 8bpp CLUT swizzle; the font atlas uses 16 entries and skips this.
-                pal = [pal[((i & 0xE7) | ((i >> 3) & 1) << 3 | ((i >> 3) & 1) << 1)] for i in range(256)]
+                # 8bpp CSM1 palette swizzle: swap the middle 8 colours of each 32-colour block.
+                pal = unswizzle_palette(pal)
+            if clutptr["bpp"] == 4:
+                width = math.ceil(texture["width"] / 0x80) * 0x80
+                height = math.ceil(texture["height"] / 0x80) * 0x80
+            else:
+                width = math.ceil(texture["width"] / 8) * 8
+                height = math.ceil(texture["height"] / 8) * 8
+        else:
+            width = math.ceil(texture["width"] / 0x80) * 0x80
+            height = math.ceil(texture["height"] / 0x80) * 0x80
         if not pal:
             # 32-bit direct texture: copy RGBA bytes
             img = Image.open(png).convert("RGBA")
@@ -170,7 +207,14 @@ def build_font_tex(archive_path: Path, entry_idx: int, section_idx: int,
                 colors[x] = palette_index(pal, px[j, i], checkalpha=True)
                 x += 1
         if clutptr["bpp"] == 8:
-            raise RuntimeError("8bpp texture repack not needed for font atlas")
+            swizzled = swizzle8(colors, width, height)
+            data = bytes(v & 0xFF for v in swizzled)
+            if len(data) > texptr["size"]:
+                raise RuntimeError(f"{png}: 8bpp data {len(data)} exceeds slot {texptr['size']}")
+            start = headersize + texptr["offset"]
+            tex[start:start + len(data)] = data
+            pages += 1
+            continue
         data = swizzle_p6t4(colors, width, height, texptr["size"])
         start = headersize + texptr["offset"]
         tex[start:start + len(data)] = data

@@ -18582,10 +18582,10 @@ index 0000000..1284ff8
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_text_patch.cpp b/ps2xRuntime/src/lib/ps2_text_patch.cpp
 new file mode 100644
-index 0000000..656b5e4
+index 0000000..ff380ec
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_text_patch.cpp
-@@ -0,0 +1,1015 @@
+@@ -0,0 +1,1128 @@
 +// Runtime English text patch for FMA3 (SLPM-66073), driven by AGT FMAKamiData.
 +//
 +// Overrides the four glyph-stream consumers with VWF-aware implementations:
@@ -18624,6 +18624,7 @@ index 0000000..656b5e4
 +void FUN_00145e70_0x145e70(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 +void FUN_00146bb0_0x146bb0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 +void FUN_00147d20_0x147d20(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++void FUN_0014b7e0_0x14b7e0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 +
 +namespace
 +{
@@ -18631,6 +18632,9 @@ index 0000000..656b5e4
 +    constexpr uint32_t kMeasureAddr = 0x00145e70u;
 +    constexpr uint32_t kCursorAddr = 0x00145770u;
 +    constexpr uint32_t kCenterAddr = 0x00147d20u;
++    // AGT bin_patch.asm extras ported as runtime hooks:
++    constexpr uint32_t kSaveTitleAddr = 0x0014b7e0u; // build icon.sys save title
++    constexpr uint32_t kPadMaskAddr = 0x001ab750u;   // write extended pad masks (D-pad -> left stick)
 +
 +    constexpr uint64_t kFnvOffset = 1469598103934665603ull;
 +    constexpr uint64_t kFnvPrime = 1099511628211ull;
@@ -18681,6 +18685,7 @@ index 0000000..656b5e4
 +    std::vector<uint8_t> g_fontPatch5;
 +    std::vector<uint8_t> g_fontPatch6;
 +    std::unordered_set<uint32_t> g_patchedFontPtrs;
++    std::unordered_set<uint64_t> g_tracedKeys;
 +    bool g_installed = false;
 +    bool g_trace = false;
 +    uint64_t g_drawStats = 0;
@@ -18727,6 +18732,17 @@ index 0000000..656b5e4
 +        if (off > PS2_RAM_SIZE - 2u)
 +            return false;
 +        std::memcpy(rdram + off, &value, 2u);
++        return true;
++    }
++
++    inline bool guestWrite32Value(uint8_t *rdram, uint32_t addr, uint32_t value)
++    {
++        if (!rdram)
++            return false;
++        const uint32_t off = addr & PS2_RAM_MASK;
++        if (off > PS2_RAM_SIZE - 4u)
++            return false;
++        std::memcpy(rdram + off, &value, 4u);
 +        return true;
 +    }
 +
@@ -19283,6 +19299,22 @@ index 0000000..656b5e4
 +            return;
 +        }
 +        applyFontPatches(rdram, obj);
++        if (g_trace && g_tracedKeys.size() < 4096u)
++        {
++            uint32_t tr = 0;
++            uint16_t ti = 0;
++            if (guestRead32(rdram, obj + kObjRes, tr) && guestRead16(rdram, obj + kObjIndex, ti))
++            {
++                const TableInfo tinfo = getTableInfo(rdram, tr);
++                const uint64_t key = tinfo.hash ^ (static_cast<uint64_t>(ti) << 48);
++                if (g_tracedKeys.insert(key).second)
++                {
++                    std::cerr << "[text-patch] draw table=0x" << std::hex << tinfo.hash
++                              << " idx=" << std::dec << ti << " len=" << translated->size()
++                              << std::endl;
++                }
++            }
++        }
 +
 +        uint8_t tmp8 = 0;
 +        uint16_t tmp16 = 0;
@@ -19484,6 +19516,65 @@ index 0000000..656b5e4
 +        setReturn(rdram, ctx, static_cast<uint32_t>(result), false);
 +    }
 +
++    // ---- save-title strings (AGT bin_patch.asm 0x14b7e0 / 0x14b868) ----
++    // FUN_0014b7e0 fills the 0x3c4-byte icon.sys buffer: it sprintf's the slot's
++    // title pointer (table 0x312290) into buf+0xC0 and then stores strlen(title)
++    // into the u16 at buf+6 (line-break byte offset).  We let the original run
++    // and replace the title with AGT's fullwidth Sjis string plus break=18.
++    void wrapper_save_title(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        const uint32_t buf = GPR_U32(ctx, 4);
++        const uint32_t slot = GPR_U32(ctx, 5);
++        FUN_0014b7e0_0x14b7e0(rdram, ctx, runtime);
++        if (buf == 0u || slot >= 20u)
++            return;
++        if (ctx->pc != GPR_U32(ctx, 31))
++            return; // yielded mid-function; do not touch yet
++        static const uint8_t kPrefix[] = {
++            0x82, 0x65, 0x82, 0x95, 0x82, 0x8c, 0x82, 0x8c, 0x82, 0x8d,
++            0x82, 0x85, 0x82, 0x94, 0x82, 0x81, 0x82, 0x8c, 0x82, 0x60,
++            0x82, 0x8c, 0x82, 0x83, 0x82, 0x88, 0x82, 0x85, 0x82, 0x8d,
++            0x82, 0x89, 0x82, 0x93, 0x82, 0x94, 0x82, 0x52, 0x82, 0x65,
++            0x82, 0x68, 0x82, 0x6b, 0x82, 0x64,
++        }; // "ＦｕｌｌｍｅｔａｌＡｌｃｈｅｍｉｓｔ３ＦＩＬＥ"
++        std::vector<uint8_t> title(kPrefix, kPrefix + sizeof(kPrefix));
++        const uint32_t n = slot + 1u;
++        title.push_back(0x82);
++        title.push_back(static_cast<uint8_t>(0x4f + (n / 10u)));
++        title.push_back(0x82);
++        title.push_back(static_cast<uint8_t>(0x4f + (n % 10u)));
++        title.push_back(0x00);
++        guestWriteBytes(rdram, buf + 0xC0u, title);
++        guestWrite16(rdram, buf + 0x06u, 18u);
++        if (g_trace)
++        {
++            std::cerr << "[text-patch] save title slot=" << slot
++                      << " buf=0x" << std::hex << buf << std::dec << std::endl;
++        }
++    }
++
++    // ---- left-stick pad fix (AGT bin_patch.asm 0x1ab750 / PADMASK_EXTEND_STICK) ----
++    // Original leaf: *a0 = t3; *a1 = t2; returns.  AGT ORs the D-pad bits
++    // (mask & 0xf0) << 12 into bits 16..19 (left-stick bits) of both masks.
++    void wrapper_pad_mask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        (void)runtime;
++        const uint32_t a0 = GPR_U32(ctx, 4);
++        const uint32_t a1 = GPR_U32(ctx, 5);
++        const uint32_t t3 = GPR_U32(ctx, 11);
++        const uint32_t t2 = GPR_U32(ctx, 10);
++        const uint32_t t3Ext = t3 | ((t3 & 0xF0u) << 12);
++        const uint32_t t2Ext = t2 | ((t2 & 0xF0u) << 12);
++        if (a0 != 0u)
++            guestWrite32Value(rdram, a0, t3Ext);
++        if (a1 != 0u)
++            guestWrite32Value(rdram, a1, t2Ext);
++        SET_GPR_U32(ctx, 11, t3Ext);
++        SET_GPR_U32(ctx, 10, t2Ext);
++        SET_GPR_U32(ctx, 2, (t2 & 0xF0u) << 12);
++        ctx->pc = GPR_U32(ctx, 31);
++    }
++
 +    bool loadMap(const std::string &path)
 +    {
 +        std::ifstream f(path, std::ios::binary);
@@ -19587,17 +19678,39 @@ index 0000000..656b5e4
 +    };
 +    g_fontPatch5 = loadBlob("font_0000_005.tex");
 +    g_fontPatch6 = loadBlob("font_0000_006.tex");
++    // If the asset overlay pack built by tools/translation_build_assets.py sits
++    // next to text_patch.bin, activate the existing IOP mod-pack overlay for
++    // CFC.DIG automatically (unless the user already chose PS2X_MOD_DIR).
++    const char *modEnv = std::getenv("PS2X_MOD_DIR");
++    if (modEnv == nullptr || *modEnv == '\0')
++    {
++        const std::filesystem::path overlayDir = mapDir / "overlay_pack";
++        std::error_code ovEc;
++        if (std::filesystem::is_regular_file(overlayDir / "CFC.DIG", ovEc))
++        {
++            const std::string overlayStr = overlayDir.string();
++#if defined(_WIN32)
++            _putenv_s("PS2X_MOD_DIR", overlayStr.c_str());
++#else
++            setenv("PS2X_MOD_DIR", overlayStr.c_str(), 1);
++#endif
++            std::cerr << "[text-patch] asset overlay pack " << overlayStr
++                      << " (PS2X_MOD_DIR)" << std::endl;
++        }
++    }
 +    g_trace = std::getenv("PS2X_TEXT_TRACE") != nullptr;
 +    bool ok = true;
 +    ok = runtime.replaceFunction(kDrawAddr, wrapper_draw) && ok;
 +    ok = runtime.replaceFunction(kMeasureAddr, wrapper_measure) && ok;
 +    ok = runtime.replaceFunction(kCursorAddr, wrapper_cursor) && ok;
 +    ok = runtime.replaceFunction(kCenterAddr, wrapper_center) && ok;
++    ok = runtime.replaceFunction(kSaveTitleAddr, wrapper_save_title) && ok;
++    ok = runtime.replaceFunction(kPadMaskAddr, wrapper_pad_mask) && ok;
 +    g_installed = ok;
 +    std::cerr << "[text-patch] loaded " << g_entries.size() << " entries, "
 +              << g_widths.size() << " glyph widths from " << path
 +              << ", fonts=" << g_fontPatch5.size() << "/" << g_fontPatch6.size()
-+              << (ok ? " (draw/measure/cursor/center hooked)" : " (registration failed)")
++              << (ok ? " (draw/measure/cursor/center/save-title/pad-mask hooked)" : " (registration failed)")
 +              << std::endl;
 +    return ok;
 +}
