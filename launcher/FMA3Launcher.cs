@@ -366,7 +366,11 @@ namespace Fma3Launcher
         private string _exePath;
         private string _elfPath;
         private string _padPath;
+        private string _inputMapPath;
         private string _discPath;
+        private string _textPatchPath;
+        private string _modDirPath;
+        private string _patchFilePath;
         private string _logsDir;
         private string _gitInfo = "unavailable";
 
@@ -392,9 +396,22 @@ namespace Fma3Launcher
         private DarkCombo _cboFilter;
         private DarkCombo _cboAspect;
         private DarkCombo _cboTex;
+        private DarkCombo _cboUpscaler;
+        private FlatCheck _chkAspectWide;
+        private FlatCheck _chkHud;
         private TextBox _txtPadPath;
+        private TextBox _txtInputMapPath;
         private FlatCheck _chkUncapped;
+        private FlatCheck _chkTextPatch;
+        private TextBox _txtTextPatchPath;
+        private FlatCheck _chkMods;
+        private TextBox _txtModDir;
+        private TextBox _txtPatchFile;
+        private FlatCheck _chkPatchVerify;
+        private FlatCheck _chkModTrace;
+        private FlatCheck _chkIopRpcTrace;
         private TextBox _txtStatePath;
+        private TextBox _txtQuickSavePath;
         private FlatCheck _chkSaveAtTick;
         private TextBox _txtSaveTick;
         private FlatCheck _chkLoadState;
@@ -455,6 +472,7 @@ namespace Fma3Launcher
             RefreshPaths();
             UpdateForcedControls();
             UpdateSavestateControls();
+            UpdateModsControls();
             UpdateLogVisibility();
             UpdateEnvPreview();
             ShowTab(0);
@@ -555,7 +573,7 @@ namespace Fma3Launcher
             };
             Controls.Add(tabsBar);
 
-            string[] tabNames = new string[] { "Play", "Display", "Input", "Saves", "Advanced", "About" };
+            string[] tabNames = new string[] { "Play", "Display", "Input", "Saves", "Mods & Patches", "Advanced", "About" };
             _tabs = new TabButton[tabNames.Length];
             int tx = 18;
             for (int i = 0; i < tabNames.Length; i++)
@@ -587,8 +605,9 @@ namespace Fma3Launcher
             BuildDisplayPage(_pages[1]);
             BuildInputPage(_pages[2]);
             BuildSavesPage(_pages[3]);
-            BuildAdvancedPage(_pages[4]);
-            BuildAboutPage(_pages[5]);
+            BuildModsPage(_pages[4]);
+            BuildAdvancedPage(_pages[5]);
+            BuildAboutPage(_pages[6]);
 
             // ---- shared environment preview card (settings tabs)
             _previewCard = MakeCard(584, 204, 332, 396, "ENVIRONMENT PREVIEW");
@@ -841,48 +860,66 @@ namespace Fma3Launcher
             CardPanel card = MakeCard(24, 12, 548, 396, "DISPLAY");
             page.Controls.Add(card);
 
-            card.Controls.Add(MakeFieldLabel("Window size", 24, 48, 150));
-            _cboWindow = MakeCombo(184, 46, 260);
+            card.Controls.Add(MakeFieldLabel("Window size", 24, 44, 150));
+            _cboWindow = MakeCombo(184, 42, 260);
             _cboWindow.Items.AddRange(new object[] { "Default (640x448)", "1280x896", "1920x1080" });
             _cboWindow.SelectedIndex = 0;
             _cboWindow.SelectedIndexChanged += delegate { OnOptionChanged(); };
             card.Controls.Add(_cboWindow);
             _tips.SetToolTip(_cboWindow, "PS2X_WINDOW \u2014 requested window/render size. Default keeps 640x448. Runtime-optional: ignored by builds that do not read it.");
 
-            card.Controls.Add(MakeFieldLabel("Fullscreen", 24, 96, 150));
-            _chkFullscreen = MakeCheck("Fullscreen enabled", 184, 95, 260, 22);
+            card.Controls.Add(MakeFieldLabel("Fullscreen", 24, 80, 150));
+            _chkFullscreen = MakeCheck("Fullscreen enabled", 184, 79, 260, 22);
             _chkFullscreen.CheckedChanged += delegate { OnOptionChanged(); };
             card.Controls.Add(_chkFullscreen);
             _tips.SetToolTip(_chkFullscreen, "PS2X_FULLSCREEN=1 \u2014 borderless fullscreen. Runtime-optional.");
 
-            Label lblF11 = MakeHintLabel("F11 toggles fullscreen in-game.", 184, 120, 260, 18);
+            Label lblF11 = MakeHintLabel("F11 toggles fullscreen in-game.", 184, 102, 260, 16);
             card.Controls.Add(lblF11);
 
-            card.Controls.Add(MakeFieldLabel("Present filter", 24, 152, 150));
-            _cboFilter = MakeCombo(184, 150, 260);
+            card.Controls.Add(MakeFieldLabel("Present filter", 24, 132, 150));
+            _cboFilter = MakeCombo(184, 130, 260);
             _cboFilter.Items.AddRange(new object[] { "Default", "Linear", "Nearest" });
             _cboFilter.SelectedIndex = 0;
             _cboFilter.SelectedIndexChanged += delegate { OnOptionChanged(); };
             card.Controls.Add(_cboFilter);
             _tips.SetToolTip(_cboFilter, "PS2X_FILTER=linear|nearest \u2014 output present filter. Runtime-optional.");
 
-            card.Controls.Add(MakeFieldLabel("Aspect", 24, 200, 150));
-            _cboAspect = MakeCombo(184, 198, 260);
-            _cboAspect.Items.AddRange(new object[] { "4:3 native", "16:9 stretched" });
-            _cboAspect.SelectedIndex = 0;
-            _cboAspect.SelectedIndexChanged += delegate { OnOptionChanged(); };
-            card.Controls.Add(_cboAspect);
-            _tips.SetToolTip(_cboAspect, "PS2X_ASPECT=16:9 \u2014 16:9 stretches the 4:3 frame; default is native 4:3. Runtime-optional.");
-
-            card.Controls.Add(MakeFieldLabel("Texture filter", 24, 248, 150));
-            _cboTex = MakeCombo(184, 246, 260);
+            card.Controls.Add(MakeFieldLabel("Texture filter", 24, 170, 150));
+            _cboTex = MakeCombo(184, 168, 260);
             _cboTex.Items.AddRange(new object[] { "Default", "Linear", "Nearest" });
             _cboTex.SelectedIndex = 0;
             _cboTex.SelectedIndexChanged += delegate { OnOptionChanged(); };
             card.Controls.Add(_cboTex);
             _tips.SetToolTip(_cboTex, "PS2X_TEX_FILTER=linear|nearest \u2014 texture sampling filter. Runtime-optional.");
 
-            Label lblNote = MakeHintLabel("These map to PS2X_WINDOW, PS2X_FULLSCREEN, PS2X_FILTER, PS2X_ASPECT and PS2X_TEX_FILTER. Runtime-optional: they are passed on launch and harmless when the runner build does not consume them yet. The env preview on the right updates live.", 24, 300, 500, 66);
+            card.Controls.Add(MakeFieldLabel("Upscaler", 24, 208, 150));
+            _cboUpscaler = MakeCombo(184, 206, 260);
+            _cboUpscaler.Items.AddRange(new object[] { "Default", "Nearest", "Linear", "FSR", "EASU", "Integer" });
+            _cboUpscaler.SelectedIndex = 0;
+            _cboUpscaler.SelectedIndexChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_cboUpscaler);
+            _tips.SetToolTip(_cboUpscaler, "PS2X_UPSCALER=nearest|linear|fsr|easu|integer \u2014 output upscaler. Default sends nothing. Runtime-optional.");
+
+            card.Controls.Add(MakeFieldLabel("Aspect", 24, 246, 150));
+            _cboAspect = MakeCombo(184, 244, 260);
+            _cboAspect.Items.AddRange(new object[] { "4:3 native", "16:9 stretched" });
+            _cboAspect.SelectedIndex = 0;
+            _cboAspect.SelectedIndexChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_cboAspect);
+            _tips.SetToolTip(_cboAspect, "PS2X_ASPECT=16:9 \u2014 16:9 stretches the 4:3 frame; default is native 4:3. Runtime-optional.");
+
+            _chkAspectWide = MakeCheck("True 16:9 widescreen (3D)", 184, 274, 300, 22);
+            _chkAspectWide.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkAspectWide);
+            _tips.SetToolTip(_chkAspectWide, "PS2X_ASPECT_WIDE=1 \u2014 true 16:9 3D widescreen projection (wider frustum). Pair with Aspect 16:9. Runtime-optional.");
+
+            _chkHud = MakeCheck("HUD enabled", 184, 298, 300, 22);
+            _chkHud.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkHud);
+            _tips.SetToolTip(_chkHud, "PS2X_HUD=1 \u2014 HUD toggle for the runtime. Runtime-optional.");
+
+            Label lblNote = MakeHintLabel("These map to PS2X_WINDOW, PS2X_FULLSCREEN, PS2X_FILTER, PS2X_TEX_FILTER, PS2X_UPSCALER, PS2X_ASPECT, PS2X_ASPECT_WIDE and PS2X_HUD. Runtime-optional: they are passed on launch and harmless when the runner build does not consume them yet. The env preview on the right updates live.", 24, 330, 500, 56);
             card.Controls.Add(lblNote);
         }
 
@@ -891,27 +928,40 @@ namespace Fma3Launcher
             CardPanel card = MakeCard(24, 12, 548, 396, "INPUT");
             page.Controls.Add(card);
 
-            card.Controls.Add(MakeFieldLabel("Pad script", 24, 48, 150));
-            _txtPadPath = MakeTextBox(184, 46, 232, 24);
+            card.Controls.Add(MakeFieldLabel("Pad script", 24, 44, 150));
+            _txtPadPath = MakeTextBox(184, 42, 232, 24);
             _txtPadPath.TextChanged += delegate { _padPath = _txtPadPath.Text.Trim(); UpdatePathsUi(); OnOptionChanged(); };
             _tips.SetToolTip(_txtPadPath, "PS2X_PAD_SCRIPT_FILE \u2014 full path to the pad script (default: pad_script_extended3.txt in the repo root).");
             card.Controls.Add(_txtPadPath);
 
-            FlatButton btnPad = MakeSecondaryButton("Choose file\u2026", 424, 45, 104, 28);
+            FlatButton btnPad = MakeSecondaryButton("Choose file\u2026", 424, 41, 104, 28);
             btnPad.Click += delegate { BrowsePad(); };
             card.Controls.Add(btnPad);
 
-            _chkUncapped = MakeCheck("Uncapped FPS", 24, 92, 220, 22);
+            Label lblPath = MakeHintLabel("Default: <repo>\\pad_script_extended3.txt", 184, 66, 360, 16);
+            card.Controls.Add(lblPath);
+
+            card.Controls.Add(MakeFieldLabel("Input map (.ini)", 24, 104, 150));
+            _txtInputMapPath = MakeTextBox(184, 102, 232, 24);
+            _txtInputMapPath.TextChanged += delegate { _inputMapPath = _txtInputMapPath.Text.Trim(); OnOptionChanged(); };
+            _tips.SetToolTip(_txtInputMapPath, "PS2X_INPUT_MAP \u2014 optional keyboard/gamepad remap .ini (see config\\input.example.ini). Leave empty for built-in controls.");
+            card.Controls.Add(_txtInputMapPath);
+
+            FlatButton btnMap = MakeSecondaryButton("Choose file\u2026", 424, 101, 104, 28);
+            btnMap.Click += delegate { BrowseInputMap(); };
+            card.Controls.Add(btnMap);
+
+            Label lblMapHint = MakeHintLabel("Optional remap file, e.g. config\\input.example.ini", 184, 126, 360, 16);
+            card.Controls.Add(lblMapHint);
+
+            _chkUncapped = MakeCheck("Uncapped FPS", 24, 160, 220, 22);
             _chkUncapped.Checked = true;
             _chkUncapped.CheckedChanged += delegate { OnOptionChanged(); };
             card.Controls.Add(_chkUncapped);
             _tips.SetToolTip(_chkUncapped, "PS2X_UNCAPPED_FPS=1 \u2014 run as fast as possible instead of the 60 Hz cap. Part of the minimal 3D recipe; leave on for normal runs.");
 
-            Label lblHint = MakeHintLabel("Uncapped FPS removes the 60 Hz frame cap (PS2X_UNCAPPED_FPS=1). It is part of the minimal working recipe \u2014 leave it on for normal runs. The pad script feeds scripted controller input to the game.", 24, 126, 500, 60);
+            Label lblHint = MakeHintLabel("Uncapped FPS removes the 60 Hz frame cap (PS2X_UNCAPPED_FPS=1). It is part of the minimal working recipe \u2014 leave it on for normal runs. The pad script feeds scripted controller input to the game; the input map remaps keyboard/gamepad buttons via PS2X_INPUT_MAP.", 24, 194, 500, 72);
             card.Controls.Add(lblHint);
-
-            Label lblPath = MakeHintLabel("Default: <repo>\\pad_script_extended3.txt", 184, 70, 360, 16);
-            card.Controls.Add(lblPath);
         }
 
         private void BuildSavesPage(Panel page)
@@ -947,7 +997,91 @@ namespace Fma3Launcher
             _chkLoadState.CheckedChanged += delegate { UpdateSavestateControls(); OnOptionChanged(); };
             card.Controls.Add(_chkLoadState);
 
-            Label lblHint = MakeHintLabel("Save at tick sets PS2X_SAVE_STATE_AT_TICK and PS2X_SAVE_STATE_PATH, then exits when the tick is reached (PS2X_SAVE_STATE_EXIT=1). An empty path defaults to launcher\\savestate_<tick>.bin. Load restores the .bin via PS2X_LOAD_STATE.", 24, 168, 500, 76);
+            Label lblHint = MakeHintLabel("Save at tick sets PS2X_SAVE_STATE_AT_TICK and PS2X_SAVE_STATE_PATH, then exits when the tick is reached (PS2X_SAVE_STATE_EXIT=1). An empty path defaults to launcher\\savestate_<tick>.bin. Load restores the .bin via PS2X_LOAD_STATE.", 24, 168, 500, 60);
+            card.Controls.Add(lblHint);
+
+            card.Controls.Add(MakeFieldLabel("Quick save (.bin)", 24, 244, 132));
+            _txtQuickSavePath = MakeTextBox(160, 242, 240, 24);
+            _txtQuickSavePath.TextChanged += delegate { OnOptionChanged(); };
+            _tips.SetToolTip(_txtQuickSavePath, "PS2X_QUICKSAVE_PATH \u2014 optional quick save/load slot (F5 saves, F9 loads). Empty uses <runner exe dir>\\savestate_slot1.bin.");
+            card.Controls.Add(_txtQuickSavePath);
+
+            FlatButton btnQuickState = MakeSecondaryButton("Choose file\u2026", 410, 241, 118, 28);
+            btnQuickState.Click += delegate { BrowseQuickSave(); };
+            card.Controls.Add(btnQuickState);
+
+            Label lblQuickHint = MakeHintLabel("F5 quick save / F9 quick load. Leave empty for <runner exe dir>\\savestate_slot1.bin; set to pass PS2X_QUICKSAVE_PATH.", 24, 274, 500, 40);
+            card.Controls.Add(lblQuickHint);
+        }
+
+        private void BuildModsPage(Panel page)
+        {
+            CardPanel card = MakeCard(24, 12, 548, 396, "MODS + PATCHES");
+            page.Controls.Add(card);
+
+            _chkTextPatch = MakeCheck("English translation (AGT text patch)", 24, 44, 340, 22);
+            _chkTextPatch.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkTextPatch);
+            _tips.SetToolTip(_chkTextPatch, "PS2X_TEXT_PATCH=<dir> \u2014 runtime English text patch using the AGT FMAKamiData directory (needs text_patch.bin). Enabled only when the directory exists.");
+
+            _txtTextPatchPath = MakeTextBox(24, 72, 384, 24);
+            _txtTextPatchPath.TextChanged += delegate { UpdateModsControls(); OnOptionChanged(); };
+            _tips.SetToolTip(_txtTextPatchPath, "AGT data directory (default: <repo>\\tools\\ref\\AGT\\FMAKamiData).");
+            card.Controls.Add(_txtTextPatchPath);
+
+            FlatButton btnTextPatch = MakeSecondaryButton("Choose folder\u2026", 416, 71, 104, 28);
+            btnTextPatch.Click += delegate { BrowseTextPatch(); };
+            card.Controls.Add(btnTextPatch);
+
+            Label lblTextHint = MakeHintLabel("Default: tools\\ref\\AGT\\FMAKamiData (toggle enabled when the folder exists; build text_patch.bin with tools\\translation_build_map.py).", 24, 98, 496, 18);
+            card.Controls.Add(lblTextHint);
+
+            _chkMods = MakeCheck("Mod overlay (PS2X_MODS=1)", 24, 130, 300, 22);
+            _chkMods.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkMods);
+            _tips.SetToolTip(_chkMods, "PS2X_MODS=1 \u2014 enable the runtime mod overlay.");
+
+            _txtModDir = MakeTextBox(24, 158, 384, 24);
+            _txtModDir.TextChanged += delegate { _modDirPath = _txtModDir.Text.Trim(); OnOptionChanged(); };
+            _tips.SetToolTip(_txtModDir, "PS2X_MOD_DIR=<pack;...> \u2014 optional mod pack directories separated by ';'.");
+            card.Controls.Add(_txtModDir);
+
+            FlatButton btnModDir = MakeSecondaryButton("Add folder\u2026", 416, 157, 104, 28);
+            btnModDir.Click += delegate { BrowseModDir(); };
+            card.Controls.Add(btnModDir);
+
+            Label lblModHint = MakeHintLabel("Optional mod pack folders, separated by ';' (PS2X_MOD_DIR).", 24, 184, 496, 18);
+            card.Controls.Add(lblModHint);
+
+            card.Controls.Add(MakeFieldLabel("Patch file (.pnach)", 24, 218, 150));
+            _txtPatchFile = MakeTextBox(174, 216, 232, 24);
+            _txtPatchFile.TextChanged += delegate { _patchFilePath = _txtPatchFile.Text.Trim(); OnOptionChanged(); };
+            _tips.SetToolTip(_txtPatchFile, "PS2X_PATCH_FILE=<pnach> \u2014 leave empty to auto-load game\\patches.pnach if present.");
+            card.Controls.Add(_txtPatchFile);
+
+            FlatButton btnPatch = MakeSecondaryButton("Choose file\u2026", 416, 215, 104, 28);
+            btnPatch.Click += delegate { BrowsePatchFile(); };
+            card.Controls.Add(btnPatch);
+
+            Label lblPatchHint = MakeHintLabel("Empty = auto-load game\\patches.pnach when present.", 174, 242, 346, 16);
+            card.Controls.Add(lblPatchHint);
+
+            _chkPatchVerify = MakeCheck("Verify patches", 24, 274, 150, 22);
+            _chkPatchVerify.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkPatchVerify);
+            _tips.SetToolTip(_chkPatchVerify, "PS2X_PATCH_VERIFY=1 \u2014 verify pnach entries before applying.");
+
+            _chkModTrace = MakeCheck("Mod trace", 188, 274, 130, 22);
+            _chkModTrace.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkModTrace);
+            _tips.SetToolTip(_chkModTrace, "PS2X_MOD_TRACE=1 \u2014 diagnostic trace for mod overlay activity.");
+
+            _chkIopRpcTrace = MakeCheck("IOP RPC trace", 330, 274, 150, 22);
+            _chkIopRpcTrace.CheckedChanged += delegate { OnOptionChanged(); };
+            card.Controls.Add(_chkIopRpcTrace);
+            _tips.SetToolTip(_chkIopRpcTrace, "PS2X_IOP_RPC_TRACE=1 \u2014 diagnostic trace for IOP RPC calls.");
+
+            Label lblHint = MakeHintLabel("All mod and patch options are env-gated and off by default. English translation sets PS2X_TEXT_PATCH; the mod overlay sets PS2X_MODS=1 and PS2X_MOD_DIR; pnach patches use PS2X_PATCH_FILE and PS2X_PATCH_VERIFY=1.", 24, 306, 496, 64);
             card.Controls.Add(lblHint);
         }
 
@@ -1032,7 +1166,7 @@ namespace Fma3Launcher
             lblVer.BackColor = Theme.Card;
             cardAbout.Controls.Add(lblVer);
 
-            Label lblDesc = MakeHintLabel("Single-file WinForms launcher \u00B7 .NET Framework 4.x \u00B7 v0.2", 24, 72, 390, 18);
+            Label lblDesc = MakeHintLabel("Single-file WinForms launcher \u00B7 .NET Framework 4.x \u00B7 v0.3", 24, 72, 390, 18);
             cardAbout.Controls.Add(lblDesc);
 
             cardAbout.Controls.Add(MakeTagLabel("REPOSITORY", 24, 108));
@@ -1062,7 +1196,7 @@ namespace Fma3Launcher
             cardAbout.Controls.Add(lblRecipe);
 
             cardAbout.Controls.Add(MakeTagLabel("VERSION", 24, 312));
-            Label lblV = MakeHintLabel("Launcher v0.2 \u00B7 FMA3 recomp bundle \u00B7 SLPM_660.73", 24, 330, 390, 20);
+            Label lblV = MakeHintLabel("Launcher v0.3 \u00B7 FMA3 recomp bundle \u00B7 SLPM_660.73", 24, 330, 390, 20);
             cardAbout.Controls.Add(lblV);
 
             CardPanel cardPaths = MakeCard(484, 12, 432, 396, "PATHS & LOGS");
@@ -1213,6 +1347,11 @@ namespace Fma3Launcher
             return c;
         }
 
+        public void SelectTab(int index)
+        {
+            ShowTab(index);
+        }
+
         private void ShowTab(int index)
         {
             for (int i = 0; i < _pages.Length; i++)
@@ -1221,8 +1360,8 @@ namespace Fma3Launcher
                 _tabs[i].Active = (i == index);
                 _tabs[i].Invalidate();
             }
-            _previewCard.Visible = (index >= 1 && index <= 4);
-            if (index >= 1 && index <= 4) _previewCard.BringToFront();
+            _previewCard.Visible = (index >= 1 && index <= 5);
+            if (index >= 1 && index <= 5) _previewCard.BringToFront();
             UpdateEnvPreview();
         }
 
@@ -1295,12 +1434,18 @@ namespace Fma3Launcher
             string defElf = Path.Combine(_repoRoot, @"game\SLPM_660.73");
             string defPad = Path.Combine(_repoRoot, "pad_script_extended3.txt");
             string defDisc = FindOptionalDisc(_repoRoot);
+            string defTextPatch = Path.Combine(_repoRoot, @"tools\ref\AGT\FMAKamiData");
 
             _exePath = defExe;
             _elfPath = defElf;
             _padPath = defPad;
+            _inputMapPath = "";
             _discPath = defDisc;
+            _textPatchPath = Directory.Exists(defTextPatch) ? defTextPatch : "";
+            _modDirPath = "";
+            _patchFilePath = "";
             _txtPadPath.Text = _padPath;
+            _txtTextPatchPath.Text = _textPatchPath;
 
             string ini = Path.Combine(_launcherDir, "settings.ini");
             if (File.Exists(ini))
@@ -1323,15 +1468,33 @@ namespace Fma3Launcher
                 _elfPath = PickSavedPath(kv, "elf", defElf, false);
                 _padPath = PickSavedPath(kv, "pad", defPad, false);
                 _txtPadPath.Text = _padPath;
+                _inputMapPath = PickSavedPath(kv, "input_map", "", false);
+                _txtInputMapPath.Text = _inputMapPath;
                 string savedDisc = Get(kv, "disc", "");
                 _discPath = (savedDisc.Length > 0 && File.Exists(savedDisc)) ? savedDisc : defDisc;
                 _txtStatePath.Text = Get(kv, "savestate", "");
+                _txtQuickSavePath.Text = Get(kv, "quicksave", "");
 
                 SetComboIndex(_cboWindow, Get(kv, "window", "0"));
                 _chkFullscreen.Checked = Get(kv, "fullscreen", "0") == "1";
                 SetComboIndex(_cboFilter, Get(kv, "filter", "0"));
                 SetComboIndex(_cboAspect, Get(kv, "aspect", "0"));
                 SetComboIndex(_cboTex, Get(kv, "texfilter", "0"));
+                SetComboIndex(_cboUpscaler, Get(kv, "upscaler", "0"));
+                _chkAspectWide.Checked = Get(kv, "aspect_wide", "0") == "1";
+                _chkHud.Checked = Get(kv, "hud", "0") == "1";
+
+                _textPatchPath = PickSavedPath(kv, "text_patch", defTextPatch, true);
+                _txtTextPatchPath.Text = _textPatchPath;
+                _chkTextPatch.Checked = Get(kv, "text_patch_enabled", "0") == "1" && Directory.Exists(_textPatchPath);
+                _modDirPath = Get(kv, "mod_dir", "");
+                _txtModDir.Text = _modDirPath;
+                _chkMods.Checked = Get(kv, "mods", "0") == "1";
+                _patchFilePath = Get(kv, "patch_file", "");
+                _txtPatchFile.Text = _patchFilePath;
+                _chkPatchVerify.Checked = Get(kv, "patch_verify", "0") == "1";
+                _chkModTrace.Checked = Get(kv, "mod_trace", "0") == "1";
+                _chkIopRpcTrace.Checked = Get(kv, "iop_rpc_trace", "0") == "1";
                 _chkUncapped.Checked = Get(kv, "uncapped", "1") != "0";
                 _chkSaveAtTick.Checked = Get(kv, "saveattick", "0") == "1";
                 string tick = Get(kv, "savetick", "200000");
@@ -1542,8 +1705,21 @@ namespace Fma3Launcher
                 lines.Add("filter=" + _cboFilter.SelectedIndex.ToString());
                 lines.Add("aspect=" + _cboAspect.SelectedIndex.ToString());
                 lines.Add("texfilter=" + _cboTex.SelectedIndex.ToString());
+                lines.Add("upscaler=" + _cboUpscaler.SelectedIndex.ToString());
+                lines.Add("aspect_wide=" + (_chkAspectWide.Checked ? "1" : "0"));
+                lines.Add("hud=" + (_chkHud.Checked ? "1" : "0"));
+                lines.Add("input_map=" + _txtInputMapPath.Text.Trim());
+                lines.Add("text_patch_enabled=" + (_chkTextPatch.Checked ? "1" : "0"));
+                lines.Add("text_patch=" + _txtTextPatchPath.Text.Trim());
+                lines.Add("mods=" + (_chkMods.Checked ? "1" : "0"));
+                lines.Add("mod_dir=" + _txtModDir.Text.Trim());
+                lines.Add("patch_file=" + _txtPatchFile.Text.Trim());
+                lines.Add("patch_verify=" + (_chkPatchVerify.Checked ? "1" : "0"));
+                lines.Add("mod_trace=" + (_chkModTrace.Checked ? "1" : "0"));
+                lines.Add("iop_rpc_trace=" + (_chkIopRpcTrace.Checked ? "1" : "0"));
                 lines.Add("uncapped=" + (_chkUncapped.Checked ? "1" : "0"));
                 lines.Add("savestate=" + _txtStatePath.Text.Trim());
+                lines.Add("quicksave=" + _txtQuickSavePath.Text.Trim());
                 lines.Add("saveattick=" + (_chkSaveAtTick.Checked ? "1" : "0"));
                 lines.Add("savetick=" + _txtSaveTick.Text.Trim());
                 lines.Add("loadstate=" + (_chkLoadState.Checked ? "1" : "0"));
@@ -1773,6 +1949,26 @@ namespace Fma3Launcher
             }
         }
 
+        private void BrowseQuickSave()
+        {
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "Choose quick save file";
+                dlg.Filter = "Savestate (*.bin)|*.bin|All files (*.*)|*.*";
+                dlg.DefaultExt = "bin";
+                dlg.AddExtension = true;
+                dlg.OverwritePrompt = false;
+                dlg.InitialDirectory = SafeDir(_txtQuickSavePath.Text.Trim());
+                string cur = _txtQuickSavePath.Text.Trim();
+                if (cur.Length > 0) dlg.FileName = cur;
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    _txtQuickSavePath.Text = dlg.FileName;
+                    OnOptionChanged();
+                }
+            }
+        }
+
         private static string SafeDir(string filePath)
         {
             try
@@ -1782,6 +1978,101 @@ namespace Fma3Launcher
                 return Directory.Exists(d) ? d : "";
             }
             catch { return ""; }
+        }
+
+        private void BrowseInputMap()
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Title = "Select input map (.ini)";
+                dlg.Filter = "Input map (*.ini)|*.ini|All files (*.*)|*.*";
+                dlg.InitialDirectory = SafeDir(_txtInputMapPath.Text.Trim());
+                string cur = _txtInputMapPath.Text.Trim();
+                if (cur.Length > 0) dlg.FileName = cur;
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    _inputMapPath = dlg.FileName;
+                    _txtInputMapPath.Text = _inputMapPath;
+                    OnOptionChanged();
+                }
+            }
+        }
+
+        private void BrowseTextPatch()
+        {
+            using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "Select AGT FMAKamiData folder (contains text_patch.bin)";
+                string cur = _txtTextPatchPath.Text.Trim();
+                if (cur.Length > 0 && Directory.Exists(cur)) dlg.SelectedPath = cur;
+                else if (Directory.Exists(_repoRoot)) dlg.SelectedPath = _repoRoot;
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    _textPatchPath = dlg.SelectedPath;
+                    _txtTextPatchPath.Text = _textPatchPath;
+                    UpdateModsControls();
+                    OnOptionChanged();
+                }
+            }
+        }
+
+        private void BrowseModDir()
+        {
+            using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "Select mod pack folder";
+                string cur = _txtModDir.Text.Trim();
+                string first = cur.Length > 0 ? cur.Split(';')[0].Trim() : "";
+                if (first.Length > 0 && Directory.Exists(first)) dlg.SelectedPath = first;
+                else if (Directory.Exists(_repoRoot)) dlg.SelectedPath = _repoRoot;
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    string picked = dlg.SelectedPath;
+                    string existing = _txtModDir.Text.Trim();
+                    if (existing.Length == 0) _txtModDir.Text = picked;
+                    else
+                    {
+                        bool found = false;
+                        foreach (string part in existing.Split(';'))
+                        {
+                            if (string.Equals(part.Trim(), picked, StringComparison.OrdinalIgnoreCase)) { found = true; break; }
+                        }
+                        if (!found) _txtModDir.Text = existing + ";" + picked;
+                    }
+                    _modDirPath = _txtModDir.Text.Trim();
+                    OnOptionChanged();
+                }
+            }
+        }
+
+        private void BrowsePatchFile()
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Title = "Select pnach patch file";
+                dlg.Filter = "PNACH patch (*.pnach)|*.pnach|All files (*.*)|*.*";
+                dlg.InitialDirectory = SafeDir(_txtPatchFile.Text.Trim());
+                string cur = _txtPatchFile.Text.Trim();
+                if (cur.Length > 0) dlg.FileName = cur;
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    _patchFilePath = dlg.FileName;
+                    _txtPatchFile.Text = _patchFilePath;
+                    OnOptionChanged();
+                }
+            }
+        }
+
+        private void UpdateModsControls()
+        {
+            string tp = _txtTextPatchPath != null ? _txtTextPatchPath.Text.Trim() : "";
+            bool hasDir = tp.Length > 0 && Directory.Exists(tp);
+            if (_chkTextPatch != null)
+            {
+                _chkTextPatch.Enabled = hasDir;
+                if (!hasDir && _chkTextPatch.Checked) _chkTextPatch.Checked = false;
+                _chkTextPatch.Invalidate();
+            }
         }
 
         private void OnTickKeyPress(object sender, KeyPressEventArgs e)
@@ -1888,6 +2179,8 @@ namespace Fma3Launcher
             env["PS2X_SIF_IOP_STANDIN"] = "1";
             if (_chkUncapped.Checked) env["PS2X_UNCAPPED_FPS"] = "1";
             if (!string.IsNullOrEmpty(_padPath)) env["PS2X_PAD_SCRIPT_FILE"] = _padPath;
+            string inputMap = _txtInputMapPath.Text.Trim();
+            if (inputMap.Length > 0) env["PS2X_INPUT_MAP"] = inputMap;
 
             // Display (runtime-optional; passed when selected).
             if (_cboWindow.SelectedIndex == 1) env["PS2X_WINDOW"] = "1280x896";
@@ -1898,6 +2191,66 @@ namespace Fma3Launcher
             if (_cboAspect.SelectedIndex == 1) env["PS2X_ASPECT"] = "16:9";
             if (_cboTex.SelectedIndex == 1) env["PS2X_TEX_FILTER"] = "linear";
             else if (_cboTex.SelectedIndex == 2) env["PS2X_TEX_FILTER"] = "nearest";
+            string[] upscalers = new string[] { "", "nearest", "linear", "fsr", "easu", "integer" };
+            int upIdx = _cboUpscaler.SelectedIndex;
+            if (upIdx > 0 && upIdx < upscalers.Length) env["PS2X_UPSCALER"] = upscalers[upIdx];
+            if (_chkAspectWide.Checked) env["PS2X_ASPECT_WIDE"] = "1";
+            if (_chkHud.Checked) env["PS2X_HUD"] = "1";
+
+            // Mods & patches (env-gated, off by default).
+            if (_chkTextPatch.Checked)
+            {
+                string tp = _txtTextPatchPath.Text.Trim();
+                if (tp.Length == 0)
+                {
+                    if (strict)
+                    {
+                        error = "English translation is checked but no AGT data folder is set.";
+                        return null;
+                    }
+                }
+                else if (strict && !Directory.Exists(tp))
+                {
+                    error = "English translation folder not found:\r\n" + tp;
+                    return null;
+                }
+                else
+                {
+                    env["PS2X_TEXT_PATCH"] = tp;
+                }
+            }
+            if (_chkMods.Checked) env["PS2X_MODS"] = "1";
+            string modDir = _txtModDir.Text.Trim();
+            if (modDir.Length > 0)
+            {
+                if (strict)
+                {
+                    foreach (string part in modDir.Split(';'))
+                    {
+                        string p = part.Trim();
+                        if (p.Length == 0) continue;
+                        if (!Directory.Exists(p))
+                        {
+                            error = "Mod pack folder not found:\r\n" + p;
+                            return null;
+                        }
+                    }
+                }
+                env["PS2X_MOD_DIR"] = modDir;
+            }
+            string patchFile = _txtPatchFile.Text.Trim();
+            if (patchFile.Length > 0)
+            {
+                if (strict && !File.Exists(patchFile))
+                {
+                    error = "Patch file not found:\r\n" + patchFile;
+                    return null;
+                }
+                env["PS2X_PATCH_FILE"] = patchFile;
+            }
+            if (_chkPatchVerify.Checked) env["PS2X_PATCH_VERIFY"] = "1";
+            if (_chkModTrace.Checked) env["PS2X_MOD_TRACE"] = "1";
+            if (_chkIopRpcTrace.Checked) env["PS2X_IOP_RPC_TRACE"] = "1";
 
             // Forced recipe flags.
             bool minimal = _chkMinimal.Checked;
@@ -1912,6 +2265,8 @@ namespace Fma3Launcher
 
             // Savestate.
             string statePath = _txtStatePath.Text.Trim();
+            string quickSavePath = _txtQuickSavePath.Text.Trim();
+            if (quickSavePath.Length > 0) env["PS2X_QUICKSAVE_PATH"] = quickSavePath;
             if (_chkSaveAtTick.Checked)
             {
                 long tick;
@@ -2315,13 +2670,67 @@ namespace Fma3Launcher
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
 
+        [DllImport("user32.dll")]
+        private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            string shotPath = null;
+            int shotTab = 0;
+            for (int i = 0; args != null && i < args.Length; i++)
+            {
+                if (args[i] == "--screenshot" && i + 1 < args.Length) shotPath = args[++i];
+                else if (args[i] == "--tab" && i + 1 < args.Length)
+                {
+                    int t;
+                    if (int.TryParse(args[++i], out t)) shotTab = t;
+                }
+            }
+            if (!string.IsNullOrEmpty(shotPath))
+            {
+                RunScreenshot(shotPath, shotTab);
+                return;
+            }
             Application.Run(new MainForm());
+        }
+
+        private static void RunScreenshot(string path, int tab)
+        {
+            using (MainForm form = new MainForm())
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-4000, -4000);
+                form.Show();
+                form.SelectTab(tab);
+                for (int i = 0; i < 8; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(40); }
+                form.Refresh();
+                Application.DoEvents();
+                using (Bitmap bmp = new Bitmap(form.Width, form.Height))
+                {
+                    bool ok = false;
+                    try
+                    {
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        {
+                            IntPtr hdc = g.GetHdc();
+                            try { ok = PrintWindow(form.Handle, hdc, 2); }
+                            finally { g.ReleaseHdc(hdc); }
+                        }
+                    }
+                    catch { ok = false; }
+                    if (!ok)
+                    {
+                        form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+                    }
+                    bmp.Save(path, ImageFormat.Png);
+                }
+                form.Close();
+            }
         }
     }
 }

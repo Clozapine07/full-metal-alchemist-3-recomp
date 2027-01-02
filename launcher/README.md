@@ -16,14 +16,21 @@ Requires only the .NET Framework 4.x compiler that ships with Windows
 launcher\build_launcher.bat
 ```
 
-Compiles `launcher\FMA3Launcher.cs` into `launcher\FMA3Launcher.exe` (winexe, ~63 KB).
+Compiles `launcher\FMA3Launcher.cs` into `launcher\FMA3Launcher.exe` (winexe, ~75 KB).
 The exe, `settings.ini` and `logs\` are git-ignored.
+
+### Screenshot flag
+
+`FMA3Launcher.exe --screenshot <out.png> [--tab <n>]` renders the form to a PNG and
+exits without launching the game (`--tab` selects the page: 0 Play, 1 Display,
+2 Input, 3 Saves, 4 Mods & Patches, 5 Advanced, 6 About). Used to refresh
+`docs/media/launcher.png`.
 
 ## UI tour
 
 - **Hero header** — keyed `docs/media/logo.png` (white background removed at runtime),
   headline "Fullmetal Alchemist 3 — Recomp", subtitle.
-- **Tab strip** — `Play`, `Display`, `Input`, `Saves`, `Advanced`, `About`.
+- **Tab strip** — `Play`, `Display`, `Input`, `Saves`, `Mods & Patches`, `Advanced`, `About`.
 - **Play (landing)** — four status tiles (Runner exe, Game ELF · SLPM_660.73, Pad
   script, optional Disc image). Each tile turns green **Found ✓** or red **Missing**;
   **Choose file…** / **Change…** opens a file picker. Below: the big gold **Play**
@@ -50,6 +57,10 @@ Defaults:
 | Runner exe | `build\game_r5900\ps2x_build\ps2xRuntime\ps2EntryRunner.exe` |
 | Game ELF | `game\SLPM_660.73` |
 | Pad script | `pad_script_extended3.txt` |
+| Input map (optional) | none by default (see `config\input.example.ini`) |
+| English translation folder | `tools\ref\AGT\FMAKamiData` when it exists |
+| Mod pack folders (optional) | none by default (`;`-separated) |
+| Pnach patch (optional) | empty = runtime auto-loads `game\patches.pnach` if present |
 | Disc image (optional) | first `*.iso` in the repo root or `disc\` (informational only; no env var) |
 
 Paths and all options are saved to `launcher\settings.ini` on exit. Saved paths are
@@ -74,6 +85,7 @@ source of truth. **Stop** kills the process tree with `taskkill /PID <pid> /T /F
 | `PS2X_SIF_IOP_STANDIN` | `1` |
 | `PS2X_UNCAPPED_FPS` | `1` while **Uncapped FPS** is checked (Input tab, default on) |
 | `PS2X_PAD_SCRIPT_FILE` | pad script path |
+| `PS2X_INPUT_MAP` | optional input map `.ini` path (Input tab; sent when set) |
 
 ### Advanced tab — forced flags (on when **Use minimal working recipe** is checked, default on)
 
@@ -102,6 +114,7 @@ toggled individually.
 | `PS2X_SAVE_STATE_PATH` | Save file path (empty defaults to `launcher\savestate_<tick>.bin`) |
 | `PS2X_SAVE_STATE_EXIT=1` | Set together with **Save at tick** so the run exits at the tick |
 | `PS2X_LOAD_STATE` | **Load savestate on launch** + save file path |
+| `PS2X_QUICKSAVE_PATH` | **Quick save (.bin)** path; empty uses `<runner exe dir>\savestate_slot1.bin` (F5 quick save / F9 quick load) |
 
 ### Display tab (runtime-optional — harmless if the current runtime build ignores them)
 
@@ -112,9 +125,24 @@ toggled individually.
 | `PS2X_FILTER` | Present filter combo: `linear` or `nearest` (Default sends nothing) |
 | `PS2X_ASPECT` | Aspect combo: `16:9` for 16:9 stretched (4:3 native sends nothing) |
 | `PS2X_TEX_FILTER` | Texture filter combo: `linear` or `nearest` (Default sends nothing) |
+| `PS2X_UPSCALER` | Upscaler combo: `nearest`, `linear`, `fsr`, `easu` or `integer` (Default sends nothing) |
+| `PS2X_ASPECT_WIDE=1` | **True 16:9 widescreen (3D)** checkbox (wider projection; pair with Aspect 16:9) |
+| `PS2X_HUD=1` | **HUD enabled** checkbox |
 
-The Environment preview card (Display / Input / Saves / Advanced) shows exactly what
-will be passed, sorted by key.
+### Mods & Patches tab (env-gated, off by default)
+
+| Env var | Option |
+| --- | --- |
+| `PS2X_TEXT_PATCH` | **English translation (AGT text patch)** + AGT data folder (default `tools\ref\AGT\FMAKamiData`; toggle is enabled only when the folder exists) |
+| `PS2X_MODS=1` | **Mod overlay** checkbox |
+| `PS2X_MOD_DIR` | Optional mod pack folders separated by `;` (**Add folder…** appends) |
+| `PS2X_PATCH_FILE` | **Patch file (.pnach)** picker; empty = runtime auto-loads `game\patches.pnach` if present |
+| `PS2X_PATCH_VERIFY=1` | **Verify patches** checkbox |
+| `PS2X_MOD_TRACE=1` | **Mod trace** diagnostic checkbox |
+| `PS2X_IOP_RPC_TRACE=1` | **IOP RPC trace** diagnostic checkbox |
+
+The Environment preview card (Display / Input / Saves / Mods & Patches / Advanced)
+shows exactly what will be passed, sorted by key.
 
 ## Logs
 
